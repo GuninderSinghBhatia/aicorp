@@ -1,0 +1,67 @@
+"""Dispatcher node: decides each superstep who works next. Part C 1.3 step 5. S3 Runtime."""
+
+from __future__ import annotations
+
+from langgraph.types import Command, Send
+
+from aicorp.models.memos import Memo
+from aicorp.models.org import SYSTEM
+from aicorp.runtime.run_ops import agent_by_role, end_run, phase_for, stop_reason
+from aicorp.runtime.state import AgentTurnInput, CompanyState
+from aicorp.services import Services
+
+NUDGE_SUBJECT = "Status check: nobody has work"
+NUDGE_BODY = (
+    "No agent has unread memos and the deliverable has not been declared done. "
+    "Assign the next task with send_memo, or call declare_done if the work is complete."
+)
+
+
+def dispatch(services: Services, state: CompanyState) -> Command:
+    """Stop (kill switch, company cap, superstep limit, stall), hand off to the tester when
+    the CEO declared done, or fan out agent_turn via Send for every agent with unread
+    memos (the tester never takes turns here)."""
+    store = services.store
+    run_id = state["run_id"]
+
+    stop = stop_reason(services, run_id)
+    if stop is not None:
+        status, reason = stop
+        end_run(services, run_id, status, reason)
+        return Command(goto="finish", update={"phase": phase_for(status)})
+
+    superstep = state.get("superstep", 0) + 1
+    if superstep > services.settings.limits.max_supersteps:
+        end_run(services, run_id, "failed", "max_supersteps_exceeded")
+        return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
+
+    if store.get_run(run_id).done_declared:
+        return Command(goto="tester_branch", update={"superstep": superstep, "phase": "testing"})
+
+    tester_ids = {a.id for a in store.list_agents(run_id) if a.role == "tester"}
+    ready = [a for a in store.agents_with_unread(run_id) if a not in tester_ids]
+    nudges = state.get("idle_nudges", 0)
+    if not ready:
+        ceo = agent_by_role(services, run_id, "ceo")
+        if ceo is None or nudges >= services.settings.max_idle_nudges:
+            end_run(services, run_id, "failed", "stalled")
+            return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
+        nudges += 1
+        store.send_memo(
+            Memo(run_id=run_id, kind="status", from_id=SYSTEM, to_id=ceo.id,
+                 subject=NUDGE_SUBJECT, body=NUDGE_BODY)
+        )
+        ready = [ceo.id]
+
+    sends = [
+        Send("agent_turn", AgentTurnInput(run_id=run_id, agent_id=agent_id)) for agent_id in ready
+    ]
+    return Command(
+        goto=sends,
+        update={
+            "superstep": superstep,
+            "idle_nudges": nudges,
+            "pending_agent_ids": ready,
+            "phase": "building",
+        },
+    )
