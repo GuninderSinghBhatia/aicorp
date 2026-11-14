@@ -1,6 +1,121 @@
 # AI Corporation
 
-One prompt goes to a CEO agent; a company of AI agents delivers the result.
-Built on LangGraph with an event-first core. Spec, design and build plan: `docs/MASTER_PROMPT.md`.
+One prompt goes to a CEO agent, and a whole company of AI agents delivers the result.
+You act as the client: hand over a project, approve the org chart the CEO proposes, and
+get back a deliverable, the way you would hire an outside company.
 
-Status: V1 (headless skeleton company) in progress.
+Built in Python on [LangGraph](https://github.com/langchain-ai/langgraph), with an
+event-first core: every action is an immutable event on one log, and everything else
+(budgets, the kill switch, the tester, later the UI and replay) reads from it.
+
+> **Status: V1 (headless skeleton company) in progress.** The contracts and the governance
+> layer are merged; storage, runtime, roles/tools and the CLI are being built in parallel.
+> This README describes the V1 target. See [CHANGELOG.md](CHANGELOG.md).
+
+## How it works
+
+```
+Owner (CLI)
+   | prompt / approve / kill
+   v
+ceo_plan -> human_gate (interrupt) -> apply_org -> dispatcher <-> agent_turn (parallel)
+                                                      |
+                                                 tester_branch -> finish
+Every LLM and tool call passes the governance gate: kill switch -> retired -> agent budget -> company cap
+Everything is appended to one event log (SQLite, append-only, enforced by triggers)
+```
+
+1. You submit a prompt. The CEO (a strong model) proposes an **org chart as data**
+   (planner, builder, fixer in V1) plus a testable spec and acceptance criteria.
+2. The run pauses (LangGraph `interrupt()`) until you approve.
+3. Agents are rows in a table, not graph nodes. One generic worker node runs any agent, so
+   hiring never recompiles the graph. Agents talk through short typed **memos** and share
+   a per-run git workspace.
+4. When the CEO declares the work done, an **independent tester** runs. It sits outside
+   the CEO's chain of command, reports to you, and cannot be edited or overruled by the
+   company. It runs the real tests first (real exit codes), then an LLM review against the
+   acceptance criteria. Its verdict lives only in the append-only event log.
+5. Hard limits everywhere: per-agent and per-company dollar budgets, step and superstep
+   limits, and a kill switch that stops a run within one LLM call.
+
+## Principles
+
+- **Event-first.** The log is the truth; state is derived.
+- **Agents are data, the graph is fixed.**
+- **Governance before action.** One gate guards every LLM and tool call.
+- **Independent verification.** No team grades its own homework.
+- **Small messages, shared files.** Memos point to artifacts, not pasted content.
+- **Bounded by construction.** Depth, headcount, steps, time and money all have hard limits.
+
+## Quick start (V1 target)
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
+
+```bash
+uv sync
+# Offline demo with a scripted fake LLM (no API key needed):
+uv run aicorp run "Build a CLI todo app in Python with add, list, done" --yes --fake
+uv run aicorp events <run_id>
+
+# Real models: any LangChain provider, "provider:model" strings
+export ANTHROPIC_API_KEY=...            # or your provider's key
+export AICORP_MODEL_STRONG=anthropic:claude-sonnet-5-5   # CEO and tester
+export AICORP_MODEL_CHEAP=anthropic:claude-haiku-5-5     # everyone else
+uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget 2
+```
+
+| Command | What it does |
+|---|---|
+| `aicorp run "<goal>" [--budget USD] [--yes] [--fake]` | Start a run, show the proposed org chart, approve, build, test, print a cost report |
+| `aicorp approve <run_id> [--reject]` | Approve or reject a proposed org chart (resumes from the checkpoint) |
+| `aicorp kill <run_id>` | Stop a live run, from any terminal |
+| `aicorp events <run_id> [--follow] [--json]` | Print the run's event log |
+
+Environment: `AICORP_HOME` (data dir, default `./.aicorp`), `AICORP_BUDGET_USD`,
+`AICORP_MODEL_STRONG`, `AICORP_MODEL_CHEAP`, `AICORP_PRICES` (JSON price table override).
+
+## Repository layout
+
+```
+src/aicorp/
+  config.py        settings, limits, role -> model mapping, price table
+  models/          AgentSpec, OrgProposal, Event, Memo, Ledger, Run, Verdict (pydantic)
+  bus/             append-only event log + SQLite store (schema.sql)
+  governance/      ledger, gate, kill switch
+  runtime/         LangGraph graph, generic agent_turn, dispatcher, LLM layer, fake LLM
+  roles/           CEO, tester, prompts, company templates (YAML)
+  tools/           memo, workspace files, sandboxed shell, run_tests
+  workspace/       per-run git workspace
+  cli.py
+tests/             unit tests + fake-LLM end-to-end tests
+docs/              MASTER_PROMPT.md (spec, design, build plan), decisions.md
+```
+
+## Tests
+
+```bash
+uv run pytest -q
+```
+
+All automated tests use a scripted fake LLM; real-model runs are demos only.
+
+## Roadmap
+
+| Version | Goal |
+|---|---|
+| **V1** | Headless skeleton company: fixed team, owner approval, ledger, kill switch, basic independent tester, CLI |
+| V2 | Living org: recursive hiring, HR (hiring freeze, payroll, idle retirement), hierarchical budgets, peer-to-peer memos, evals |
+| V3 | Strategy meetings with the human, hardened tester (hidden tests), content-studio domain, Docker sandbox |
+| V4 | Office UI with live event stream, voice, replay |
+| V5 | Production grade: Postgres, security, observability, caching, CI eval gate |
+| V6 | Concurrent runs, model routing, cost forecasts, template sharing |
+
+The full spec, design and plan are in [docs/MASTER_PROMPT.md](docs/MASTER_PROMPT.md);
+builder decisions are logged in [docs/decisions.md](docs/decisions.md).
+
+## How it is built
+
+Each version is built by a lead engineer agent that writes frozen contracts first, then
+runs several sub-agents in parallel (one per work stream, each in its own git worktree),
+integrates them, has a fresh reviewer check the result, and stops for the owner's
+approval before the next version.
