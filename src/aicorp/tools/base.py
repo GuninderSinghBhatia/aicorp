@@ -29,6 +29,19 @@ TOOL_NAMES: tuple[str, ...] = (
     "declare_done",  # CEO only: tells the runtime the deliverable is ready for the tester
 )
 
+# FROZEN tool argument names (args_model fields). Scripts for the fake LLM rely on these.
+#   send_memo(to: str  [agent NAME], kind: MemoKind, subject: str, body: str,
+#             artifact_refs: list[str] = [], requires_response: bool = False)
+#   read_file(path: str)
+#   write_file(path: str, content: str)          -> returns the artifact id
+#   list_files()
+#   run_shell(cmd: str, timeout: int = 60)
+#   run_tests(target: str = "")                  -> runs the approved test_command (+ target)
+#   declare_done(summary: str)
+# Planning / tester-private tools (not in the registry):
+#   propose_org(**OrgProposal fields)           roles/ceo.py
+#   submit_review(passed: bool, failures: list[str] = [])   roles/tester.py
+
 # Default V1 allowlists per role. Tester tools are read-only; the tester never gets
 # write_file or send_memo, and no role has a tool that touches events or verdicts.
 ROLE_TOOLS: dict[str, list[str]] = {
