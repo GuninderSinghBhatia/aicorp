@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+.aicorp/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env

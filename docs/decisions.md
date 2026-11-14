@@ -1,0 +1,25 @@
+# Decisions
+
+Owner decisions live in `docs/MASTER_PROMPT.md` Part B section 8. This file records the
+builder's calls: choices the docs left open.
+
+## V1, Phase 0 (Lead)
+
+- builder's call: project lives at `D:\aicorp`, uv cache on `D:\uv-cache`, Python 3.13, because the owner keeps projects and venvs on D:.
+- builder's call: CLI uses argparse (no extra dependency) because V1 has four commands.
+- builder's call: `company_id == run_id` in V1 because there is one company per run until templates and concurrency arrive.
+- builder's call: events get an integer `seq` (autoincrement) besides the ULID `id`, because polling "by id" needs a strictly monotonic key and ULIDs created in the same millisecond are not ordered.
+- builder's call: mutating Store methods emit their own events in the same transaction, so "every state change emits an event" is enforced in one place instead of in every caller.
+- builder's call: `EventLog.subscribe` is a sync polling iterator in V1 (Part C allows polling); async pub/sub comes in V4.
+- builder's call: added event types `run.done_declared` (CEO's `declare_done` tool) and `org.rejected` (owner says no at the gate).
+- builder's call: one `governed_call()` function (runtime/llm.py) is the only path to an LLM: gate check, call, `llm.call` event, ledger charge. Tools go through `ToolRegistry.execute`, which also checks the gate first.
+- builder's call: `LLMClient.call` takes the AgentSpec (not just a model string) so the fake LLM can script responses per agent.
+- builder's call: the tester is not in the CEO's proposal; `apply_org` always adds it outside the CEO subtree so the CEO cannot shape or omit it.
+- builder's call: V1 tester = deterministic test command (real exit code) then one LLM review via a private `submit_review` tool; passed = exit 0 AND review passed. Writing its own tests and hidden tests are V3.
+- builder's call: the verdict lives only in the append-only event log (`test.verdict`), so no agent tool can edit it.
+- builder's call: placeholder model prices in `config.py`, overridable with `AICORP_PRICES`; unknown models get an expensive default so they can never run free.
+- builder's call: the FakeLLM lives in the package (`aicorp.runtime.fake_llm`) so `aicorp run --fake` demos the whole flow without API keys. No API keys were present on the build machine.
+- builder's call: no transcript carry-over between turns; each turn is built from system prompt + inbox + workspace file list (Part B advice 3).
+- builder's call: when no agent has unread memos and the CEO has not declared done, the dispatcher nudges the CEO (max 3), then fails the run.
+- builder's call: 10% of the company cap is held back as reserve; agent budgets are scaled to fit the rest.
+- builder's call: Windows subprocess shell; `python` in commands resolves to the aicorp interpreter (it has pytest) by prepending its directory to PATH.

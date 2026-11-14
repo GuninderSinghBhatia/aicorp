@@ -1,0 +1,107 @@
+"""Settings, default limits, role-to-model mapping and the model price table.
+
+FROZEN CONTRACT (Phase 0). Streams read this; changes go through docs/change-requests.md.
+
+Everything configurable comes from environment variables. Secrets (API keys) are never
+read here: LangChain providers read their own keys from the environment.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from aicorp.models.org import Limits
+
+# Model id used by the fake LLM in tests. Priced so tests exercise real dollar math.
+FAKE_MODEL = "fake:scripted"
+
+
+class ModelPrice(BaseModel):
+    """US dollars per one million tokens."""
+
+    input_per_mtok: float
+    output_per_mtok: float
+
+
+# Builder's call: placeholder prices. Override with AICORP_PRICES (JSON object
+# {"provider:model": {"input_per_mtok": x, "output_per_mtok": y}}). Unknown models use
+# DEFAULT_PRICE, which is deliberately expensive so an unpriced model can never run free.
+DEFAULT_PRICES: dict[str, ModelPrice] = {
+    FAKE_MODEL: ModelPrice(input_per_mtok=1.0, output_per_mtok=2.0),
+    "anthropic:claude-opus-5-5": ModelPrice(input_per_mtok=5.0, output_per_mtok=25.0),
+    "anthropic:claude-sonnet-5-5": ModelPrice(input_per_mtok=3.0, output_per_mtok=15.0),
+    "anthropic:claude-haiku-5-5": ModelPrice(input_per_mtok=1.0, output_per_mtok=5.0),
+}
+DEFAULT_PRICE = ModelPrice(input_per_mtok=15.0, output_per_mtok=75.0)
+
+
+class Settings(BaseModel):
+    """Runtime settings. Build with `Settings.from_env()` or directly in tests."""
+
+    home: Path = Field(description="Root data dir: holds the DB, checkpoints and workspaces.")
+    limits: Limits = Field(default_factory=lambda: Limits(company_budget_usd=2.0))
+
+    # Role -> model id ("provider:model"). Roles not listed use role_models["default"].
+    role_models: dict[str, str] = Field(
+        default_factory=lambda: {
+            "ceo": "anthropic:claude-sonnet-5-5",
+            "tester": "anthropic:claude-sonnet-5-5",
+            "default": "anthropic:claude-haiku-5-5",
+        }
+    )
+    prices: dict[str, ModelPrice] = Field(default_factory=lambda: dict(DEFAULT_PRICES))
+
+    shell_timeout_s: int = 60
+    shell_output_cap_chars: int = 20_000
+    # Fraction of the company cap kept back and never handed out as agent budgets.
+    budget_reserve_fraction: float = 0.1
+    # Company spend fraction that emits a budget.warning event (once per run).
+    budget_warning_fraction: float = 0.8
+    # Max memos one agent may send in one turn (V1 hygiene against memo storms).
+    max_memos_per_turn: int = 5
+    # Dispatcher nudges the CEO this many times when nobody has work, then fails the run.
+    max_idle_nudges: int = 3
+
+    @property
+    def db_path(self) -> Path:
+        return self.home / "aicorp.sqlite"
+
+    @property
+    def checkpoint_path(self) -> Path:
+        return self.home / "checkpoints.sqlite"
+
+    @property
+    def workspaces_dir(self) -> Path:
+        return self.home / "workspaces"
+
+    def model_for_role(self, role: str) -> str:
+        return self.role_models.get(role, self.role_models["default"])
+
+    def price_for(self, model: str) -> ModelPrice:
+        return self.prices.get(model, DEFAULT_PRICE)
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        """Env vars: AICORP_HOME, AICORP_BUDGET_USD, AICORP_MODEL_STRONG (ceo, tester),
+        AICORP_MODEL_CHEAP (everyone else), AICORP_PRICES (JSON)."""
+        home = Path(os.environ.get("AICORP_HOME", Path.cwd() / ".aicorp"))
+        s = cls(home=home)
+        if b := os.environ.get("AICORP_BUDGET_USD"):
+            s.limits = s.limits.model_copy(update={"company_budget_usd": float(b)})
+        if strong := os.environ.get("AICORP_MODEL_STRONG"):
+            s.role_models["ceo"] = strong
+            s.role_models["tester"] = strong
+        if cheap := os.environ.get("AICORP_MODEL_CHEAP"):
+            s.role_models["default"] = cheap
+        if p := os.environ.get("AICORP_PRICES"):
+            for model, price in json.loads(p).items():
+                s.prices[model] = ModelPrice(**price)
+        return s
+
+    def ensure_dirs(self) -> None:
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.workspaces_dir.mkdir(parents=True, exist_ok=True)

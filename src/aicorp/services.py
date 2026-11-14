@@ -1,0 +1,54 @@
+"""Service container wiring every component. FROZEN CONTRACT (Phase 0).
+
+Everything that needs another component receives `Services`. Tests build one with fakes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from aicorp.bus.contracts import Store
+from aicorp.config import Settings
+from aicorp.governance.contracts import Gate, KillSwitch, Ledger
+from aicorp.runtime.llm import LLMClient
+from aicorp.tools.base import ToolRegistry
+from aicorp.workspace.manager import WorkspaceManager
+
+
+@dataclass
+class Services:
+    settings: Settings
+    store: Store
+    ledger: Ledger
+    gate: Gate
+    killswitch: KillSwitch
+    llm: LLMClient
+    tools: ToolRegistry
+    workspaces: WorkspaceManager
+
+
+def build_services(settings: Settings, llm: LLMClient | None = None) -> Services:
+    """Real wiring: SQLite store, budget ledger, gate, kill switch, tool registry and
+    workspaces under settings.home. llm=None -> LangChainLLM (real providers)."""
+    from aicorp.bus.store import SqliteStore
+    from aicorp.governance.gate import GovernanceGate
+    from aicorp.governance.killswitch import DbKillSwitch
+    from aicorp.governance.ledger import BudgetLedger
+    from aicorp.runtime.llm import LangChainLLM
+    from aicorp.tools.registry import build_registry
+
+    settings.ensure_dirs()
+    store = SqliteStore(settings.db_path)
+    killswitch = DbKillSwitch(store)
+    ledger = BudgetLedger(store, settings)
+    gate = GovernanceGate(store, ledger, killswitch)
+    return Services(
+        settings=settings,
+        store=store,
+        ledger=ledger,
+        gate=gate,
+        killswitch=killswitch,
+        llm=llm or LangChainLLM(),
+        tools=build_registry(),
+        workspaces=WorkspaceManager(settings),
+    )

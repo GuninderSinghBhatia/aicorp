@@ -1,0 +1,30 @@
+"""LangGraph state. FROZEN CONTRACT (Phase 0). Part C 2.4.
+
+State holds pointers only; content lives in the DB.
+"""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Literal, TypedDict
+
+Phase = Literal["planning", "building", "testing", "meeting", "done", "halted"]
+
+
+class CompanyState(TypedDict, total=False):
+    run_id: str
+    goal: str
+    phase: Phase
+    superstep: int
+    pending_agent_ids: list[str]
+    last_verdict_id: str | None
+    idle_nudges: int
+    # Parallel agent_turn nodes each append one short line; reducer concatenates.
+    turn_log: Annotated[list[str], operator.add]
+
+
+class AgentTurnInput(TypedDict):
+    """Payload of Send("agent_turn", ...)."""
+
+    run_id: str
+    agent_id: str

@@ -1,0 +1,65 @@
+"""Event model and event types. FROZEN CONTRACT (Phase 0). Part C 2.3.
+
+The event log is the truth. Every state change appends one Event. Append only.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from aicorp.models.org import new_id, utcnow
+
+
+class EventType(StrEnum):
+    RUN_STARTED = "run.started"
+    RUN_FINISHED = "run.finished"
+    RUN_FAILED = "run.failed"
+    RUN_DONE_DECLARED = "run.done_declared"  # builder's call: CEO's declare_done tool
+    ORG_PROPOSED = "org.proposed"
+    ORG_APPROVED = "org.approved"
+    ORG_REJECTED = "org.rejected"  # builder's call: owner said no at human_gate
+    AGENT_HIRED = "agent.hired"
+    AGENT_RETIRED = "agent.retired"
+    AGENT_IDLE = "agent.idle"
+    MEMO_SENT = "memo.sent"
+    MEMO_READ = "memo.read"
+    LLM_CALL = "llm.call"
+    TOOL_CALL = "tool.call"
+    TOOL_DENIED = "tool.denied"
+    ARTIFACT_WRITTEN = "artifact.written"
+    TEST_STARTED = "test.started"
+    TEST_VERDICT = "test.verdict"
+    BUDGET_CHARGED = "budget.charged"
+    BUDGET_WARNING = "budget.warning"
+    BUDGET_EXCEEDED = "budget.exceeded"
+    FREEZE_ON = "freeze.on"
+    FREEZE_OFF = "freeze.off"
+    MEETING_STARTED = "meeting.started"
+    MEETING_MESSAGE = "meeting.message"
+    MEETING_DECISION = "meeting.decision"
+    HUMAN_INTERRUPT = "human.interrupt"
+    HUMAN_REPLY = "human.reply"
+    KILLSWITCH_ENGAGED = "killswitch.engaged"
+
+
+class Event(BaseModel):
+    """One immutable fact. `seq` is assigned by the store on append (monotonic per DB);
+    pass seq=None when appending."""
+
+    id: str = Field(default_factory=new_id)
+    seq: int | None = None
+    ts: datetime = Field(default_factory=utcnow)
+    company_id: str  # V1: same as run_id
+    run_id: str
+    type: EventType
+    actor_id: str  # agent id, "owner" or "system"
+    target_id: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)  # never put secrets here
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+    parent_event_id: str | None = None
