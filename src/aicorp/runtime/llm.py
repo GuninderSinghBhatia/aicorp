@@ -74,7 +74,10 @@ def governed_call(
 
 
 def _preview(content: Any, limit: int = 500) -> str:
-    text = content if isinstance(content, str) else str(content)
+    """Truncated, redacted text for the llm.call event (secrets never reach the log)."""
+    from aicorp.redact import redact  # local import: leaves the frozen import block as-is
+
+    text = redact(content if isinstance(content, str) else str(content))
     return text if len(text) <= limit else text[:limit] + "..."
 
 

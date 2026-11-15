@@ -10,6 +10,8 @@ import hashlib
 import os
 import re
 import subprocess
+import threading
+import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from aicorp.config import Settings
@@ -18,6 +20,21 @@ from aicorp.errors import NotFound, ToolDenied
 # Directories never listed (git internals and tool caches).
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+# Parallel agent turns share one git repo per run: commits are serialized per workspace
+# root (git's index.lock is not something to race on). Guarded by _COMMIT_LOCKS_GUARD.
+_COMMIT_LOCKS: dict[str, threading.Lock] = {}
+_COMMIT_LOCKS_GUARD = threading.Lock()
+_INDEX_LOCK_RETRY_DELAY_S = 0.5
+
+
+def _commit_lock(root: Path) -> threading.Lock:
+    key = os.path.normcase(str(root.resolve()))
+    with _COMMIT_LOCKS_GUARD:
+        lock = _COMMIT_LOCKS.get(key)
+        if lock is None:
+            lock = _COMMIT_LOCKS[key] = threading.Lock()
+        return lock
 
 
 def _git(root: Path, *args: str) -> str:
@@ -97,7 +114,19 @@ class Workspace:
         return sorted(out)
 
     def commit(self, message: str, *, author: str) -> str | None:
-        """git add -A && commit if anything changed. Returns commit hash or None."""
+        """git add -A && commit if anything changed. Returns commit hash or None.
+        Serialized per workspace root; retried once if git reports a held index.lock
+        (e.g. a git process outside this lock)."""
+        with _commit_lock(self.root):
+            try:
+                return self._commit_unlocked(message, author=author)
+            except RuntimeError as e:
+                if "index.lock" not in str(e):
+                    raise
+                time.sleep(_INDEX_LOCK_RETRY_DELAY_S)
+                return self._commit_unlocked(message, author=author)
+
+    def _commit_unlocked(self, message: str, *, author: str) -> str | None:
         _git(self.root, "add", "-A")
         if not _git(self.root, "status", "--porcelain").strip():
             return None
