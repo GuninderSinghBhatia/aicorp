@@ -368,7 +368,7 @@ def test_happy_path_start_interrupt_approve_finish(h: Harness) -> None:
     assert [e.payload for e in reply] == [{"approved": True, "note": "looks good"}]
     assert len(h.events(run_id, EventType.ORG_APPROVED)) == 1
     hired = {e.payload["name"]: e.payload for e in h.events(run_id, EventType.AGENT_HIRED)}
-    assert set(hired) == {"ceo", "planner", "builder", "fixer", "tester"}
+    assert set(hired) == {"ceo", "planner", "builder", "fixer", "tester", "hr"}
     tester = hired["tester"]
     assert tester["protected"] and tester["parent_id"] is None and tester["reports_to"] == "owner"
     types = h.types(run_id)

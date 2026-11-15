@@ -241,7 +241,7 @@ def test_every_state_change_is_an_event(passing_run) -> None:
     assert not missing, missing
 
     hired = [e for e in events if e.type == EventType.AGENT_HIRED]
-    assert sorted(e.payload["name"] for e in hired) == ["builder", "ceo", "fixer", "planner", "tester"]
+    assert sorted(e.payload["name"] for e in hired) == ["builder", "ceo", "fixer", "hr", "planner", "tester"]
     seqs = [e.seq for e in events]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
     assert types[0] == EventType.RUN_STARTED
