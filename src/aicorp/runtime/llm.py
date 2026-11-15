@@ -1,17 +1,21 @@
 """LLM layer. Part C 2.12.
 
 FROZEN CONTRACT (Phase 0): LLMResponse, LLMClient, governed_call.
+V1 fix F1: governed_call reserves the worst-case cost before each call (hard budget cap).
 S3 Runtime implements: LangChainLLM (below the marker).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 from langchain_core.messages import AIMessage, BaseMessage
 from pydantic import BaseModel, ConfigDict
 
+from aicorp.errors import TurnAborted
+from aicorp.governance.contracts import Reservation
 from aicorp.models.budget import Usage
 from aicorp.models.events import EventType
 from aicorp.models.org import AgentSpec
@@ -47,34 +51,98 @@ def governed_call(
     messages: Sequence[BaseMessage],
     tools: Sequence[dict[str, Any]],
 ) -> LLMResponse:
-    """The ONLY way runtime and roles code may call an LLM.
+    """The ONLY way runtime and roles code may call an LLM. The budget is a hard cap:
 
-    gate.check -> llm.call -> emit llm.call event -> ledger.charge (emits budget.charged).
-    Raises Halted / TurnAborted from the gate.
+    gate.check -> reserve the worst case (estimated input tokens + settings.max_tokens_per_call
+    output tokens) -> llm.call -> emit llm.call event -> ledger.settle (charges the actual
+    usage, or the reserved worst case when the provider reported none; emits budget.charged)
+    and releases the reservation. A failed call releases the reservation, charges nothing
+    and emits an llm.call event with payload error=<exception type name>.
+    Raises Halted / TurnAborted from the gate or the reservation.
     """
     services.gate.check(agent)
-    resp = services.llm.call(agent, messages, tools)
-    cost = services.ledger.cost_of(resp.model, resp.usage)
-    services.store.events.emit(
-        agent.run_id,
-        EventType.LLM_CALL,
-        agent.id,
-        payload={
+    estimate = estimate_usage(messages, tools, services.settings.max_tokens_per_call)
+    reservation = _reserve(services, agent, services.ledger.cost_of(agent.model, estimate))
+    try:
+        try:
+            resp = services.llm.call(agent, messages, tools)
+        except Exception as exc:
+            services.store.events.emit(
+                agent.run_id,
+                EventType.LLM_CALL,
+                agent.id,
+                payload={
+                    "model": agent.model,
+                    "agent_name": agent.name,
+                    "error": type(exc).__name__,  # never the message: it can echo the request
+                    "reserved_usd": reservation.usd,
+                },
+            )
+            raise
+        estimated = resp.usage.tokens_in == 0 and resp.usage.tokens_out == 0
+        cost = reservation.usd if estimated else services.ledger.cost_of(resp.model, resp.usage)
+        payload: dict[str, Any] = {
             "model": resp.model,
             "agent_name": agent.name,
             "tool_calls": [tc["name"] for tc in resp.message.tool_calls],
             "text": _preview(resp.message.content),
-        },
-        tokens_in=resp.usage.tokens_in,
-        tokens_out=resp.usage.tokens_out,
-        cost_usd=cost,
-    )
-    services.ledger.charge(agent.run_id, agent.id, resp.model, resp.usage)
-    return resp
+            "reserved_usd": reservation.usd,
+        }
+        if estimated:
+            payload["estimated"] = True
+        try:
+            services.store.events.emit(
+                agent.run_id,
+                EventType.LLM_CALL,
+                agent.id,
+                payload=payload,
+                tokens_in=resp.usage.tokens_in,
+                tokens_out=resp.usage.tokens_out,
+                cost_usd=cost,
+            )
+        finally:
+            # The call happened: charge it even if the event could not be written.
+            services.ledger.settle(reservation, resp.model, resp.usage)
+        return resp
+    finally:
+        services.ledger.release(reservation)  # no-op once settled
+
+
+def _reserve(services: "Services", agent: AgentSpec, usd: float) -> Reservation:
+    try:
+        return services.ledger.reserve(agent.run_id, agent.id, usd)
+    except TurnAborted as exc:
+        if exc.reason == "agent_budget_exceeded":
+            # The ledger now reads this agent as exhausted, so the gate's agent-budget
+            # check emits budget.exceeded once, escalates to the manager and raises.
+            services.gate.check(agent)
+        raise
+
+
+def estimate_usage(
+    messages: Sequence[BaseMessage], tools: Sequence[dict[str, Any]], max_tokens: int
+) -> Usage:
+    """Worst case for one call: input ~ ceil(chars / 3) of messages + tool schemas
+    (conservative: English runs about 4 chars per token), output = max_tokens."""
+    chars = sum(len(_message_text(m)) for m in messages)
+    if tools:
+        chars += len(json.dumps(list(tools), default=str))
+    return Usage(tokens_in=-(-chars // 3), tokens_out=max_tokens)
+
+
+def _message_text(m: BaseMessage) -> str:
+    text = m.content if isinstance(m.content, str) else json.dumps(m.content, default=str)
+    calls = getattr(m, "tool_calls", None)
+    if calls:
+        text += json.dumps(calls, default=str)
+    return text
 
 
 def _preview(content: Any, limit: int = 500) -> str:
-    text = content if isinstance(content, str) else str(content)
+    """Truncated, redacted text for the llm.call event (secrets never reach the log)."""
+    from aicorp.redact import redact  # local import: leaves the frozen import block as-is
+
+    text = redact(content if isinstance(content, str) else str(content))
     return text if len(text) <= limit else text[:limit] + "..."
 
 
@@ -125,15 +193,19 @@ class LangChainLLM:
     - cache one chat model per model string; bind_tools(tools) when tools is non-empty.
     - usage from AIMessage.usage_metadata (input_tokens / output_tokens), 0 if missing.
     - retry transient errors with exponential backoff (max 3 attempts).
+    - max_tokens (settings.max_tokens_per_call) caps every reply's output tokens, so the
+      ledger's worst-case reservation holds.
     """
 
     def __init__(
         self,
         *,
+        max_tokens: int | None = None,
         max_attempts: int = 3,
         base_delay_s: float = 1.0,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self.max_tokens = max_tokens
         self.max_attempts = max_attempts
         self.base_delay_s = base_delay_s
         self._sleep = sleep
@@ -146,7 +218,10 @@ class LangChainLLM:
                 from langchain.chat_models import init_chat_model
 
                 # Provider packages read their own API keys from the environment.
-                self._models[model] = init_chat_model(model)
+                kwargs: dict[str, Any] = {}
+                if self.max_tokens is not None:
+                    kwargs["max_tokens"] = self.max_tokens
+                self._models[model] = init_chat_model(model, **kwargs)
             return self._models[model]
 
     def call(

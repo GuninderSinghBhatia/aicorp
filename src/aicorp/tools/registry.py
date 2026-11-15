@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from aicorp.errors import ToolDenied
 from aicorp.models.events import EventType
 from aicorp.models.org import AgentSpec
+from aicorp.redact import redact
 from aicorp.tools.base import TOOL_NAMES, ToolContext, ToolRegistry, ToolResult, ToolSpec
 from aicorp.tools.memo_tools import SEND_MEMO
 from aicorp.tools.org_tools import DECLARE_DONE, HIRE, REQUEST_RETIRE
@@ -29,7 +30,9 @@ _OUTPUT_PREVIEW = 500
 
 
 def _preview(value: Any, limit: int) -> str:
+    """Truncated, redacted text for event payloads (secrets never reach the event log)."""
     text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
+    text = redact(text)
     return text if len(text) <= limit else text[:limit] + "..."
 
 
@@ -51,10 +54,10 @@ class DefaultToolRegistry:
     def _deny(self, ctx: ToolContext, name: str, args: Any, reason: str) -> ToolResult:
         ctx.services.store.events.emit(
             ctx.run_id, EventType.TOOL_DENIED, ctx.agent.id,
-            payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "reason": reason,
+            payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "reason": redact(reason),
                      "agent_name": ctx.agent.name},
         )
-        return ToolResult(ok=False, output=f"denied: {reason}")
+        return ToolResult(ok=False, output=f"denied: {redact(reason)}")
 
     def execute(self, ctx: ToolContext, name: str, args: dict[str, Any]) -> ToolResult:
         # 1. Gate first: Halted / TurnAborted propagate to the caller.
@@ -76,7 +79,7 @@ class DefaultToolRegistry:
         except ToolDenied as e:
             return self._deny(ctx, name, args, str(e))
         except Exception as e:  # noqa: BLE001 - surfaced to the agent and the event log
-            err = f"{type(e).__name__}: {e}"
+            err = redact(f"{type(e).__name__}: {e}")
             ctx.services.store.events.emit(
                 ctx.run_id, EventType.TOOL_CALL, ctx.agent.id,
                 payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "ok": False,

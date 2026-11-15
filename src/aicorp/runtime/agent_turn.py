@@ -13,6 +13,7 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from aicorp.errors import Halted, TurnAborted
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec
+from aicorp.redact import redact
 from aicorp.roles import prompts as prompts_role
 from aicorp.runtime.llm import governed_call
 from aicorp.services import Services
@@ -42,7 +43,7 @@ def run_agent_turn(
     except Halted as exc:
         outcome = f"halted ({exc.reason})"
     except Exception as exc:  # noqa: BLE001 - one agent's bug must not crash the run
-        _log.exception("agent %s turn failed", agent.name)
+        _log.exception("agent %s turn failed", agent.name, extra={"run_id": run_id})
         outcome = f"error ({type(exc).__name__})"
         _report_failure(services, agent, exc)
     finally:
@@ -52,6 +53,8 @@ def run_agent_turn(
 
 def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, str]:
     store = services.store
+    # Gate first (Part C 2.5 step 2): an aborted turn must leave the inbox unread.
+    services.gate.check(agent)
     inbox = store.unread_memos(agent.id)
     for memo in inbox:
         store.mark_read(memo.id, reader_id=agent.id)
@@ -97,8 +100,10 @@ def _report_failure(services: Services, agent: AgentSpec, exc: Exception) -> Non
                 from_id=SYSTEM,
                 to_id=agent.reports_to,
                 subject=f"{agent.name} failed this turn",
-                body=f"The runtime caught an error in {agent.name}'s turn: "
-                f"{type(exc).__name__}: {str(exc)[:300]}",
+                body=redact(
+                    f"The runtime caught an error in {agent.name}'s turn: "
+                    f"{type(exc).__name__}: {str(exc)[:300]}"
+                ),
             )
         )
     except Exception:  # noqa: BLE001

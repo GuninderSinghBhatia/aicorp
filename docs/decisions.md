@@ -24,6 +24,20 @@ builder's calls: choices the docs left open.
 - builder's call: 10% of the company cap is held back as reserve; agent budgets are scaled to fit the rest.
 - builder's call: Windows subprocess shell; `python` in commands resolves to the aicorp interpreter (it has pytest) by prepending its directory to PATH.
 
+## V1, fix phase (after review)
+
+- builder's call: hard cap by reservation. Each LLM call reserves its worst case (chars/3 input tokens + `max_tokens_per_call` output) atomically before calling and settles actual usage after; missing usage is charged at the reserved estimate. Once a reservation is refused the run (or agent) reads as exhausted.
+- builder's call: shell and test commands get an allowlisted environment (no secret-looking variables, no AICORP_*); stored outputs are redacted (`aicorp.redact`).
+- builder's call: tests count as green only with exit 0, a pytest summary line and at least one passed test; pytest runs with `--noconftest` and an empty external ini.
+- builder's call: `test_command` must be `python -m pytest` with plain args; no shell metacharacters.
+- builder's call: max_tester_retries = retries after the first attempt (1 + N attempts).
+- builder's call: the V1 tester is a function, not a separate compiled graph; it gets only the frozen spec and workspace snapshot (taken before running team code) and never sees memos. Revisit in V3.
+- builder's call: approval-time editing of the org chart is deferred to the V4 UI; V1 approves or rejects with a note.
+
+### Known V1 risks (closed in V3 by the Docker sandbox)
+- Subprocess commands are NOT a security boundary. Agent code with `run_shell` (or tests it writes) can read and write files outside the workspace, including the governance database (budgets, kill flag, forged verdict events). V1 treats builder and fixer agents as trusted; V3 runs generated code in a container that mounts only the workspace.
+- Detached background processes started by agent code can outlive a command or a kill.
+
 ## V2, Phase 0 (Lead)
 
 - builder's call: budgets are carved, not pooled. A hire moves `budget_usd` from the caller to the child (`budget.allocated` on both); retirement refunds the unspent part to the parent. A team's budget is the sum of its non-retired members' allocations, so company >= teams >= agents holds by construction.

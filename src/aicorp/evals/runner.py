@@ -21,3 +21,9 @@ def run_evals(settings: "Settings", *, tasks_dir: Path, names: list[str] | None 
     AFTER the run ends (builders never see them), run them for a REAL exit code, compute
     metrics from the event log, store an EvalResult per task (store.record_eval_result)."""
     raise NotImplementedError("V2 S5 Evals")
+
+
+def format_results(results: list[EvalResult]) -> str:
+    """Plain-text table: task, passed, hidden exit, status, $, tokens, wall s, hires,
+    memos, tester retries, plus a totals line (pass rate, total $)."""
+    raise NotImplementedError("V2 S5 Evals")

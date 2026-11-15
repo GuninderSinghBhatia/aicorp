@@ -468,14 +468,17 @@ def test_company_cap_halts_run_as_failed(h: Harness, monkeypatch: pytest.MonkeyP
     # agent budgets above the company cap, so only the company cap can stop the run
     monkeypatch.setattr(ceo_role, "ceo_agent_spec", lambda run_id, s: fake_ceo_agent_spec(
         run_id, s).model_copy(update={"budget_usd": 1.0}))
+    # Reservations hold the worst case (input estimate + max_tokens_per_call output) before
+    # each call; cap that output at the fake's 500 tokens so a $0.005 cap fits a few calls.
+    h.services.settings.max_tokens_per_call = 500
     company = h.company()
     # one fake call costs $0.002: plan + a couple of turns exhaust a $0.005 cap
     run_id = company.start("Build a todo CLI", budget_usd=0.005).run_id
     rep = company.approve(run_id)
     assert rep.status == "failed" and rep.failure_reason == "company_budget_exceeded"
     assert rep.cap_usd == 0.005
-    assert rep.spent_usd >= rep.cap_usd
-    assert rep.spent_usd <= rep.cap_usd + 0.002 + 1e-9  # at most one call over
+    assert rep.spent_usd > 0
+    assert rep.spent_usd <= rep.cap_usd + 1e-9  # hard cap: never over
     assert h.types(run_id)[-1] == EventType.RUN_FAILED
 
 
@@ -500,7 +503,8 @@ def test_tester_retries_exhausted(h: Harness) -> None:
     run_id = company.start("Build a todo CLI").run_id
     rep = company.approve(run_id)
     assert rep.status == "failed" and rep.failure_reason == "tester_retries_exhausted"
-    assert len(h.events(run_id, EventType.TEST_VERDICT)) == h.services.settings.limits.max_tester_retries
+    # one attempt plus max_tester_retries retries
+    assert len(h.events(run_id, EventType.TEST_VERDICT)) == h.services.settings.limits.max_tester_retries + 1
     assert rep.verdict is not None and not rep.verdict.passed
 
 

@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from aicorp.models.budget import LedgerEntry, Usage
-from aicorp.models.org import AgentSpec, HireRequest
+from aicorp.models.org import AgentSpec, HireRequest, new_id
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """Dollars held back for one in-flight LLM call (worst case: estimated input tokens
+    plus settings.max_tokens_per_call output tokens). Lives in memory in the ledger that
+    made it; one process runs a run."""
+
+    run_id: str
+    agent_id: str
+    usd: float
+    id: str = field(default_factory=new_id)
 
 
 class KillSwitch(Protocol):
@@ -30,14 +43,42 @@ class Ledger(Protocol):
         run, also emit budget.warning (payload: spent, cap, fraction)."""
         ...
 
+    def reserve(self, run_id: str, agent_id: str, usd: float) -> Reservation:
+        """Hold `usd` for one LLM call. ATOMIC with every other reserve/settle/charge of
+        this ledger (one lock), so parallel turns cannot all pass on the same headroom.
+
+        - agent budget - agent spent - agent's outstanding reservations < usd ->
+          raise TurnAborted("agent_budget_exceeded"). If the agent cannot afford it even
+          with nothing outstanding, the agent is exhausted: agent_remaining reads <= 0
+          from now on (so the gate's agent-budget check escalates).
+        - company cap - company spent - all outstanding reservations of the run < usd ->
+          emit budget.exceeded (payload scope="company") at most once per run, mark the
+          run exhausted (company_remaining reads <= 0 from now on) and raise
+          Halted("company_budget_exceeded").
+        """
+        ...
+
+    def settle(self, reservation: Reservation, model: str, usage: Usage) -> LedgerEntry:
+        """Charge the ACTUAL usage (as charge(): ledger row, budget.charged, maybe
+        budget.warning) and release the reservation, atomically. Usage with both counts 0
+        means the provider gave no usage: charge reservation.usd instead (tokens 0).
+        Raises ValueError if the reservation was already settled or released."""
+        ...
+
+    def release(self, reservation: Reservation) -> None:
+        """Drop a reservation without charging (the call failed). Idempotent."""
+        ...
+
     def agent_remaining(self, spec: AgentSpec) -> float:
-        """spec.budget_usd - spent by that agent."""
+        """spec.budget_usd - spent by that agent; at most 0 once the agent is exhausted
+        (see reserve)."""
         ...
 
     def company_spent(self, run_id: str) -> float: ...
 
     def company_remaining(self, run_id: str) -> float:
-        """run.company_budget_usd - company_spent."""
+        """run.company_budget_usd - company_spent; at most 0 once the run is exhausted
+        (see reserve), so the dispatcher stops the run."""
         ...
 
     # V2: hierarchical budgets. A team's budget is the sum of its non-retired members'

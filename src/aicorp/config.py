@@ -65,6 +65,10 @@ class Settings(BaseModel):
     max_memos_per_turn: int = 5
     # Dispatcher nudges the CEO this many times when nobody has work, then fails the run.
     max_idle_nudges: int = 3
+    # Output-token ceiling sent to the provider on every LLM call. The ledger reserves the
+    # worst case (estimated input + this many output tokens) before each call, so one call
+    # cannot overshoot the remaining budget.
+    max_tokens_per_call: int = 4096
 
     # ---- V2: HR policies (Part C 2.8) ----
     freeze_on_fraction: float = 0.8  # company spend >= this * cap -> freeze.on

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from langgraph.types import Command, Send
 
+from aicorp.errors import Halted, TurnAborted
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM
 from aicorp.runtime.run_ops import agent_by_role, end_run, phase_for, stop_reason
@@ -40,9 +41,14 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         return Command(goto="tester_branch", update={"superstep": superstep, "phase": "testing"})
 
     tester_ids = {a.id for a in store.list_agents(run_id) if a.role == "tester"}
-    ready = [a for a in store.agents_with_unread(run_id) if a not in tester_ids]
+    ready = [
+        a for a in store.agents_with_unread(run_id)
+        if a not in tester_ids and _can_take_turn(services, a)
+    ]
     nudges = state.get("idle_nudges", 0)
-    if not ready:
+    if ready:
+        nudges = 0  # someone has work again: the stall counter starts over
+    else:
         ceo = agent_by_role(services, run_id, "ceo")
         if ceo is None or nudges >= services.settings.max_idle_nudges:
             end_run(services, run_id, "failed", "stalled")
@@ -54,6 +60,23 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         )
         ready = [ceo.id]
 
+    return _fan_out(run_id, ready, superstep, nudges)
+
+
+def _can_take_turn(services: Services, agent_id: str) -> bool:
+    """Memos stay unread when the gate aborts a turn (retired or over budget), so such an
+    agent would be dispatched every superstep for nothing. Ask the gate once (it reports
+    budget.exceeded / escalates once) and skip the agent if it would abort."""
+    try:
+        services.gate.check(services.store.get_agent(agent_id))
+    except TurnAborted:
+        return False
+    except Halted:
+        return True  # run-level stop: the turn's own gate check ends it, as before
+    return True
+
+
+def _fan_out(run_id: str, ready: list[str], superstep: int, nudges: int) -> Command:
     sends = [
         Send("agent_turn", AgentTurnInput(run_id=run_id, agent_id=agent_id, superstep=superstep))
         for agent_id in ready

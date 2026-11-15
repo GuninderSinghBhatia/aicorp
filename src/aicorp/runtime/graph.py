@@ -59,6 +59,10 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         end_run(services, run_id, "failed", reason)
         return Command(goto="finish", update={"phase": "done"})
 
+    def _killed(run_id: str) -> Command:
+        end_run(services, run_id, "halted", "killswitch")
+        return Command(goto="finish", update={"phase": "halted"})
+
     # ---- ceo_plan -----------------------------------------------------------------
     def ceo_plan(state: CompanyState) -> Command:
         run_id = state["run_id"]
@@ -89,6 +93,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             return _halt(run_id, exc)
         except FileNotFoundError:
             return _fail(run_id, "unknown_template")
+        except Exception as exc:  # noqa: BLE001 - e.g. a provider 401: fail, don't escape
+            _log.exception("ceo_plan failed for run %s", run_id, extra={"run_id": run_id})
+            return _fail(run_id, _runtime_error(exc))
         if proposal is None:
             return _fail(run_id, "invalid_proposal")
         store.events.emit(run_id, EventType.ORG_PROPOSED, ceo.id, payload=proposal.model_dump())
@@ -120,6 +127,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         store.events.emit(
             run_id, EventType.HUMAN_REPLY, OWNER, payload={"approved": approved, "note": note}
         )
+        # Killed while waiting for the owner: the kill wins over the answer.
+        if store.is_killed(run_id):
+            return _killed(run_id)
         if not approved:
             store.events.emit(run_id, EventType.ORG_REJECTED, OWNER, payload={"note": note})
             end_run(services, run_id, "failed", "rejected_by_owner", actor_id=OWNER)
@@ -129,10 +139,25 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     # ---- apply_org ----------------------------------------------------------------
     def apply_org(state: CompanyState) -> Command:
         run_id = state["run_id"]
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        try:
+            return _apply_org(run_id)
+        except Exception as exc:  # noqa: BLE001 - fail the run, don't escape the graph
+            _log.exception("apply_org failed for run %s", run_id, extra={"run_id": run_id})
+            return _fail(run_id, _runtime_error(exc))
+
+    def _apply_org(run_id: str) -> Command:
         proposed = latest_event(services, run_id, EventType.ORG_PROPOSED)
         ceo = agent_by_role(services, run_id, "ceo")
         if proposed is None or ceo is None:
             return _fail(run_id, "no_proposal")
+        if any(a.id != ceo.id for a in store.list_agents(run_id)):
+            # Resumed twice (two racing approvals): the org is already applied and the
+            # other invocation is driving the run. Do not hire again or double-dispatch.
+            _log.warning("org already applied for run %s; not re-creating agents", run_id,
+                         extra={"run_id": run_id})
+            return Command(goto=END)
         proposal = OrgProposal.model_validate(proposed.payload)
         run = store.approve_org(run_id, proposal, actor_id=OWNER)
         rs = run_settings(settings, run)
@@ -207,7 +232,8 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         if verdict.passed:
             end_run(services, run_id, "finished", None)
             return Command(goto="finish", update={**update, "phase": "done"})
-        if store.get_run(run_id).tester_attempts >= settings.limits.max_tester_retries:
+        # One attempt plus up to max_tester_retries retries.
+        if store.get_run(run_id).tester_attempts > settings.limits.max_tester_retries:
             end_run(services, run_id, "failed", "tester_retries_exhausted")
             return Command(goto="finish", update={**update, "phase": "done"})
         # The tester already memoed the CEO with the failures; back to work.
@@ -229,7 +255,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g = StateGraph(CompanyState)
     g.add_node("ceo_plan", ceo_plan, destinations=("human_gate", "finish"))
     g.add_node("human_gate", human_gate, destinations=("apply_org", "finish"))
-    g.add_node("apply_org", apply_org, destinations=("dispatcher", "finish"))
+    g.add_node("apply_org", apply_org, destinations=("dispatcher", "finish", END))
     g.add_node("dispatcher", dispatcher, destinations=("agent_turn", "tester_branch", "finish"))
     g.add_node("agent_turn", agent_turn)
     g.add_node("tester_branch", tester_branch, destinations=("dispatcher", "finish"))
@@ -240,6 +266,10 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g.add_edge("hr_check", "dispatcher")
     g.add_edge("finish", END)
     return g.compile(checkpointer=checkpointer)
+
+
+def _runtime_error(exc: BaseException) -> str:
+    return f"runtime_error:{type(exc).__name__}"
 
 
 def graph_config(services: Services, run_id: str) -> dict[str, Any]:

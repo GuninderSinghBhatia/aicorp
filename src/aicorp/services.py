@@ -50,7 +50,7 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         ledger=ledger,
         gate=gate,
         killswitch=killswitch,
-        llm=llm or LangChainLLM(),
+        llm=llm or LangChainLLM(max_tokens=settings.max_tokens_per_call),
         tools=build_registry(),
         workspaces=WorkspaceManager(settings),
         hiring=HiringManager(store, ledger, settings),

@@ -8,6 +8,13 @@ Commands (FROZEN names and flags; S5 fills in behaviour):
   aicorp approve <run_id> [--reject] [--note TEXT] [--fake]
   aicorp kill <run_id> [--reason TEXT]
   aicorp events <run_id> [--follow] [--type TYPE ...] [--json]
+V2 (FROZEN; bodies live in aicorp.roles.templates_store and aicorp.evals.runner):
+  aicorp run ... [--template NAME]       start from a built-in or saved template
+  aicorp org <run_id>                    org tree with budgets, status and spend
+  aicorp save-template <run_id> <name>   save a finished run's org chart as a template
+  aicorp templates                       list saved templates
+  aicorp eval [--task NAME ...] [--fake] [--tasks-dir DIR]   run golden tasks
+  aicorp eval-results [--eval-run ID]    print stored eval results
 
 --fake uses the scripted demo company (aicorp.demo) instead of a real model.
 """
@@ -16,14 +23,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import re
 import sys
 from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
 from typing import Any
 
 from aicorp.config import FAKE_MODEL, Settings
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import Event, EventType
+from aicorp.redact import redact as redact_text
 from aicorp.runtime.company import Company, RunReport
 from aicorp.services import Services, build_services
 
@@ -56,6 +66,20 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--follow", action="store_true")
     ev.add_argument("--type", action="append", default=None)
     ev.add_argument("--json", action="store_true")
+    # ---- V2 ----
+    run.add_argument("--template", default="code_company", help="built-in or saved template")
+    org = sub.add_parser("org", help="show a run's org tree with budgets and spend")
+    org.add_argument("run_id")
+    st = sub.add_parser("save-template", help="save a finished run's org chart as a template")
+    st.add_argument("run_id")
+    st.add_argument("name")
+    sub.add_parser("templates", help="list saved templates")
+    evp = sub.add_parser("eval", help="run the golden eval tasks")
+    evp.add_argument("--task", action="append", default=None, help="task name (repeatable)")
+    evp.add_argument("--fake", action="store_true", help="use each task's scripted fake LLM")
+    evp.add_argument("--tasks-dir", default="evals/tasks")
+    evr = sub.add_parser("eval-results", help="print stored eval results")
+    evr.add_argument("--eval-run", default=None)
     return p
 
 
@@ -68,11 +92,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:  # argparse: 2 on usage errors, 0 on --help
         return exc.code if isinstance(exc.code, int) else EXIT_USAGE
     settings = Settings.from_env()
+    root_level = logging.getLogger().level
+    log_handlers = configure_logging(settings)
+    try:
+        return _dispatch(args, settings)
+    finally:
+        _remove_handlers(log_handlers)
+        logging.getLogger().setLevel(root_level)
+
+
+def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
     handlers: dict[str, Callable[[argparse.Namespace, Settings], int]] = {
         "run": _cmd_run,
         "approve": _cmd_approve,
         "kill": _cmd_kill,
         "events": _cmd_events,
+        "org": _cmd_org,
+        "save-template": _cmd_save_template,
+        "templates": _cmd_templates,
+        "eval": _cmd_eval,
+        "eval-results": _cmd_eval_results,
     }
     try:
         return handlers[args.command](args, settings)
@@ -84,6 +123,72 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_FAILED
 
 
+# ---- logging (Part C 2.14, V1 basic) ------------------------------------------
+
+LOG_FILE_NAME = "aicorp.log"
+
+
+class JsonLogFormatter(logging.Formatter):
+    """One JSON object per line: ts, level, logger, msg, run_id (from `extra`), exc.
+    Everything textual goes through aicorp.redact.redact."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        data: dict[str, Any] = {
+            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": redact_text(record.getMessage()),
+        }
+        run_id = getattr(record, "run_id", None)
+        if run_id:
+            data["run_id"] = str(run_id)
+        if record.exc_info:
+            data["exc"] = redact_text(self.formatException(record.exc_info))
+        return json.dumps(data, default=str)
+
+
+class BriefLogFormatter(logging.Formatter):
+    """stderr: one short redacted line, no traceback (the full one is in the log file)."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = redact_text(record.getMessage()).splitlines()[0] if record.getMessage() else ""
+        return f"aicorp {record.levelname.lower()}: {msg[:300]}"
+
+
+def configure_logging(settings: Settings) -> list[logging.Handler]:
+    """Root logger -> JSON lines in <AICORP_HOME>/aicorp.log (INFO+), and WARNING+ briefly
+    to stderr. Returns the handlers so main() can remove them. CLI stdout is untouched."""
+    root = logging.getLogger()
+    added: list[logging.Handler] = []
+    try:
+        settings.home.mkdir(parents=True, exist_ok=True)
+        fh = logging.FileHandler(settings.home / LOG_FILE_NAME, encoding="utf-8")
+        fh.setLevel(logging.INFO)
+        fh.setFormatter(JsonLogFormatter())
+        added.append(fh)
+    except OSError as exc:
+        _err(f"aicorp warning: cannot open log file ({exc}); logging to stderr only")
+    sh = logging.StreamHandler(sys.stderr)
+    sh.setLevel(logging.WARNING)
+    sh.setFormatter(BriefLogFormatter())
+    added.append(sh)
+    for handler in added:
+        root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+    return added
+
+
+def _remove_handlers(handlers: list[logging.Handler]) -> None:
+    root = logging.getLogger()
+    for handler in handlers:
+        root.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 # ---- commands ---------------------------------------------------------------
 
 
@@ -92,7 +197,7 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         _err("--budget must be a positive number of US dollars")
         return EXIT_USAGE
     company = Company(_services(settings, fake=args.fake, skip_planning=False))
-    report = company.start(args.goal, budget_usd=args.budget)
+    report = company.start(args.goal, budget_usd=args.budget, template=args.template)
     _out(f"run_id: {report.run_id}")
     _out(f"Goal: {report.goal}")
     if not report.awaiting_approval:
@@ -385,3 +490,59 @@ def _print_event_json(event: Event, names: _AgentNames) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ---- V2 commands (thin wrappers; logic lives in templates_store / evals.runner) ----------
+
+
+def _cmd_org(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.roles.templates_store import org_tree
+
+    services = _offline_services(settings)
+    services.store.get_run(args.run_id)  # NotFound -> exit 2
+    _out(org_tree(services, args.run_id))
+    return EXIT_OK
+
+
+def _cmd_save_template(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.roles.templates_store import save_template
+
+    services = _offline_services(settings)
+    run = services.store.get_run(args.run_id)
+    if run.status != "finished":
+        _err(f"only finished runs can be saved as templates (status: {run.status})")
+        return EXIT_USAGE
+    save_template(services, args.run_id, args.name)
+    _out(f"Saved template {args.name!r} from run {args.run_id}.")
+    _out(f"Use it with: aicorp run \"<goal>\" --template {args.name}")
+    return EXIT_OK
+
+
+def _cmd_templates(args: argparse.Namespace, settings: Settings) -> int:
+    services = _offline_services(settings)
+    rows = services.store.list_templates()
+    if not rows:
+        _out("No saved templates. Built-in: code_company.")
+        return EXIT_OK
+    for r in rows:
+        _out(f"{r['name']}  (from run {r['source_run_id']}, {r['created_at']})")
+    return EXIT_OK
+
+
+def _cmd_eval(args: argparse.Namespace, settings: Settings) -> int:
+    from pathlib import Path
+
+    from aicorp.evals.runner import format_results, run_evals
+
+    results = run_evals(settings, tasks_dir=Path(args.tasks_dir), names=args.task,
+                        fake=args.fake)
+    _out(format_results(results))
+    return EXIT_OK if results and all(r.passed for r in results) else EXIT_FAILED
+
+
+def _cmd_eval_results(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.evals.runner import format_results
+
+    services = _offline_services(settings)
+    _out(format_results(services.store.list_eval_results(args.eval_run)))
+    return EXIT_OK

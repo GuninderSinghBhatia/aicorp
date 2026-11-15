@@ -140,6 +140,40 @@ def build_plan_messages(goal: str, template: dict[str, Any]) -> list[BaseMessage
     return [SystemMessage(content=system), HumanMessage(content=human)]
 
 
+_SHELL_META = frozenset(";&|><`$()\n\r")
+_TEST_FLAGS = frozenset({"-q", "-x", "-qx", "-xq"})
+_TEST_ARG_RE = re.compile(r"^(?!-)[A-Za-z0-9_./\\\-]+(::[A-Za-z0-9_.\-\[\]]+)*$")
+
+
+def validate_test_command(cmd: str) -> str:
+    """The CEO picks the command the tester runs, so it is held to a narrow shape:
+    `python -m pytest`, then only -q / -x flags, `-p no:cacheprovider`, and plain
+    workspace paths or pytest node ids; no shell metacharacters. Returns the command
+    with single spaces; raises ValueError otherwise."""
+    bad = sorted({c for c in cmd if c in _SHELL_META})
+    if bad:
+        raise ValueError(f"test command contains shell metacharacters {bad!r}: {cmd!r}")
+    tokens = cmd.split()
+    if tokens[:3] != ["python", "-m", "pytest"]:
+        raise ValueError(f"test command must start with 'python -m pytest': {cmd!r}")
+    rest = tokens[3:]
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok in _TEST_FLAGS:
+            i += 1
+        elif tok == "-p" and i + 1 < len(rest) and rest[i + 1] == "no:cacheprovider":
+            i += 2
+        elif _TEST_ARG_RE.match(tok) and ".." not in tok.replace("\\", "/").split("/"):
+            i += 1
+        else:
+            raise ValueError(
+                f"test command argument {tok!r} not allowed (only -q, -x, "
+                "-p no:cacheprovider and workspace paths or node ids)"
+            )
+    return " ".join(tokens)
+
+
 def parse_proposal(message: AIMessage) -> OrgProposal:
     """Extract and validate the propose_org tool call. Raises ValueError if missing or
     invalid. Drops tools not in ROLE_TOOLS for that role (V1 is a fixed shape)."""
@@ -164,6 +198,7 @@ def parse_proposal(message: AIMessage) -> OrgProposal:
         raise ValueError("proposal has no acceptance criteria")
     if not proposal.test_command.strip():
         raise ValueError("proposal has an empty test command")
+    proposal.test_command = validate_test_command(proposal.test_command)
     names: set[str] = set()
     for r in proposal.roles:
         if r.role not in TEAM_ROLES:
