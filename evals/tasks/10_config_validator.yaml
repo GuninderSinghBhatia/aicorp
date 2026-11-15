@@ -1,0 +1,159 @@
+name: 10_config_validator
+prompt: |
+  Build a Python module `configcheck.py` (standard library only) that validates JSON
+  configs against a small schema.
+  - `validate(config: dict, schema: dict) -> list[str]` returns error strings, sorted
+    alphabetically ([] when valid). The schema maps field name -> rule dict with keys:
+    `type` (one of "str", "int", "float", "bool", "list", "dict"; required), `required`
+    (bool, default true), `min` / `max` (numbers; for int/float compare the value, for
+    str/list compare the length), `choices` (list of allowed values), and for type "dict"
+    an optional `schema` (nested rules, validated recursively).
+  - Type rules: bool is NOT an int or float; an int IS accepted for "float".
+  - Errors use the dotted path of the field (`db.port` for nested fields) and exactly
+    these formats, checked in this order, stopping at the first failing check per field:
+    `<path>: missing` (required field absent), `<path>: expected <type>`,
+    `<path>: below min <min>`, `<path>: above max <max>`, `<path>: not one of <choices>`
+    where <choices> is the Python repr of the choices list. Keys in the config that are
+    not in the schema give `<path>: unknown field`.
+  - `validate_file(path: str, schema: dict) -> list[str]` loads a JSON file and validates
+    it; if the file is not valid JSON or the top level is not an object, return
+    `["<root>: invalid JSON"]`.
+  Include pytest tests in `test_configcheck.py`.
+budget_usd: 2.0
+hidden_tests:
+  test_hidden_configcheck.py: |
+    import json
+
+    from configcheck import validate, validate_file
+
+    SCHEMA = {
+        "name": {"type": "str", "min": 2, "max": 10},
+        "debug": {"type": "bool", "required": False},
+        "ratio": {"type": "float", "min": 0, "max": 1, "required": False},
+        "mode": {"type": "str", "choices": ["dev", "prod"]},
+        "tags": {"type": "list", "required": False, "max": 2},
+        "db": {"type": "dict", "schema": {
+            "host": {"type": "str"},
+            "port": {"type": "int", "min": 1, "max": 65535},
+        }},
+    }
+    GOOD = {"name": "app", "mode": "dev", "db": {"host": "localhost", "port": 5432}}
+
+
+    def test_valid_config():
+        assert validate(GOOD, SCHEMA) == []
+        assert validate({**GOOD, "ratio": 1, "debug": True, "tags": ["a"]}, SCHEMA) == []
+
+
+    def test_missing_and_unknown():
+        cfg = {"mode": "dev", "db": {"host": "h"}, "extra": 1}
+        assert validate(cfg, SCHEMA) == ["db.port: missing", "extra: unknown field",
+                                         "name: missing"]
+
+
+    def test_types_bool_is_not_int():
+        cfg = {**GOOD, "debug": "yes", "db": {"host": "h", "port": True}}
+        assert validate(cfg, SCHEMA) == ["db.port: expected int", "debug: expected bool"]
+        assert validate({**GOOD, "ratio": False}, SCHEMA) == ["ratio: expected float"]
+
+
+    def test_ranges_and_lengths():
+        cfg = {**GOOD, "name": "a", "ratio": 1.5, "tags": [1, 2, 3],
+               "db": {"host": "h", "port": 0}}
+        assert validate(cfg, SCHEMA) == ["db.port: below min 1", "name: below min 2",
+                                         "ratio: above max 1", "tags: above max 2"]
+
+
+    def test_choices_and_order_of_checks():
+        assert validate({**GOOD, "mode": "test"}, SCHEMA) == [
+            "mode: not one of ['dev', 'prod']"]
+        assert validate({**GOOD, "mode": 3}, SCHEMA) == ["mode: expected str"]
+
+
+    def test_nested_dict_type():
+        assert validate({**GOOD, "db": [1]}, SCHEMA) == ["db: expected dict"]
+
+
+    def test_validate_file(tmp_path):
+        good = tmp_path / "good.json"
+        good.write_text(json.dumps(GOOD), encoding="utf-8")
+        assert validate_file(str(good), SCHEMA) == []
+        bad = tmp_path / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        assert validate_file(str(bad), SCHEMA) == ["<root>: invalid JSON"]
+        arr = tmp_path / "arr.json"
+        arr.write_text("[1, 2]", encoding="utf-8")
+        assert validate_file(str(arr), SCHEMA) == ["<root>: invalid JSON"]
+fake_script:
+  summary: configcheck.py validates nested configs with exact error messages; tests pass.
+  files:
+    configcheck.py: |
+      """Validate JSON configs against a small schema."""
+
+      import json
+
+      _TYPES = {"str": str, "int": int, "float": (int, float), "bool": bool, "list": list,
+                "dict": dict}
+
+
+      def _type_ok(value, type_name: str) -> bool:
+          if isinstance(value, bool) and type_name != "bool":
+              return False
+          return isinstance(value, _TYPES[type_name])
+
+
+      def _check(path: str, value, rule: dict) -> list[str]:
+          t = rule["type"]
+          if not _type_ok(value, t):
+              return [f"{path}: expected {t}"]
+          size = len(value) if t in ("str", "list") else value
+          if "min" in rule and t in ("int", "float", "str", "list") and size < rule["min"]:
+              return [f"{path}: below min {rule['min']}"]
+          if "max" in rule and t in ("int", "float", "str", "list") and size > rule["max"]:
+              return [f"{path}: above max {rule['max']}"]
+          if "choices" in rule and value not in rule["choices"]:
+              return [f"{path}: not one of {rule['choices']!r}"]
+          if t == "dict" and "schema" in rule:
+              return _validate(value, rule["schema"], f"{path}.")
+          return []
+
+
+      def _validate(config: dict, schema: dict, prefix: str) -> list[str]:
+          errors: list[str] = []
+          for name, rule in schema.items():
+              path = prefix + name
+              if name not in config:
+                  if rule.get("required", True):
+                      errors.append(f"{path}: missing")
+                  continue
+              errors += _check(path, config[name], rule)
+          errors += [f"{prefix}{k}: unknown field" for k in config if k not in schema]
+          return errors
+
+
+      def validate(config: dict, schema: dict) -> list[str]:
+          return sorted(_validate(config, schema, ""))
+
+
+      def validate_file(path: str, schema: dict) -> list[str]:
+          try:
+              with open(path, encoding="utf-8") as f:
+                  data = json.load(f)
+          except json.JSONDecodeError:
+              return ["<root>: invalid JSON"]
+          if not isinstance(data, dict):
+              return ["<root>: invalid JSON"]
+          return validate(data, schema)
+    test_configcheck.py: |
+      from configcheck import validate
+
+      SCHEMA = {"port": {"type": "int", "min": 1}, "tag": {"type": "str", "required": False}}
+
+
+      def test_valid():
+          assert validate({"port": 80}, SCHEMA) == []
+
+
+      def test_errors():
+          assert validate({"port": 0, "x": 1}, SCHEMA) == ["port: below min 1",
+                                                           "x: unknown field"]

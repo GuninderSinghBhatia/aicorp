@@ -1,0 +1,145 @@
+name: 09_calculator_parser
+prompt: |
+  Build a Python module `calc.py` (standard library only) with
+  `evaluate(expr: str) -> float`, an arithmetic expression evaluator written as a real
+  parser (do NOT use eval, exec, compile or the ast module). Grammar:
+  - numbers: integers or decimals like `3`, `2.5`, `.5`; spaces are allowed anywhere
+    between tokens;
+  - binary `+ - * /` with the usual precedence (`*` `/` before `+` `-`), left associative;
+  - `^` for exponent, right associative and binding tighter than unary minus on its left:
+    `2^3^2` == 512, `-2^2` == -4;
+  - unary `-` and `+`; parentheses.
+  Return a float. Raise ValueError for malformed input (empty, unknown characters,
+  unbalanced parentheses, dangling operators, two numbers in a row) and ZeroDivisionError
+  for division by zero.
+  Include pytest tests in `test_calc.py`.
+budget_usd: 1.5
+hidden_tests:
+  test_hidden_calc.py: |
+    import pytest
+
+    from calc import evaluate
+
+
+    @pytest.mark.parametrize("expr, value", [
+        ("1 + 2", 3), ("2 + 3 * 4", 14), ("(2 + 3) * 4", 20), ("10 / 4", 2.5),
+        ("10 - 3 - 2", 5), ("100 / 10 / 5", 2), ("2^3^2", 512), ("-2^2", -4),
+        ("(-2)^2", 4), ("--3", 3), ("-(1 + 2) * +3", -9), (".5 + 1.25", 1.75),
+        ("  7  ", 7), ("2*(3+(4-1))^2", 72),
+    ])
+    def test_values(expr, value):
+        result = evaluate(expr)
+        assert isinstance(result, float)
+        assert result == pytest.approx(value)
+
+
+    @pytest.mark.parametrize("expr", ["", "   ", "1 +", "(1 + 2", "1 + 2)", "2 3", "1 ** 2",
+                                      "abc", "__import__('os')", "1 $ 2", "()"])
+    def test_malformed(expr):
+        with pytest.raises(ValueError):
+            evaluate(expr)
+
+
+    def test_division_by_zero():
+        with pytest.raises(ZeroDivisionError):
+            evaluate("1 / (2 - 2)")
+fake_script:
+  summary: calc.py is a recursive-descent evaluator with precedence and errors; tests pass.
+  files:
+    calc.py: |
+      """Arithmetic expression evaluator (recursive descent, no eval)."""
+
+      import re
+
+      _TOKEN = re.compile(r"\s*(?:(\d+\.\d*|\.\d+|\d+)|(.))")
+
+
+      def _tokens(expr: str) -> list[str]:
+          out = []
+          for m in _TOKEN.finditer(expr):
+              num, op = m.groups()
+              if num is not None:
+                  out.append(num)
+              elif op is not None and not op.isspace():
+                  if op not in "+-*/^()":
+                      raise ValueError(f"unexpected character {op!r}")
+                  out.append(op)
+          return out
+
+
+      class _Parser:
+          def __init__(self, tokens: list[str]) -> None:
+              self.toks = tokens
+              self.i = 0
+
+          def peek(self) -> str | None:
+              return self.toks[self.i] if self.i < len(self.toks) else None
+
+          def take(self) -> str:
+              tok = self.peek()
+              if tok is None:
+                  raise ValueError("unexpected end of expression")
+              self.i += 1
+              return tok
+
+          def expr(self) -> float:
+              value = self.term()
+              while self.peek() in ("+", "-"):
+                  op = self.take()
+                  rhs = self.term()
+                  value = value + rhs if op == "+" else value - rhs
+              return value
+
+          def term(self) -> float:
+              value = self.unary()
+              while self.peek() in ("*", "/"):
+                  op = self.take()
+                  rhs = self.unary()
+                  value = value * rhs if op == "*" else value / rhs
+              return value
+
+          def unary(self) -> float:
+              if self.peek() in ("+", "-"):
+                  op = self.take()
+                  value = self.unary()
+                  return -value if op == "-" else value
+              return self.power()
+
+          def power(self) -> float:
+              base = self.atom()
+              if self.peek() == "^":
+                  self.take()
+                  return base ** self.unary()
+              return base
+
+          def atom(self) -> float:
+              tok = self.take()
+              if tok == "(":
+                  value = self.expr()
+                  if self.take() != ")":
+                      raise ValueError("expected ')'")
+                  return value
+              if tok in "+-*/^)":
+                  raise ValueError(f"unexpected {tok!r}")
+              return float(tok)
+
+
+      def evaluate(expr: str) -> float:
+          parser = _Parser(_tokens(expr))
+          value = parser.expr()
+          if parser.peek() is not None:
+              raise ValueError(f"unexpected {parser.peek()!r}")
+          return float(value)
+    test_calc.py: |
+      import pytest
+
+      from calc import evaluate
+
+
+      def test_precedence():
+          assert evaluate("2 + 3 * 4") == 14.0
+
+
+      def test_bad():
+          with pytest.raises(ValueError):
+              evaluate("1 +")
