@@ -5,6 +5,7 @@ RunReport and Company method signatures are FROZEN (S5 CLI depends on them).
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from typing import Any
 
@@ -18,8 +19,10 @@ from aicorp.models.org import SYSTEM, OrgProposal
 from aicorp.models.run import Run, RunStatus, Verdict
 from aicorp.roles import ceo as ceo_role
 from aicorp.runtime.graph import build_graph, graph_config
-from aicorp.runtime.run_ops import latest_event, run_settings
+from aicorp.runtime.run_ops import end_run, latest_event, run_settings
 from aicorp.services import Services
+
+_log = logging.getLogger(__name__)
 
 
 class RunReport(BaseModel):
@@ -77,7 +80,7 @@ class Company:
             "idle_nudges": 0,
             "turn_log": [],
         }
-        self.graph.invoke(initial, graph_config(s, run.id))
+        self._invoke(initial, run.id)
         return self.report(run.id)
 
     def approve(self, run_id: str, *, approved: bool = True, note: str = "") -> RunReport:
@@ -87,8 +90,26 @@ class Company:
         self.services.store.get_run(run_id)  # raises NotFound for unknown runs
         if not self.graph.get_state(config).interrupts:
             raise AicorpError(f"run {run_id} is not awaiting approval")
-        self.graph.invoke(Command(resume={"approved": approved, "note": note}), config)
+        # Re-check the stored status right before resuming: a second `aicorp approve`
+        # racing this one (or a run that already ended) must not resume the graph again.
+        status = self.services.store.get_run(run_id).status
+        if status != "awaiting_approval":
+            raise AicorpError(f"run {run_id} is not awaiting approval (status: {status})")
+        self._invoke(Command(resume={"approved": approved, "note": note}), run_id)
         return self.report(run_id)
+
+    def _invoke(self, inp: Any, run_id: str) -> None:
+        """Run the graph. An unexpected exception escaping a node (e.g. a provider 401)
+        ends the run as failed with reason "runtime_error:<ExceptionType>" (end_run emits
+        run.failed), so a run never stays non-terminal; the caller still gets a report."""
+        try:
+            self.graph.invoke(inp, graph_config(self.services, run_id))
+        except Exception as exc:  # noqa: BLE001 - surface as a failed run, not a crash
+            _log.exception("graph crashed for run %s", run_id, extra={"run_id": run_id})
+            try:
+                end_run(self.services, run_id, "failed", f"runtime_error:{type(exc).__name__}")
+            except Exception:  # noqa: BLE001
+                _log.exception("could not mark run %s failed", run_id, extra={"run_id": run_id})
 
     def report(self, run_id: str) -> RunReport:
         s = self.services
