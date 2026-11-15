@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] V2 living org (2026-11-16)
+
+### Added
+- Recursive hiring: `hire` / `request_retire` tools with every denial rule (can_hire, max_children, max_depth, max_agents, freeze, budget carved from the parent, tool subset, role/model/name validation); property tests prove no hire sequence exceeds the limits.
+- Hierarchical budgets: company -> team -> agent; hires carve from the parent, retirements refund in-flight-aware.
+- HR: protected agent outside the CEO subtree; hiring freeze at 80% (off under 70%), idle -> retired for hired agents with no open threads, retirement summary memo to the parent, payroll reports (periodic + final).
+- Collaboration: typed peer-to-peer memos (task, spec_gap, question, answer, review, status, decision), `team:<name>` fan-out, thread replies, artifact-id refs, memo size and rate limits, spec-gap flow.
+- Templates: `aicorp save-template` / `templates` / `run --template`, `aicorp org` tree with budgets, status and spend.
+- Evals: 10 golden tasks with hidden tests, `aicorp eval` / `eval-results`, results table with pass, $, tokens, wall time, hires, memos, tester retries.
+- `aicorp run --fake --demo shortener --budget 0.5`: spec gap, hire, HR freeze and a denied hire in one run.
+
 ## [0.1.0] V1 skeleton company (2026-11-15)
 
 ### Added
