@@ -71,9 +71,12 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
         )
     )
     tools = services.tools.schemas_for(agent)
-    ctx = ToolContext(services=services, run_id=run_id, agent=agent)
     max_steps = services.settings.limits.max_steps_per_agent_turn
     for step in range(1, max_steps + 1):
+        # V2: re-read the row every step. A hire earlier in this turn carves budget out of
+        # this agent (budget.allocated), and governance must see the current allocation.
+        agent = store.get_agent(agent.id)
+        ctx = ToolContext(services=services, run_id=run_id, agent=agent)
         resp = governed_call(services, agent, messages, tools)
         messages.append(resp.message)
         if not resp.message.tool_calls:
