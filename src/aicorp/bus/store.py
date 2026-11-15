@@ -22,6 +22,15 @@ _HIRED_FIELDS = {"name", "role", "team", "parent_id", "reports_to", "tools", "mo
                  "budget_usd", "depth", "protected"}
 
 
+
+def _status_event(old: str, new: str) -> EventType | None:
+    """Event for an agent status change: agent.idle, agent.retired, and agent.reactivated
+    for idle -> active only (any other "active" write emits nothing)."""
+    if new == "active":
+        return EventType.AGENT_REACTIVATED if old == "idle" else None
+    return {"idle": EventType.AGENT_IDLE, "retired": EventType.AGENT_RETIRED}.get(new)
+
+
 def _run_from_row(row: sqlite3.Row) -> Run:
     proposal = row["approved_proposal_json"]
     return Run.model_validate({
@@ -250,9 +259,9 @@ class SqliteStore:
     def set_agent_status(
         self, agent_id: str, status: AgentStatus, *, actor_id: str, reason: str = ""
     ) -> AgentSpec:
-        event_type = {"idle": EventType.AGENT_IDLE, "retired": EventType.AGENT_RETIRED}.get(status)
         with self.db.transaction() as conn:
             agent = self.get_agent(agent_id)
+            event_type = _status_event(agent.status, status)
             conn.execute("UPDATE agents SET status = ? WHERE id = ?", (status, agent_id))
             if event_type is not None:
                 self.events.emit(agent.run_id, event_type, actor_id, target_id=agent_id,
@@ -295,16 +304,19 @@ class SqliteStore:
     def set_agent_parent(
         self, agent_id: str, parent_id: str | None, *, reports_to: str, actor_id: str,
         reason: str,
+        new_depth: int | None = None,
     ) -> AgentSpec:
         with self.db.transaction() as conn:
             agent = self.get_agent(agent_id)
             conn.execute("UPDATE agents SET parent_id = ?, reports_to = ? WHERE id = ?",
                          (parent_id, reports_to, agent_id))
+            payload: dict[str, Any] = {
+                "name": agent.name, "old_parent_id": agent.parent_id,
+                "new_parent_id": parent_id, "reports_to": reports_to, "reason": reason}
+            if new_depth is not None:
+                payload["new_depth"] = new_depth
             self.events.emit(agent.run_id, EventType.AGENT_REPARENTED, actor_id,
-                             target_id=agent_id,
-                             payload={"name": agent.name, "old_parent_id": agent.parent_id,
-                                      "new_parent_id": parent_id, "reports_to": reports_to,
-                                      "reason": reason})
+                             target_id=agent_id, payload=payload)
         return self.get_agent(agent_id)
 
     def set_run_superstep(self, run_id: str, superstep: int) -> None:

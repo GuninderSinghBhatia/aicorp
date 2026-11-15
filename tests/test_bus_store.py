@@ -263,12 +263,17 @@ def test_set_agent_status_emits(store: SqliteStore, run: Run, status: str,
     assert e.payload == {"reason": "done"}
 
 
-def test_set_agent_status_active_emits_nothing(store: SqliteStore, run: Run) -> None:
+def test_set_agent_status_active_emits_reactivated_only_from_idle(
+        store: SqliteStore, run: Run) -> None:
     a = store.add_agent(_agent(run.id), actor_id="system")
+    n = len(_events(store, run.id))
+    store.set_agent_status(a.id, "active", actor_id="system")  # active -> active: nothing
+    assert len(_events(store, run.id)) == n
     store.set_agent_status(a.id, "idle", actor_id="system")
     n = len(_events(store, run.id))
     assert store.set_agent_status(a.id, "active", actor_id="system").status == "active"
-    assert len(_events(store, run.id)) == n
+    new = _events(store, run.id)[n:]
+    assert [e.type for e in new] == [EventType.AGENT_REACTIVATED]
     with pytest.raises(NotFound):
         store.set_agent_status("missing", "idle", actor_id="system")
 

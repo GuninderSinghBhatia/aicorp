@@ -170,13 +170,22 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         )
         store.add_agent(tester, actor_id=SYSTEM)
         # V2: one HR agent per company, protected and outside the CEO subtree.
+        # The CEO cannot name a seat "hr" (reserved), but if the name is taken anyway the run
+        # goes on without an HR agent rather than crashing on the duplicate.
         try:
             hr = hr_role.hr_agent_spec(run_id, rs).model_copy(
                 update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
             )
-            store.add_agent(hr, actor_id=SYSTEM)
+            if store.get_agent_by_name(run_id, hr.name) is not None:
+                _log.warning("HR agent not added for run %s: name %r is taken", run_id,
+                             hr.name, extra={"run_id": run_id})
+            else:
+                store.add_agent(hr, actor_id=SYSTEM)
         except NotImplementedError:  # Phase 0 stub until V2 S2 HR merges
             pass
+        except ValueError:  # duplicate name raced in: same outcome as above
+            _log.warning("HR agent not added for run %s: duplicate name", run_id,
+                         extra={"run_id": run_id})
         criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
         store.send_memo(
             Memo(
@@ -251,6 +260,11 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             services.workspaces.get(run_id).commit(f"run {run.status}", author=SYSTEM)
         except Exception:  # noqa: BLE001 - a missing workspace must not crash finish
             _log.warning("final workspace commit failed for run %s", run_id, exc_info=True)
+        # V2: the final HR payroll report (once per run; never fails finish).
+        try:
+            hr_role.maybe_payroll_report(services, run_id, run.superstep, final=True)
+        except Exception:  # noqa: BLE001 - Halted/TurnAborted included
+            _log.warning("final payroll report failed for run %s", run_id, exc_info=True)
         return {"phase": phase_for(run.status)}
 
     g = StateGraph(CompanyState)
