@@ -167,12 +167,15 @@ def test_read_and_list_files(co: Company) -> None:
 
 
 def test_send_memo_by_name(co: Company) -> None:
+    # V2: path refs must exist and are resolved to the latest artifact id for that path.
+    assert co.call("planner", "write_file", {"path": "PLAN.md", "content": "plan"}).ok
+    art = [a for a in co.store.list_artifacts(co.run.id) if a.path == "PLAN.md"][-1]
     res = co.call("planner", "send_memo", {"to": "builder", "kind": "task", "subject": "Build",
                                            "body": "See PLAN.md", "artifact_refs": ["PLAN.md"]})
     assert res.ok
     memos = co.store.unread_memos(co.agent("builder").id)
     assert len(memos) == 1 and memos[0].from_id == co.agent("planner").id
-    assert memos[0].artifact_refs == ["PLAN.md"]
+    assert memos[0].artifact_refs == [art.id]
     assert co.events(EventType.MEMO_SENT)
 
 

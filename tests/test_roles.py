@@ -131,7 +131,9 @@ def test_team_budgets_scaled_down_proportionally(settings: Settings) -> None:
     c = ceo_mod.ceo_agent_spec("r1", settings)
     t = ceo_mod.tester_agent_spec("r1", settings)
     team = ceo_mod.team_agent_specs("r1", p, c, settings)
-    total = c.budget_usd + t.budget_usd + sum(a.budget_usd for a in team)
+    from aicorp.roles.hr import hr_agent_spec  # V2: HR's seat also comes out of the cap
+    hr = hr_agent_spec("r1", settings)
+    total = c.budget_usd + t.budget_usd + hr.budget_usd + sum(a.budget_usd for a in team)
     assert total <= _usable(settings) + 1e-9
     assert total == pytest.approx(_usable(settings), abs=1e-5)
     assert team[1].budget_usd == pytest.approx(2 * team[0].budget_usd, abs=1e-5)
@@ -336,3 +338,19 @@ def test_plan_messages_name_hiring_seats_and_limits() -> None:
     assert "at most 1 sub-agents per seat" in system.content
     assert "Seats that may hire in this template: builder" in human.content
     assert '"max_children": 1' in human.content  # template's 2 capped at the limit
+
+
+def test_team_budgets_leave_room_for_ceo_tester_and_hr(settings: Settings) -> None:
+    """CEO + tester + HR + team never exceed cap * (1 - reserve), even with greedy seats."""
+    from aicorp.models.org import OrgProposal, RoleProposal
+    from aicorp.roles.hr import hr_agent_spec
+
+    greedy = OrgProposal(
+        roles=[RoleProposal(name=n, role=n, system_prompt="x", tools=["send_memo"], budget_usd=5.0)
+               for n in ("planner", "builder", "fixer")],
+        spec="s", acceptance_criteria=["a"])
+    ceo = ceo_mod.ceo_agent_spec("r", settings)
+    team = ceo_mod.team_agent_specs("r", greedy, ceo, settings)
+    total = (ceo.budget_usd + ceo_mod.tester_agent_spec("r", settings).budget_usd
+             + hr_agent_spec("r", settings).budget_usd + sum(a.budget_usd for a in team))
+    assert total <= settings.limits.company_budget_usd * (1 - settings.budget_reserve_fraction) + 1e-9

@@ -1,4 +1,15 @@
-"""Dispatcher node: decides each superstep who works next. Part C 1.3 step 5. S3 Runtime."""
+"""Dispatcher node: decides each superstep who works next. Part C 1.3 step 5. S3 Runtime.
+
+V2 (S3 Collaboration): every ACTIVE, non-protected agent with unread memos gets one
+agent_turn per superstep, fanned out in parallel with Send. That covers:
+- hired agents: hire inserts an active row and sends its first task memo, so the new
+  agent is dispatched in the next superstep;
+- idle agents: the dispatcher never reactivates anyone. HR's hr_check node (runs after
+  every superstep, before the dispatcher) sets an idle agent with unread memos back to
+  active; until then its memos wait. Retired agents never take turns;
+- protected agents (tester, HR) never take turns here: the tester runs in tester_branch
+  and HR acts through hr_check.
+"""
 
 from __future__ import annotations
 
@@ -40,11 +51,7 @@ def dispatch(services: Services, state: CompanyState) -> Command:
     if store.get_run(run_id).done_declared:
         return Command(goto="tester_branch", update={"superstep": superstep, "phase": "testing"})
 
-    tester_ids = {a.id for a in store.list_agents(run_id) if a.role == "tester"}
-    ready = [
-        a for a in store.agents_with_unread(run_id)
-        if a not in tester_ids and _can_take_turn(services, a)
-    ]
+    ready = _ready_agents(services, run_id)
     nudges = state.get("idle_nudges", 0)
     if ready:
         nudges = 0  # someone has work again: the stall counter starts over
@@ -61,6 +68,21 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         ready = [ceo.id]
 
     return _fan_out(run_id, ready, superstep, nudges)
+
+
+def _ready_agents(services: Services, run_id: str) -> list[str]:
+    """Active, non-protected agents with unread memos that the gate would let work, in
+    creation order, without duplicates."""
+    store = services.store
+    agents = {a.id: a for a in store.list_agents(run_id)}
+    ready: list[str] = []
+    for agent_id in dict.fromkeys(store.agents_with_unread(run_id)):
+        a = agents.get(agent_id)
+        if a is None or a.status != "active" or a.protected or a.role == "tester":
+            continue
+        if _can_take_turn(services, agent_id):
+            ready.append(agent_id)
+    return ready
 
 
 def _can_take_turn(services: Services, agent_id: str) -> bool:

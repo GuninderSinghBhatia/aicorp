@@ -303,7 +303,10 @@ def team_agent_specs(
     Seats with can_hire get the hire and request_retire tools; other seats never do."""
     tester_budget = tester_agent_spec(run_id, settings).budget_usd
     usable = _cap(settings) * (1 - settings.budget_reserve_fraction)
-    available = max(usable - ceo.budget_usd - tester_budget, 0.0)
+    # V2: the HR seat (protected, added by apply_org) also comes out of the usable cap.
+    hr_share = float((load_template(DEFAULT_TEMPLATE).get("hr") or {}).get("budget_share", 0.0))
+    hr_budget = _round_usd(hr_share * _cap(settings))
+    available = max(usable - ceo.budget_usd - tester_budget - hr_budget, 0.0)
     total = sum(r.budget_usd for r in proposal.roles)
     factor = 1.0 if total <= available else (available / total if total > 0 else 0.0)
     limits = settings.limits
