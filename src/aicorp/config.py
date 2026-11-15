@@ -66,6 +66,15 @@ class Settings(BaseModel):
     # Dispatcher nudges the CEO this many times when nobody has work, then fails the run.
     max_idle_nudges: int = 3
 
+    # ---- V2: HR policies (Part C 2.8) ----
+    freeze_on_fraction: float = 0.8  # company spend >= this * cap -> freeze.on
+    freeze_off_fraction: float = 0.7  # back under this * cap -> freeze.off
+    idle_after_supersteps: int = 3  # no turn and no unread memo for N supersteps -> idle
+    retire_after_idle_supersteps: int = 3  # idle for M more supersteps -> retired
+    payroll_every_supersteps: int = 5  # HR payroll report cadence (plus one at run end)
+    # Fraction of a parent's remaining budget it must keep when hiring (hire reserve).
+    hire_reserve_fraction: float = 0.1
+
     @property
     def db_path(self) -> Path:
         return self.home / "aicorp.sqlite"

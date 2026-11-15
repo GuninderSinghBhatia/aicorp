@@ -1,57 +1,22 @@
-"""Org tools: send_memo, declare_done. Part C 2.6.
-
-send_memo addresses colleagues by NAME. Denied: unknown or retired names, yourself,
-protected agents (the tester sits outside the chain of command), and more than
-settings.max_memos_per_turn memos since the agent's last_active_at.
+"""Org tools: declare_done, hire, request_retire. Part C 2.6, 2.7.
+V2 stream S1 Hiring owns this file (hire / request_retire handlers).
 """
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from aicorp.errors import ToolDenied
-from aicorp.models.memos import Memo, MemoKind
+from aicorp.models.org import HireRequest
 from aicorp.tools.base import ToolContext, ToolSpec
-
-
-class SendMemoArgs(BaseModel):
-    to: str = Field(description="Recipient agent NAME, e.g. 'builder'.")
-    kind: MemoKind
-    subject: str
-    body: str = Field(description="Under 200 words; reference files by path or artifact id.")
-    artifact_refs: list[str] = Field(default_factory=list)
-    requires_response: bool = False
 
 
 class DeclareDoneArgs(BaseModel):
     summary: str = Field(description="What was delivered and where (paths).")
 
 
-def _send_memo(ctx: ToolContext, args: SendMemoArgs) -> str:
-    store = ctx.services.store
-    me = store.get_agent(ctx.agent.id)
-    target = store.get_agent_by_name(ctx.run_id, args.to)
-    if target is None:
-        names = [a.name for a in store.list_agents(ctx.run_id, status="active")
-                 if not a.protected and a.id != me.id]
-        raise ToolDenied(f"unknown recipient {args.to!r}; colleagues: {', '.join(names)}")
-    if target.id == me.id:
-        raise ToolDenied("you cannot send a memo to yourself")
-    if target.protected:
-        raise ToolDenied(f"{target.name} is protected and does not take memos from the team")
-    if target.status == "retired":
-        raise ToolDenied(f"{target.name} is retired")
-    limit = ctx.services.settings.max_memos_per_turn
-    sent = [m for m in store.list_memos(ctx.run_id)
-            if m.from_id == me.id and m.created_at >= me.last_active_at]
-    if len(sent) >= limit:
-        raise ToolDenied(f"memo limit reached ({limit} per turn); finish your turn")
-    memo = store.send_memo(Memo(
-        run_id=ctx.run_id, kind=args.kind, from_id=me.id, to_id=target.id,
-        subject=args.subject, body=args.body, artifact_refs=args.artifact_refs,
-        requires_response=args.requires_response,
-    ))
-    return f"memo {memo.id} sent to {target.name}"
+class RequestRetireArgs(BaseModel):
+    agent: str = Field(description="NAME of one of your own direct reports.")
+    reason: str
 
 
 def _declare_done(ctx: ToolContext, args: DeclareDoneArgs) -> str:
@@ -59,15 +24,35 @@ def _declare_done(ctx: ToolContext, args: DeclareDoneArgs) -> str:
     return "done declared; the independent tester will now verify the deliverable"
 
 
-SEND_MEMO = ToolSpec(
-    name="send_memo",
-    description="Send a short memo to a colleague by name.",
-    args_model=SendMemoArgs,
-    handler=_send_memo,
-)
+def _hire(ctx: ToolContext, args: HireRequest) -> str:
+    """services.hiring.hire(caller, args); HireDenied propagates (-> tool.denied)."""
+    raise NotImplementedError("V2 S1 Hiring")
+
+
+def _request_retire(ctx: ToolContext, args: RequestRetireArgs) -> str:
+    """Only for the caller's own non-protected direct reports; HR (services.hiring.retire)
+    performs it with actor "hr"."""
+    raise NotImplementedError("V2 S1 Hiring")
+
+
 DECLARE_DONE = ToolSpec(
     name="declare_done",
     description="Declare the deliverable ready; the independent tester then verifies it.",
     args_model=DeclareDoneArgs,
     handler=_declare_done,
+)
+HIRE = ToolSpec(
+    name="hire",
+    description=(
+        "Hire a sub-agent that reports to you. Its budget is carved from yours; its tools "
+        "must be a subset of yours. It receives task_subject/task_body as its first memo."
+    ),
+    args_model=HireRequest,
+    handler=_hire,
+)
+REQUEST_RETIRE = ToolSpec(
+    name="request_retire",
+    description="Ask HR to retire one of your own direct reports (it hands back a summary).",
+    args_model=RequestRetireArgs,
+    handler=_request_retire,
 )

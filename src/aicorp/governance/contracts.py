@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from aicorp.models.budget import LedgerEntry, Usage
-from aicorp.models.org import AgentSpec
+from aicorp.models.org import AgentSpec, HireRequest
 
 
 class KillSwitch(Protocol):
@@ -38,6 +38,48 @@ class Ledger(Protocol):
 
     def company_remaining(self, run_id: str) -> float:
         """run.company_budget_usd - company_spent."""
+        ...
+
+    # V2: hierarchical budgets. A team's budget is the sum of its non-retired members'
+    # allocations; allocations are carved from parents, so the tree never exceeds the cap.
+    def team_spent(self, run_id: str, team: str) -> float: ...
+
+    def team_budget(self, run_id: str, team: str) -> float: ...
+
+
+class HiringPolicy(Protocol):
+    """V2. Part C 2.7. Implemented by governance/hiring.py (stream S1 Hiring)."""
+
+    def check(self, caller: AgentSpec, req: HireRequest) -> None:
+        """Raise aicorp.errors.HireDenied(reason) if ANY rule fails, else return:
+        - "cannot_hire": caller.can_hire is False
+        - "max_children": caller already has >= caller.max_children non-retired children
+        - "max_depth": caller.depth + 1 > limits.max_depth
+        - "max_agents": non-retired agents in the run >= limits.max_agents
+        - "hiring_freeze": run.hiring_frozen
+        - "budget": req.budget_usd > caller's remaining budget * (1 - hire_reserve_fraction)
+        - "tools_not_subset": req.tools not a subset of caller.tools, or contains a
+          CEO-only tool
+        - "name_taken": name already used in the run, or a reserved name
+          (ceo, tester, hr, owner, system), or starts with "team:"
+        Read-only: emits nothing (the registry emits tool.denied)."""
+        ...
+
+    def hire(self, caller: AgentSpec, req: HireRequest) -> AgentSpec:
+        """Atomically (one lock for the whole check-and-insert, so parallel hires cannot
+        both pass a limit): check(); carve req.budget_usd out of the caller
+        (store.set_agent_budget -> budget.allocated); add the child (store.add_agent ->
+        agent.hired; parent = reports_to = caller, depth = caller.depth + 1, team =
+        req.team or caller.team, model = req.model or settings.model_for_role(req.role));
+        send the first task memo from the caller (memo.sent). Returns the new AgentSpec."""
+        ...
+
+    def retire(self, agent_id: str, *, actor_id: str, reason: str) -> AgentSpec:
+        """Retire an agent (never a protected one, never the CEO -> raises ToolDenied).
+        Order: write the retirement summary memo to the parent (what the agent knew:
+        artifacts it wrote, open threads, last memos); set status retired (agent.retired);
+        refund its unspent budget to the parent (budget.allocated on both). Children of a
+        retired agent are re-parented to the retired agent's parent (builder's call)."""
         ...
 
 

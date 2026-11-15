@@ -55,6 +55,8 @@ class AgentSpec(BaseModel):
     status: AgentStatus = "active"
     created_at: datetime = Field(default_factory=utcnow)
     last_active_at: datetime = Field(default_factory=utcnow)
+    # V2: superstep of the agent's last turn (HR idle detection). 0 = never ran.
+    last_active_superstep: int = 0
 
 
 class RoleProposal(BaseModel):
@@ -66,6 +68,9 @@ class RoleProposal(BaseModel):
     system_prompt: str = Field(description="Role-specific instructions for this agent.")
     tools: list[str]
     budget_usd: float = Field(gt=0)
+    # V2: may this seat hire sub-agents (within limits) and how many.
+    can_hire: bool = False
+    max_children: int = Field(default=0, ge=0)
 
 
 class OrgProposal(BaseModel):
@@ -82,3 +87,20 @@ class OrgProposal(BaseModel):
         default="python -m pytest -q -p no:cacheprovider",
         description="Command the tester runs in the workspace; exit code 0 means pass.",
     )
+
+
+class HireRequest(BaseModel):
+    """Arguments of the `hire` tool (V2). Part C 2.7. The new agent's parent is the caller;
+    its budget is carved out of the caller's own budget."""
+
+    name: str = Field(description="Unique short name for the new agent, e.g. 'intern1'.")
+    role: str = Field(description="Role key, e.g. 'intern', 'researcher'.")
+    team: str = Field(default="", description="Team; empty = the caller's team.")
+    system_prompt: str
+    tools: list[str] = Field(description="Must be a subset of the caller's own tools.")
+    budget_usd: float = Field(gt=0, description="Carved from the caller's remaining budget.")
+    can_hire: bool = False
+    max_children: int = Field(default=0, ge=0)
+    model: str = Field(default="", description="Empty = the default model for the role.")
+    task_subject: str = Field(description="Subject of the first task memo to the new agent.")
+    task_body: str = Field(description="Body of the first task memo (under 200 words).")

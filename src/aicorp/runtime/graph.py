@@ -23,7 +23,9 @@ from aicorp.errors import Halted, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, OrgProposal
+from aicorp.governance import policies
 from aicorp.roles import ceo as ceo_role
+from aicorp.roles import hr as hr_role
 from aicorp.roles import tester as tester_role
 from aicorp.runtime.agent_turn import run_agent_turn
 from aicorp.runtime.dispatcher import dispatch
@@ -141,6 +143,14 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
         )
         store.add_agent(tester, actor_id=SYSTEM)
+        # V2: one HR agent per company, protected and outside the CEO subtree.
+        try:
+            hr = hr_role.hr_agent_spec(run_id, rs).model_copy(
+                update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
+            )
+            store.add_agent(hr, actor_id=SYSTEM)
+        except NotImplementedError:  # Phase 0 stub until V2 S2 HR merges
+            pass
         criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
         store.send_memo(
             Memo(
@@ -157,7 +167,28 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         return dispatch(services, state)
 
     def agent_turn(inp: AgentTurnInput) -> dict[str, Any]:
-        return {"turn_log": [run_agent_turn(services, inp["run_id"], inp["agent_id"])]}
+        line = run_agent_turn(services, inp["run_id"], inp["agent_id"], inp.get("superstep"))
+        return {"turn_log": [line]}
+
+    # ---- hr_check (V2) ------------------------------------------------------------
+    def hr_check(state: CompanyState) -> dict[str, Any]:
+        """After every superstep: deterministic HR policies, then a payroll report when due.
+        HR never stops the run; its failures are logged, not raised."""
+        run_id = state["run_id"]
+        superstep = state.get("superstep", 0)
+        try:
+            policies.apply_hr_policies(services, run_id, superstep)
+        except NotImplementedError:  # Phase 0 stub until V2 S2 HR merges
+            pass
+        except Exception:  # noqa: BLE001
+            _log.exception("hr policies failed for run %s", run_id)
+        try:
+            hr_role.maybe_payroll_report(services, run_id, superstep)
+        except (Halted, TurnAborted, NotImplementedError):
+            pass
+        except Exception:  # noqa: BLE001
+            _log.exception("payroll report failed for run %s", run_id)
+        return {}
 
     # ---- tester_branch ------------------------------------------------------------
     def tester_branch(state: CompanyState) -> Command:
@@ -204,7 +235,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g.add_node("tester_branch", tester_branch, destinations=("dispatcher", "finish"))
     g.add_node("finish", finish)
     g.add_edge(START, "ceo_plan")
-    g.add_edge("agent_turn", "dispatcher")
+    g.add_node("hr_check", hr_check)
+    g.add_edge("agent_turn", "hr_check")
+    g.add_edge("hr_check", "dispatcher")
     g.add_edge("finish", END)
     return g.compile(checkpointer=checkpointer)
 

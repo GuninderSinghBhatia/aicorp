@@ -2,7 +2,8 @@
 
 Tool modules: tools/workspace.py (read_file, write_file, list_files),
 tools/shell.py (run_shell), tools/test_runner.py (run_tests),
-tools/org_tools.py (send_memo, declare_done).
+tools/memo_tools.py (send_memo), tools/org_tools.py (declare_done, hire,
+request_retire).
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ from aicorp.errors import ToolDenied
 from aicorp.models.events import EventType
 from aicorp.models.org import AgentSpec
 from aicorp.tools.base import TOOL_NAMES, ToolContext, ToolRegistry, ToolResult, ToolSpec
-from aicorp.tools.org_tools import DECLARE_DONE, SEND_MEMO
+from aicorp.tools.memo_tools import SEND_MEMO
+from aicorp.tools.org_tools import DECLARE_DONE, HIRE, REQUEST_RETIRE
 from aicorp.tools.shell import RUN_SHELL
 from aicorp.tools.test_runner import RUN_TESTS
 from aicorp.tools.workspace import LIST_FILES, READ_FILE, WRITE_FILE
@@ -92,6 +94,7 @@ class DefaultToolRegistry:
 
 ALL_TOOLS: tuple[ToolSpec, ...] = (
     SEND_MEMO, READ_FILE, WRITE_FILE, LIST_FILES, RUN_SHELL, RUN_TESTS, DECLARE_DONE,
+    HIRE, REQUEST_RETIRE,
 )
 if {t.name for t in ALL_TOOLS} != set(TOOL_NAMES):  # pragma: no cover - import-time guard
     raise RuntimeError("tool registry is out of sync with TOOL_NAMES")

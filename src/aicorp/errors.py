@@ -35,5 +35,14 @@ class ToolDenied(AicorpError):
     the message as the tool result; the run continues."""
 
 
+class HireDenied(ToolDenied):
+    """A hire was refused by a denial rule (Part C 2.7). The registry turns it into a
+    tool.denied event. reason is machine-readable, e.g. "max_agents", "hiring_freeze"."""
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        self.reason = reason
+        super().__init__(message or reason)
+
+
 class NotFound(AicorpError):
     """A row (agent, memo, run, artifact) does not exist."""

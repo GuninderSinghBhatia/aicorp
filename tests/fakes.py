@@ -16,6 +16,7 @@ from typing import Any
 from aicorp.config import Settings
 from aicorp.errors import Halted, NotFound, TurnAborted
 from aicorp.models.budget import LedgerEntry, Usage
+from aicorp.models.evals import EvalResult
 from aicorp.models.events import Event, EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal, utcnow
@@ -71,6 +72,8 @@ class InMemoryStore:
         self.memos: dict[str, Memo] = {}
         self.ledger: list[LedgerEntry] = []
         self.artifacts: dict[str, Artifact] = {}
+        self.templates: dict[str, dict[str, str | None]] = {}
+        self.eval_results: list[EvalResult] = []
 
     # runs
     def create_run(self, run: Run) -> Run:
@@ -162,8 +165,61 @@ class InMemoryStore:
             self.events.emit(a.run_id, et, actor_id, target_id=agent_id, payload={"reason": reason})
         return a
 
-    def touch_agent(self, agent_id: str) -> None:
-        self.agents[agent_id] = self.get_agent(agent_id).model_copy(update={"last_active_at": utcnow()})
+    def touch_agent(self, agent_id: str, superstep: int | None = None) -> None:
+        upd: dict[str, Any] = {"last_active_at": utcnow()}
+        if superstep is not None:
+            upd["last_active_superstep"] = superstep
+        self.agents[agent_id] = self.get_agent(agent_id).model_copy(update=upd)
+
+    # V2
+    def children_of(self, agent_id: str, *, include_retired: bool = False) -> list[AgentSpec]:
+        return [a for a in self.agents.values()
+                if a.parent_id == agent_id and (include_retired or a.status != "retired")]
+
+    def set_agent_budget(self, agent_id: str, budget_usd: float, *, actor_id: str,
+                         reason: str) -> AgentSpec:
+        if budget_usd < 0:
+            raise ValueError("budget_usd must be >= 0")
+        with self._lock:
+            old = self.get_agent(agent_id)
+            a = old.model_copy(update={"budget_usd": budget_usd})
+            self.agents[agent_id] = a
+            self.events.emit(a.run_id, EventType.BUDGET_ALLOCATED, actor_id, target_id=agent_id,
+                             payload={"name": a.name, "old": old.budget_usd, "new": budget_usd,
+                                      "reason": reason})
+        return a
+
+    def set_run_superstep(self, run_id: str, superstep: int) -> None:
+        self._update_run(run_id, superstep=superstep)
+
+    def set_hiring_frozen(self, run_id: str, frozen: bool, *, actor_id: str, reason: str) -> bool:
+        with self._lock:
+            if self.get_run(run_id).hiring_frozen == frozen:
+                return False
+            self._update_run(run_id, hiring_frozen=frozen)
+            self.events.emit(run_id, EventType.FREEZE_ON if frozen else EventType.FREEZE_OFF,
+                             actor_id, payload={"reason": reason})
+        return True
+
+    def save_template(self, name: str, yaml_text: str, *, run_id: str, actor_id: str) -> None:
+        self.templates[name] = {"name": name, "yaml": yaml_text, "source_run_id": run_id,
+                                "created_at": utcnow().isoformat()}
+        self.events.emit(run_id, EventType.TEMPLATE_SAVED, actor_id, payload={"name": name})
+
+    def get_template(self, name: str) -> str | None:
+        t = self.templates.get(name)
+        return None if t is None else t["yaml"]
+
+    def list_templates(self) -> list[dict[str, str | None]]:
+        return [{k: t[k] for k in ("name", "source_run_id", "created_at")}
+                for _, t in sorted(self.templates.items())]
+
+    def record_eval_result(self, result: EvalResult) -> EvalResult:
+        self.eval_results.append(result)
+        return result
+
+    def list_eval_results(self, eval_run_id: str | None = None) -> list[EvalResult]:
+        return [r for r in self.eval_results if eval_run_id in (None, r.eval_run_id)]
 
     # memos
     def send_memo(self, memo: Memo) -> Memo:
@@ -265,6 +321,15 @@ class FlatLedger:
 
     def company_remaining(self, run_id: str) -> float:
         return self.store.get_run(run_id).company_budget_usd - self.company_spent(run_id)
+
+    # V2: hierarchical budgets (team = sum of non-retired members' allocations).
+    def team_spent(self, run_id: str, team: str) -> float:
+        ids = {a.id for a in self.store.list_agents(run_id) if a.team == team}
+        return sum(usd for aid, usd in self.store.spend_by_agent(run_id).items() if aid in ids)
+
+    def team_budget(self, run_id: str, team: str) -> float:
+        return sum(a.budget_usd for a in self.store.list_agents(run_id)
+                   if a.team == team and a.status != "retired")
 
 
 class PassGate:

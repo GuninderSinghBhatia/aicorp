@@ -23,6 +23,8 @@ class Run(BaseModel):
     approved_proposal: OrgProposal | None = None
     done_declared: bool = False
     tester_attempts: int = 0
+    superstep: int = 0  # V2: mirrored from graph state for HR policies and the CLI
+    hiring_frozen: bool = False  # V2: HR hiring freeze (freeze.on / freeze.off)
     failure_reason: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
     finished_at: datetime | None = None

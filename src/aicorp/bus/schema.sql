@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS runs (
     approved_proposal_json TEXT,
     done_declared          INTEGER NOT NULL DEFAULT 0,
     tester_attempts        INTEGER NOT NULL DEFAULT 0,
+    superstep              INTEGER NOT NULL DEFAULT 0,
+    hiring_frozen          INTEGER NOT NULL DEFAULT 0,
     failure_reason         TEXT,
     created_at             TEXT NOT NULL,
     finished_at            TEXT
@@ -62,6 +64,7 @@ CREATE TABLE IF NOT EXISTS agents (
     status         TEXT NOT NULL,
     created_at     TEXT NOT NULL,
     last_active_at TEXT NOT NULL,
+    last_active_superstep INTEGER NOT NULL DEFAULT 0,
     UNIQUE (run_id, name)
 );
 
@@ -104,7 +107,28 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 -- V2+ (templates saved from runs). Present so the schema does not churn.
 CREATE TABLE IF NOT EXISTS templates (
-    name       TEXT PRIMARY KEY,
-    yaml       TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    name          TEXT PRIMARY KEY,
+    yaml          TEXT NOT NULL,
+    source_run_id TEXT,
+    created_at    TEXT NOT NULL
+);
+
+-- V2: eval results (one row per task per eval run). Part C 2.17.
+CREATE TABLE IF NOT EXISTS eval_results (
+    id             TEXT PRIMARY KEY,
+    eval_run_id    TEXT NOT NULL,
+    task           TEXT NOT NULL,
+    run_id         TEXT,
+    git_commit     TEXT,
+    passed         INTEGER NOT NULL,
+    hidden_exit    INTEGER,
+    status         TEXT NOT NULL,
+    usd            REAL NOT NULL DEFAULT 0,
+    tokens_in      INTEGER NOT NULL DEFAULT 0,
+    tokens_out     INTEGER NOT NULL DEFAULT 0,
+    wall_s         REAL NOT NULL DEFAULT 0,
+    agents_hired   INTEGER NOT NULL DEFAULT 0,
+    memos_sent     INTEGER NOT NULL DEFAULT 0,
+    tester_retries INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL
 );

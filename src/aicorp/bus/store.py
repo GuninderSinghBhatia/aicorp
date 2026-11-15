@@ -11,6 +11,7 @@ from aicorp.bus.event_log import SqliteEventLog
 from aicorp.bus.sqlite_db import SqliteDb, now_iso, to_iso, to_json
 from aicorp.errors import NotFound
 from aicorp.models.budget import LedgerEntry
+from aicorp.models.evals import EvalResult
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal
@@ -33,6 +34,8 @@ def _run_from_row(row: sqlite3.Row) -> Run:
         "approved_proposal": json.loads(proposal) if proposal else None,
         "done_declared": bool(row["done_declared"]),
         "tester_attempts": row["tester_attempts"],
+        "superstep": row["superstep"],
+        "hiring_frozen": bool(row["hiring_frozen"]),
         "failure_reason": row["failure_reason"],
         "created_at": row["created_at"],
         "finished_at": row["finished_at"],
@@ -59,6 +62,7 @@ def _agent_from_row(row: sqlite3.Row) -> AgentSpec:
         "status": row["status"],
         "created_at": row["created_at"],
         "last_active_at": row["last_active_at"],
+        "last_active_superstep": row["last_active_superstep"],
     })
 
 
@@ -208,14 +212,14 @@ class SqliteStore:
             conn.execute(
                 "INSERT INTO agents (id, run_id, name, role, team, parent_id, reports_to, "
                 "system_prompt, tools_json, model, budget_usd, can_hire, max_children, depth, "
-                "protected, status, created_at, last_active_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "protected, status, created_at, last_active_at, last_active_superstep) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     spec.id, spec.run_id, spec.name, spec.role, spec.team, spec.parent_id,
                     spec.reports_to, spec.system_prompt, to_json(spec.tools), spec.model,
                     spec.budget_usd, int(spec.can_hire), spec.max_children, spec.depth,
                     int(spec.protected), spec.status, to_iso(spec.created_at),
-                    to_iso(spec.last_active_at),
+                    to_iso(spec.last_active_at), spec.last_active_superstep,
                 ),
             )
             self.events.emit(spec.run_id, EventType.AGENT_HIRED, actor_id, target_id=spec.id,
@@ -255,12 +259,86 @@ class SqliteStore:
                                  payload={"reason": reason})
         return self.get_agent(agent_id)
 
-    def touch_agent(self, agent_id: str) -> None:
+    def touch_agent(self, agent_id: str, superstep: int | None = None) -> None:
         with self.db.transaction() as conn:
-            cur = conn.execute("UPDATE agents SET last_active_at = ? WHERE id = ?",
-                               (now_iso(), agent_id))
+            if superstep is None:
+                cur = conn.execute("UPDATE agents SET last_active_at = ? WHERE id = ?",
+                                   (now_iso(), agent_id))
+            else:
+                cur = conn.execute(
+                    "UPDATE agents SET last_active_at = ?, last_active_superstep = ? WHERE id = ?",
+                    (now_iso(), superstep, agent_id))
             if cur.rowcount == 0:
                 raise NotFound(f"agent {agent_id}")
+
+    # ---- V2: org and budgets ------------------------------------------------
+    def children_of(self, agent_id: str, *, include_retired: bool = False) -> list[AgentSpec]:
+        sql = "SELECT * FROM agents WHERE parent_id = ?"
+        if not include_retired:
+            sql += " AND status != 'retired'"
+        return [_agent_from_row(r) for r in self.db.fetchall(sql + " ORDER BY rowid", (agent_id,))]
+
+    def set_agent_budget(
+        self, agent_id: str, budget_usd: float, *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        if budget_usd < 0:
+            raise ValueError("budget_usd must be >= 0")
+        with self.db.transaction() as conn:
+            agent = self.get_agent(agent_id)
+            conn.execute("UPDATE agents SET budget_usd = ? WHERE id = ?", (budget_usd, agent_id))
+            self.events.emit(agent.run_id, EventType.BUDGET_ALLOCATED, actor_id,
+                             target_id=agent_id,
+                             payload={"name": agent.name, "old": agent.budget_usd,
+                                      "new": budget_usd, "reason": reason})
+        return self.get_agent(agent_id)
+
+    def set_run_superstep(self, run_id: str, superstep: int) -> None:
+        with self.db.transaction():
+            self._update_run(run_id, superstep=superstep)
+
+    def set_hiring_frozen(self, run_id: str, frozen: bool, *, actor_id: str, reason: str) -> bool:
+        with self.db.transaction():
+            if self.get_run(run_id).hiring_frozen == frozen:
+                return False
+            self._update_run(run_id, hiring_frozen=int(frozen))
+            self.events.emit(run_id, EventType.FREEZE_ON if frozen else EventType.FREEZE_OFF,
+                             actor_id, payload={"reason": reason})
+        return True
+
+    # ---- V2: templates and evals --------------------------------------------
+    def save_template(self, name: str, yaml_text: str, *, run_id: str, actor_id: str) -> None:
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO templates (name, yaml, source_run_id, created_at) "
+                "VALUES (?, ?, ?, ?)", (name, yaml_text, run_id, now_iso()))
+            self.events.emit(run_id, EventType.TEMPLATE_SAVED, actor_id, payload={"name": name})
+
+    def get_template(self, name: str) -> str | None:
+        row = self.db.fetchone("SELECT yaml FROM templates WHERE name = ?", (name,))
+        return None if row is None else str(row["yaml"])
+
+    def list_templates(self) -> list[dict[str, str | None]]:
+        rows = self.db.fetchall(
+            "SELECT name, source_run_id, created_at FROM templates ORDER BY name")
+        return [dict(r) for r in rows]
+
+    def record_eval_result(self, result: EvalResult) -> EvalResult:
+        d = result.model_dump(mode="json")
+        cols = list(d)
+        with self.db.transaction() as conn:
+            conn.execute(
+                f"INSERT INTO eval_results ({', '.join(cols)}) "
+                f"VALUES ({', '.join('?' for _ in cols)})",
+                tuple(int(v) if isinstance(v, bool) else v for v in d.values()))
+        return result
+
+    def list_eval_results(self, eval_run_id: str | None = None) -> list[EvalResult]:
+        if eval_run_id is None:
+            rows = self.db.fetchall("SELECT * FROM eval_results ORDER BY rowid")
+        else:
+            rows = self.db.fetchall(
+                "SELECT * FROM eval_results WHERE eval_run_id = ? ORDER BY rowid", (eval_run_id,))
+        return [EvalResult.model_validate({**dict(r), "passed": bool(r["passed"])}) for r in rows]
 
     # ---- memos --------------------------------------------------------------
     def send_memo(self, memo: Memo) -> Memo:

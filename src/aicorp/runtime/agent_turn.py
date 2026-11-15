@@ -21,7 +21,9 @@ from aicorp.tools.base import ToolContext
 _log = logging.getLogger(__name__)
 
 
-def run_agent_turn(services: Services, run_id: str, agent_id: str) -> str:
+def run_agent_turn(
+    services: Services, run_id: str, agent_id: str, superstep: int | None = None
+) -> str:
     """Run one turn and return a one-line summary for the turn log.
 
     Never raises for agent-level problems: Halted / TurnAborted end the turn (the
@@ -31,7 +33,7 @@ def run_agent_turn(services: Services, run_id: str, agent_id: str) -> str:
     store = services.store
     agent = store.get_agent(agent_id)
     # At the START of the turn: the memo rate limit counts memos since last_active_at.
-    store.touch_agent(agent_id)
+    store.touch_agent(agent_id, superstep)
     steps = 0
     try:
         steps, outcome = _turn_loop(services, run_id, agent)

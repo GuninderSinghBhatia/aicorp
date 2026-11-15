@@ -44,6 +44,10 @@ class EventType(StrEnum):
     HUMAN_INTERRUPT = "human.interrupt"
     HUMAN_REPLY = "human.reply"
     KILLSWITCH_ENGAGED = "killswitch.engaged"
+    # V2 (builder's calls)
+    BUDGET_ALLOCATED = "budget.allocated"  # an agent's budget changed (hire carve-out, retire refund)
+    HR_REPORT = "hr.report"  # HR payroll report (a report, not a decision)
+    TEMPLATE_SAVED = "template.saved"
 
 
 class Event(BaseModel):

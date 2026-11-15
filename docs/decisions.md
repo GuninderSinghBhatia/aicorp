@@ -23,3 +23,16 @@ builder's calls: choices the docs left open.
 - builder's call: when no agent has unread memos and the CEO has not declared done, the dispatcher nudges the CEO (max 3), then fails the run.
 - builder's call: 10% of the company cap is held back as reserve; agent budgets are scaled to fit the rest.
 - builder's call: Windows subprocess shell; `python` in commands resolves to the aicorp interpreter (it has pytest) by prepending its directory to PATH.
+
+## V2, Phase 0 (Lead)
+
+- builder's call: budgets are carved, not pooled. A hire moves `budget_usd` from the caller to the child (`budget.allocated` on both); retirement refunds the unspent part to the parent. A team's budget is the sum of its non-retired members' allocations, so company >= teams >= agents holds by construction.
+- builder's call: `hire` is denied unless the caller keeps `hire_reserve_fraction` (10%) of its remaining budget.
+- builder's call: hired sub-agents may get any subset of the caller's tools except `declare_done` (CEO only).
+- builder's call: `max_agents` counts every non-retired agent, including CEO, tester and HR.
+- builder's call: retiring an agent re-parents its children to its parent.
+- builder's call: one HR agent per company, protected, outside the CEO subtree. HR policy is deterministic code run in a new `hr_check` node after every superstep; the HR LLM only writes payroll reports (`hr.report` event).
+- builder's call: `send_memo` moved to `tools/memo_tools.py` so the Hiring and Collaboration streams own separate files.
+- builder's call: superstep is mirrored on the run row and stamped on agents (`last_active_superstep`) for idle detection.
+- builder's call: added event types `budget.allocated`, `hr.report`, `template.saved`; added tables/columns via an in-place migration in `SqliteDb._migrate`.
+- builder's call: eval results live in an `eval_results` table in the same DB, keyed by `eval_run_id` and git commit.

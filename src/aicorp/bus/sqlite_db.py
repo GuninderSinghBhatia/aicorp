@@ -59,6 +59,22 @@ class SqliteDb:
             self.conn.executescript(schema_sql())
             # executescript applies PRAGMA foreign_keys; set again in case of an empty script.
             self.conn.execute("PRAGMA foreign_keys = ON")
+            self._migrate()
+
+    # Columns added after V1. CREATE TABLE IF NOT EXISTS does not add columns to an
+    # existing table, so older databases get them here.
+    _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+        ("runs", "superstep", "INTEGER NOT NULL DEFAULT 0"),
+        ("runs", "hiring_frozen", "INTEGER NOT NULL DEFAULT 0"),
+        ("agents", "last_active_superstep", "INTEGER NOT NULL DEFAULT 0"),
+        ("templates", "source_run_id", "TEXT"),
+    )
+
+    def _migrate(self) -> None:
+        for table, column, decl in self._ADDED_COLUMNS:
+            cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

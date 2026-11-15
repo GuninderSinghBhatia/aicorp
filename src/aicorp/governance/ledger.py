@@ -55,3 +55,12 @@ class BudgetLedger:
 
     def company_remaining(self, run_id: str) -> float:
         return self.store.get_run(run_id).company_budget_usd - self.company_spent(run_id)
+
+    # V2: hierarchical budgets (team = sum of non-retired members' allocations).
+    def team_spent(self, run_id: str, team: str) -> float:
+        ids = {a.id for a in self.store.list_agents(run_id) if a.team == team}
+        return sum(usd for aid, usd in self.store.spend_by_agent(run_id).items() if aid in ids)
+
+    def team_budget(self, run_id: str, team: str) -> float:
+        return sum(a.budget_usd for a in self.store.list_agents(run_id)
+                   if a.team == team and a.status != "retired")

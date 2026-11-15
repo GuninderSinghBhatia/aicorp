@@ -27,6 +27,9 @@ TOOL_NAMES: tuple[str, ...] = (
     "run_shell",
     "run_tests",
     "declare_done",  # CEO only: tells the runtime the deliverable is ready for the tester
+    # V2
+    "hire",  # agents with can_hire: create a sub-agent (Part C 2.7)
+    "request_retire",  # managers: ask HR to retire one of their own reports
 )
 
 # FROZEN tool argument names (args_model fields). Scripts for the fake LLM rely on these.
@@ -38,6 +41,12 @@ TOOL_NAMES: tuple[str, ...] = (
 #   run_shell(cmd: str, timeout: int = 60)
 #   run_tests(target: str = "")                  -> runs the approved test_command (+ target)
 #   declare_done(summary: str)
+# V2 (FROZEN):
+#   send_memo also accepts to="team:<team>" (fan-out to active, non-protected members except
+#             the sender) and an optional thread_id: str = "" to reply inside a thread.
+#   read_file(path) also accepts an artifact id (ULID) in place of a path.
+#   hire(**HireRequest fields)                    -> returns the new agent's name
+#   request_retire(agent: str [NAME], reason: str)
 # Planning / tester-private tools (not in the registry):
 #   propose_org(**OrgProposal fields)           roles/ceo.py
 #   submit_review(passed: bool, failures: list[str] = [])   roles/tester.py
@@ -45,12 +54,18 @@ TOOL_NAMES: tuple[str, ...] = (
 # Default V1 allowlists per role. Tester tools are read-only; the tester never gets
 # write_file or send_memo, and no role has a tool that touches events or verdicts.
 ROLE_TOOLS: dict[str, list[str]] = {
-    "ceo": ["send_memo", "read_file", "list_files", "declare_done"],
-    "planner": ["send_memo", "read_file", "write_file", "list_files"],
-    "builder": ["send_memo", "read_file", "write_file", "list_files", "run_shell", "run_tests"],
-    "fixer": ["send_memo", "read_file", "write_file", "list_files", "run_shell", "run_tests"],
+    "ceo": ["send_memo", "read_file", "list_files", "declare_done", "hire", "request_retire"],
+    "planner": ["send_memo", "read_file", "write_file", "list_files", "hire", "request_retire"],
+    "builder": ["send_memo", "read_file", "write_file", "list_files", "run_shell", "run_tests",
+                "hire", "request_retire"],
+    "fixer": ["send_memo", "read_file", "write_file", "list_files", "run_shell", "run_tests",
+              "hire", "request_retire"],
     "tester": ["read_file", "list_files", "run_tests"],
+    "hr": [],  # HR acts through deterministic policy code; its LLM only writes reports
 }
+# Hired sub-agents (any role not listed above) may get any subset of their parent's tools
+# except declare_done (CEO only). V2 builder's call.
+CEO_ONLY_TOOLS: frozenset[str] = frozenset({"declare_done"})
 
 
 @dataclass(frozen=True)

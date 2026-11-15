@@ -30,9 +30,9 @@ def test_template_loads_with_shares_within_reserve(settings: Settings) -> None:
     roles = {r["role"]: r for r in t["roles"]}
     assert set(roles) == {"planner", "builder", "fixer"}
     for r in t["roles"]:
-        assert r["tools"] == ROLE_TOOLS[r["role"]]
+        assert set(r["tools"]) <= set(ROLE_TOOLS[r["role"]])
         assert r["system_prompt"].strip()
-    total = t["ceo"]["budget_share"] + t["tester"]["budget_share"] + sum(
+    total = t["ceo"]["budget_share"] + t["tester"]["budget_share"] + t.get("hr", {}).get("budget_share", 0) + sum(
         r["budget_share"] for r in t["roles"])
     assert total <= 1 - settings.budget_reserve_fraction + 1e-9
 

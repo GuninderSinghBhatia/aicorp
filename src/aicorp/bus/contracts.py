@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any, Protocol
 
 from aicorp.models.budget import LedgerEntry
+from aicorp.models.evals import EvalResult
 from aicorp.models.events import Event, EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal
@@ -137,9 +138,51 @@ class Store(Protocol):
         """Emits agent.idle or agent.retired; no event when set back to "active"."""
         ...
 
-    def touch_agent(self, agent_id: str) -> None:
-        """last_active_at = now. No event (llm.call already records activity)."""
+    def touch_agent(self, agent_id: str, superstep: int | None = None) -> None:
+        """last_active_at = now (and last_active_superstep = superstep when given).
+        No event (llm.call already records activity)."""
         ...
+
+    # ---- V2: org and budgets ------------------------------------------------
+    def children_of(self, agent_id: str, *, include_retired: bool = False) -> list[AgentSpec]:
+        """Direct reports (parent_id == agent_id), creation order."""
+        ...
+
+    def set_agent_budget(
+        self, agent_id: str, budget_usd: float, *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        """Change an agent's allocation (hire carve-out from the parent, refund on
+        retirement). Emits budget.allocated (target agent, payload: name, old, new, reason)."""
+        ...
+
+    def set_run_superstep(self, run_id: str, superstep: int) -> None:
+        """Mirror of the graph's superstep counter. No event (bookkeeping only)."""
+        ...
+
+    def set_hiring_frozen(self, run_id: str, frozen: bool, *, actor_id: str, reason: str) -> bool:
+        """Emits freeze.on / freeze.off (payload: reason) only when the flag changes.
+        Returns True when it changed."""
+        ...
+
+    # ---- V2: templates and evals --------------------------------------------
+    def save_template(self, name: str, yaml_text: str, *, run_id: str, actor_id: str) -> None:
+        """Insert or replace a company template. Emits template.saved in run_id's log
+        (payload: name)."""
+        ...
+
+    def get_template(self, name: str) -> str | None:
+        """YAML text of a saved template, or None."""
+        ...
+
+    def list_templates(self) -> list[dict[str, str | None]]:
+        """[{name, source_run_id, created_at}] sorted by name."""
+        ...
+
+    def record_eval_result(self, result: EvalResult) -> EvalResult:
+        """Eval bookkeeping (not company state): no event."""
+        ...
+
+    def list_eval_results(self, eval_run_id: str | None = None) -> list[EvalResult]: ...
 
     # ---- memos --------------------------------------------------------------
     def send_memo(self, memo: Memo) -> Memo:

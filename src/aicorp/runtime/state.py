@@ -28,3 +28,4 @@ class AgentTurnInput(TypedDict):
 
     run_id: str
     agent_id: str
+    superstep: int  # V2: stamped on the agent (HR idle detection)

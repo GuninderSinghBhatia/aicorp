@@ -31,6 +31,7 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         return Command(goto="finish", update={"phase": phase_for(status)})
 
     superstep = state.get("superstep", 0) + 1
+    store.set_run_superstep(run_id, superstep)
     if superstep > services.settings.limits.max_supersteps:
         end_run(services, run_id, "failed", "max_supersteps_exceeded")
         return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
@@ -54,7 +55,8 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         ready = [ceo.id]
 
     sends = [
-        Send("agent_turn", AgentTurnInput(run_id=run_id, agent_id=agent_id)) for agent_id in ready
+        Send("agent_turn", AgentTurnInput(run_id=run_id, agent_id=agent_id, superstep=superstep))
+        for agent_id in ready
     ]
     return Command(
         goto=sends,

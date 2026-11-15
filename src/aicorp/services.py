@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from aicorp.bus.contracts import Store
 from aicorp.config import Settings
-from aicorp.governance.contracts import Gate, KillSwitch, Ledger
+from aicorp.governance.contracts import Gate, HiringPolicy, KillSwitch, Ledger
 from aicorp.runtime.llm import LLMClient
 from aicorp.tools.base import ToolRegistry
 from aicorp.workspace.manager import WorkspaceManager
@@ -25,6 +25,7 @@ class Services:
     llm: LLMClient
     tools: ToolRegistry
     workspaces: WorkspaceManager
+    hiring: HiringPolicy | None = None  # V2; build_services always sets it
 
 
 def build_services(settings: Settings, llm: LLMClient | None = None) -> Services:
@@ -32,6 +33,7 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     workspaces under settings.home. llm=None -> LangChainLLM (real providers)."""
     from aicorp.bus.store import SqliteStore
     from aicorp.governance.gate import GovernanceGate
+    from aicorp.governance.hiring import HiringManager
     from aicorp.governance.killswitch import DbKillSwitch
     from aicorp.governance.ledger import BudgetLedger
     from aicorp.runtime.llm import LangChainLLM
@@ -51,4 +53,5 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         llm=llm or LangChainLLM(),
         tools=build_registry(),
         workspaces=WorkspaceManager(settings),
+        hiring=HiringManager(store, ledger, settings),
     )
