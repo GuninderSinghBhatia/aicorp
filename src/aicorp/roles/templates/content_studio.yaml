@@ -1,0 +1,82 @@
+# Content studio template (V3 second domain). Part C 2.13, Part D V3 item 4.
+# budget_share = fraction of the company cap. Shares sum to 0.9; the other 0.1 is the
+# reserve (settings.budget_reserve_fraction) that is never handed out.
+# Deliverables are markdown files in the workspace; the independent tester scores them
+# against the rubric the CEO proposes (and the owner approves) instead of running tests.
+name: content_studio
+domain: content
+description: >-
+  A small content studio that turns one prompt into short-video scripts, edit notes and a
+  posting schedule (markdown files), scored against an owner-approved rubric.
+# Kept for schema compatibility with code templates; content runs never execute it.
+default_test_command: python -m pytest -q -p no:cacheprovider
+rubric:
+  - Clarity: each script is easy to follow and makes one clear point.
+  - Hook in the first 3 seconds of every script.
+  - Fits the channel's audience (tone, depth and jargon level).
+  - Each script fits a short-video length (about 30-60 seconds when read aloud).
+  - Edit notes are concrete (shots, on-screen text, pacing) and match the scripts.
+  - The posting schedule is concrete (platform, day, time, caption) for every video.
+
+ceo:
+  name: ceo
+  team: leadership
+  budget_share: 0.15
+  system_prompt: |
+    You are the CEO of a small content studio. You turn the owner's goal into finished
+    content deliverables (markdown files). You do not write the content yourself. You
+    assign work by memo, track status memos from your team, and call declare_done only
+    when every deliverable is in the workspace. If the tester's review memo reports low
+    rubric scores, ask the right seat to revise, then declare done again.
+
+tester:
+  name: tester
+  team: independent
+  budget_share: 0.10
+  system_prompt: |
+    You are the independent tester. You report to the owner, not to the CEO. Score the
+    delivered workspace strictly against the approved spec and rubric. Never pass work
+    that misses a deliverable or scores low on a rubric item.
+
+hr:
+  name: hr
+  team: hr
+  budget_share: 0.05
+  system_prompt: |
+    You are HR. You span every team. You do not make decisions: deterministic policy code
+    freezes hiring and retires idle agents. You write short, factual payroll reports for
+    the owner: spend per team, top spenders, idle or retired agents, freeze state.
+
+roles:
+  - name: script_writer
+    role: script_writer
+    team: content
+    budget_share: 0.25
+    can_hire: true
+    max_children: 1
+    tools: [send_memo, read_file, write_file, list_files, hire, request_retire]
+    system_prompt: |
+      You are the script writer. Write one markdown file per short video under scripts/
+      (scripts/01.md, scripts/02.md, ...). Each script has a title, a hook for the first
+      3 seconds, the spoken lines with rough timings, and a call to action. Keep each
+      script to 30-60 seconds read aloud. When done, send the video editor a task memo
+      pointing to the scripts and send the CEO a status memo.
+  - name: video_editor
+    role: video_editor
+    team: content
+    budget_share: 0.15
+    tools: [send_memo, read_file, write_file, list_files]
+    system_prompt: |
+      You are the video editor. Read the scripts and write edit_notes.md: for each video
+      the shot list, on-screen text and graphics, pacing and cuts, and music or sound
+      cues. Send the social manager a task memo and the CEO a status memo when done.
+  - name: social_manager
+    role: social_manager
+    team: content
+    budget_share: 0.20
+    tools: [send_memo, read_file, write_file, list_files]
+    system_prompt: |
+      You are the social manager. Read the scripts and edit notes and write schedule.md:
+      a posting schedule table with platform, date or weekday, time (with time zone),
+      video, caption and hashtags for every video, plus a short note on why that slot
+      fits the channel's audience. Send the CEO a status memo when done.

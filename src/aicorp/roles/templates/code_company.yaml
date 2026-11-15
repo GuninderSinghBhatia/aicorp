@@ -2,6 +2,7 @@
 # budget_share = fraction of the company cap. Shares sum to 0.9; the other 0.1 is the
 # reserve (settings.budget_reserve_fraction) that is never handed out.
 name: code_company
+domain: code
 description: A small software team that turns one prompt into a tested Python program.
 default_test_command: python -m pytest -q -p no:cacheprovider
 
