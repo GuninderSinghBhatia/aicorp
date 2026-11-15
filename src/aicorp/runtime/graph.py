@@ -26,6 +26,7 @@ from aicorp.models.org import OWNER, SYSTEM, OrgProposal
 from aicorp.governance import policies
 from aicorp.roles import ceo as ceo_role
 from aicorp.roles import hr as hr_role
+from aicorp.roles import templates_store
 from aicorp.roles import tester as tester_role
 from aicorp.runtime.agent_turn import run_agent_turn
 from aicorp.runtime.dispatcher import dispatch
@@ -72,7 +73,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             return _fail(run_id, "no_ceo")
         proposal: OrgProposal | None = None
         try:
-            template = ceo_role.load_template(run.template)
+            template = templates_store.resolve_template(services, run.template)
             base: list[BaseMessage] = list(ceo_role.build_plan_messages(run.goal, template))
             tools = [ceo_role.propose_org_tool_schema()]
             messages = base
