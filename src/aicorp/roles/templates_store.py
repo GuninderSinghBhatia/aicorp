@@ -21,6 +21,13 @@ if TYPE_CHECKING:
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # Roles the runtime creates itself; never seats in a saved template.
 _RUNTIME_ROLES = frozenset({"ceo", "tester", "hr"})
+# Hired sub-agents' prompts were written by an LLM at run time and are never saved (a
+# saved prompt would reach the next run's CEO: prompt injection and data leak). An
+# optional seat always carries this fixed prompt instead.
+OPTIONAL_SEAT_PROMPT = (
+    "You are a sub-agent hired by a seat to help with one sub-task. Do only the task in "
+    "the memo from the agent that hired you, then report back to it.\n"
+)
 
 
 class TemplateError(AicorpError):
@@ -57,7 +64,12 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
 
     Seat shares come from the budgets apply_org actually gave (team_agent_specs scales a
     proposal down to fit the cap), divided by the run's cap. Hired sub-agents are kept
-    as `optional: true` seats (with `hired_by`) only if they spent money, i.e. did work."""
+    as `optional: true` seats (with `hired_by`) only if they spent money, i.e. did work,
+    and keep only name/role/team/tools/budget_share/hired_by: their LLM-written prompt is
+    dropped for OPTIONAL_SEAT_PROMPT, and a sub-agent whose name, role or team is not a
+    plain identifier is skipped. The ceo/tester/hr sections always come from the built-in
+    template. The doc carries `saved_from_run: true` so build_plan_messages labels the
+    seat prompts (written by an LLM in that run) as untrusted data."""
     validate_template_name(name)
     store = services.store
     run = store.get_run(run_id)
@@ -67,10 +79,6 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
     cap = run.company_budget_usd
     rs = run_settings(services.settings, run)
     builtin = ceo_role.load_template(ceo_role.DEFAULT_TEMPLATE)
-    try:
-        base = resolve_template(services, run.template)
-    except FileNotFoundError:
-        base = builtin
 
     ceo_spec = ceo_role.ceo_agent_spec(run_id, rs)  # throwaway; sizes the team budgets
     applied = {s.name: s for s in ceo_role.team_agent_specs(run_id, proposal, ceo_spec, rs)}
@@ -99,20 +107,23 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
         if (a.name in seat_names or a.role in _RUNTIME_ROLES or a.protected
                 or a.depth < 2 or spent.get(a.id, 0.0) <= 0):
             continue
+        if not all(_NAME_RE.match(x or "") for x in (a.name, a.role, a.team)):
+            continue  # free text an LLM chose; never carried into the next run
         parent = by_id.get(a.parent_id or "")
+        hired_by = parent.name if parent and _NAME_RE.match(parent.name) else None
         roles.append({
             "name": a.name,
             "role": a.role,
             "team": a.team,
             "optional": True,
-            "hired_by": parent.name if parent else None,
+            "hired_by": hired_by,
             "budget_share": _share(a.budget_usd, cap),
-            "tools": list(a.tools),
-            "system_prompt": _clean(a.system_prompt, run_id),
+            "tools": [t for t in a.tools if _NAME_RE.match(t)],
+            "system_prompt": OPTIONAL_SEAT_PROMPT,
         })
 
     def section(key: str) -> dict[str, Any]:
-        src = dict(base.get(key) or builtin.get(key) or {})
+        src = dict(builtin.get(key) or {})
         out = {k: src[k] for k in ("name", "team", "budget_share") if k in src}
         out["system_prompt"] = _clean(str(src.get("system_prompt", "")), run_id)
         return out
@@ -120,6 +131,7 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
     doc: dict[str, Any] = {
         "name": name,
         "description": f"Saved from a finished run of template {run.template!r}.",
+        "saved_from_run": True,
         "default_test_command": proposal.test_command,
         "ceo": section("ceo"),
         "tester": section("tester"),
@@ -130,12 +142,19 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
     return "# Company template saved from an approved org chart. Part C 2.13.\n" + text
 
 
-def save_template(services: "Services", run_id: str, name: str) -> str:
+def save_template(services: "Services", run_id: str, name: str, *,
+                  force: bool = False) -> str:
     """template_from_run + store.save_template (emits template.saved). Only finished runs.
-    Returns the YAML text. Built-in names cannot be shadowed."""
+    Returns the YAML text. Built-in names cannot be shadowed. An existing saved template
+    of the same name is never overwritten silently: TemplateError unless force=True."""
     validate_template_name(name)
     if _is_builtin(name):
         raise TemplateError(f"{name!r} is a built-in template name; pick another")
+    if not force and services.store.get_template(name) is not None:
+        raise TemplateError(
+            f"template {name!r} already exists; pick another name or pass --force to "
+            "overwrite it"
+        )
     run = services.store.get_run(run_id)
     if run.status != "finished":
         raise TemplateError(f"only finished runs can be saved (status: {run.status})")
@@ -148,9 +167,10 @@ def resolve_template(services: "Services", name: str) -> dict[str, Any]:
     """Saved (DB) template first, then built-in YAML (roles/templates/<name>.yaml).
     Raises FileNotFoundError if neither exists.
 
-    Invalid names (path characters) read as unknown. The result also carries a `limits`
-    key (max_depth, max_agents, max_children_per_agent from settings) so
-    build_plan_messages can tell the CEO the hiring limits."""
+    Invalid names (path characters) read as unknown. Saved templates get
+    `saved_from_run: True` (and the built-in CEO prompt); built-ins get False. The result
+    also carries a `limits` key (max_depth, max_agents, max_children_per_agent from
+    settings) so build_plan_messages can tell the CEO the hiring limits."""
     if not isinstance(name, str) or not _NAME_RE.match(name):
         raise FileNotFoundError(f"unknown template: {name!r}")
     text = services.store.get_template(name)
@@ -159,8 +179,15 @@ def resolve_template(services: "Services", name: str) -> dict[str, Any]:
         if not isinstance(data, dict):
             raise FileNotFoundError(f"saved template {name!r} is not a mapping")
         data.setdefault("name", name)
+        # Saved from a run: seat prompts were LLM-written (build_plan_messages labels
+        # them untrusted) and the CEO prompt always comes from the built-in template.
+        data["saved_from_run"] = True
+        builtin_ceo = ceo_role.load_template(ceo_role.DEFAULT_TEMPLATE).get("ceo") or {}
+        data["ceo"] = {**(data.get("ceo") if isinstance(data.get("ceo"), dict) else {}),
+                       "system_prompt": builtin_ceo.get("system_prompt", "")}
     else:
         data = dict(ceo_role.load_template(name))  # FileNotFoundError when unknown
+        data["saved_from_run"] = False
     limits: Limits = services.settings.limits
     data["limits"] = {
         "max_depth": limits.max_depth,
