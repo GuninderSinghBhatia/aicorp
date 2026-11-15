@@ -132,7 +132,7 @@ def test_run_yes_prints_chart_verdict_and_cost(env: SimpleNamespace, capsys: pyt
     assert cli.main(["run", GOAL, "--yes", "--budget", "1.25"]) == 0
     out = capsys.readouterr().out
     company = FakeCompany.instances[0]
-    assert company.calls[0] == ("start", (GOAL,), {"budget_usd": 1.25})
+    assert company.calls[0] == ("start", (GOAL,), {"budget_usd": 1.25, "template": "code_company"})
     assert company.calls[1] == ("approve", ("R1",), {"approved": True, "note": ""})
     assert "run_id: R1" in out
     assert "planner" in out and "$0.1500" in out and "send_memo, write_file" in out
