@@ -15,6 +15,7 @@ from typing import Any
 
 from aicorp.config import Settings
 from aicorp.errors import Halted, NotFound, TurnAborted
+from aicorp.governance.contracts import Reservation
 from aicorp.models.budget import LedgerEntry, Usage
 from aicorp.models.events import Event, EventType
 from aicorp.models.memos import Memo
@@ -245,26 +246,61 @@ class MemKillSwitch:
 
 
 class FlatLedger:
+    """Simple ledger: reservations under one lock, no warning/exceeded events."""
+
     def __init__(self, store: InMemoryStore, settings: Settings) -> None:
         self.store, self.settings = store, settings
+        self._lock = threading.RLock()
+        self._held: dict[str, Reservation] = {}
+        self._exhausted: set[str] = set()  # agent and run ids refused by reserve()
 
     def cost_of(self, model: str, usage: Usage) -> float:
         p = self.settings.price_for(model)
         return (usage.tokens_in * p.input_per_mtok + usage.tokens_out * p.output_per_mtok) / 1e6
 
     def charge(self, run_id: str, agent_id: str, model: str, usage: Usage) -> LedgerEntry:
-        return self.store.add_ledger_entry(LedgerEntry(
-            run_id=run_id, agent_id=agent_id, model=model, tokens_in=usage.tokens_in,
-            tokens_out=usage.tokens_out, usd=self.cost_of(model, usage)))
+        with self._lock:
+            return self.store.add_ledger_entry(LedgerEntry(
+                run_id=run_id, agent_id=agent_id, model=model, tokens_in=usage.tokens_in,
+                tokens_out=usage.tokens_out, usd=self.cost_of(model, usage)))
+
+    def reserve(self, run_id: str, agent_id: str, usd: float) -> Reservation:
+        with self._lock:
+            held = list(self._held.values())
+            agent = self.store.get_agent(agent_id)
+            if self.agent_remaining(agent) - sum(r.usd for r in held if r.agent_id == agent_id) < usd:
+                self._exhausted.add(agent_id)
+                raise TurnAborted("agent_budget_exceeded")
+            if self.company_remaining(run_id) - sum(r.usd for r in held if r.run_id == run_id) < usd:
+                self._exhausted.add(run_id)
+                raise Halted("company_budget_exceeded")
+            r = Reservation(run_id=run_id, agent_id=agent_id, usd=usd)
+            self._held[r.id] = r
+            return r
+
+    def settle(self, reservation: Reservation, model: str, usage: Usage) -> LedgerEntry:
+        with self._lock:
+            if self._held.pop(reservation.id, None) is None:
+                raise ValueError("reservation is not outstanding")
+            usd = self.cost_of(model, usage) if (usage.tokens_in or usage.tokens_out) else reservation.usd
+            return self.store.add_ledger_entry(LedgerEntry(
+                run_id=reservation.run_id, agent_id=reservation.agent_id, model=model,
+                tokens_in=usage.tokens_in, tokens_out=usage.tokens_out, usd=usd))
+
+    def release(self, reservation: Reservation) -> None:
+        with self._lock:
+            self._held.pop(reservation.id, None)
 
     def agent_remaining(self, spec: AgentSpec) -> float:
-        return spec.budget_usd - self.store.agent_spent(spec.id)
+        r = spec.budget_usd - self.store.agent_spent(spec.id)
+        return min(r, 0.0) if spec.id in self._exhausted else r
 
     def company_spent(self, run_id: str) -> float:
         return self.store.run_spent(run_id)
 
     def company_remaining(self, run_id: str) -> float:
-        return self.store.get_run(run_id).company_budget_usd - self.company_spent(run_id)
+        r = self.store.get_run(run_id).company_budget_usd - self.company_spent(run_id)
+        return min(r, 0.0) if run_id in self._exhausted else r
 
 
 class PassGate:
