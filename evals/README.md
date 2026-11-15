@@ -61,7 +61,7 @@ uv run aicorp eval-results --eval-run ID   # one invocation
 
 | Column | Meaning |
 |---|---|
-| `passed` | `yes` when the run finished AND the hidden suite exited 0. |
+| `passed` | `yes` when the run finished AND the hidden suite passed: real exit code 0, a pytest summary with at least one pass, AND the JUnit report shows tests > 0, failures = 0, errors = 0. If exit code and JUnit report disagree, the task fails. |
 | `hidden_exit` | Real exit code of the hidden pytest suite (`-` if it never ran). |
 | `status` | Company run status (`finished`, `failed`, `halted`), or `error` if the eval harness itself failed for that task (bad YAML, crash); other tasks still run. |
 | `usd` | Dollars the run spent, from the ledger. |
@@ -74,3 +74,19 @@ uv run aicorp eval-results --eval-run ID   # one invocation
 The totals line gives the pass rate, total dollars and total tokens; the last line gives
 the eval run id (one per invocation) and the aicorp git commit, so results can be
 compared across commits. Each run's full event log stays in the database as a trace.
+
+## Limits of the hidden-test check (read before trusting a pass)
+
+- The solution module is imported into the same pytest process as the hidden tests, so
+  solution code can patch pytest, its exit code or its printed summary. As a mitigation
+  the hidden suite also runs with `--junitxml=<path>` where `<path>` is a fresh temp
+  directory OUTSIDE the workspace; a task only passes when the exit code (0), the summary
+  line and the JUnit counts (tests > 0, failures = 0, errors = 0) all agree. A
+  disagreement fails the task and is recorded as `disagree: true` on the
+  `eval.hidden_tests` event. This raises the bar; it is not isolation: code that knows
+  what to look for can still rewrite the report.
+- Full isolation arrives with the V3 Docker sandbox (hidden tests run in a container that
+  sees only a copy of the delivered files).
+- In subprocess mode (V1/V2) agents with `run_shell` (builder, fixer, and anyone they hire
+  with it) run commands on the host, so they can read `evals/tasks/*.yaml`, including the
+  hidden tests, from disk. Treat real-model eval scores as optimistic until V3.

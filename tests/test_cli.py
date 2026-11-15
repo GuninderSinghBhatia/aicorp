@@ -154,6 +154,28 @@ def test_run_fake_uses_demo_llm_and_fake_models(env: SimpleNamespace) -> None:
     assert set(settings.role_models.values()) == {FAKE_MODEL}
 
 
+def test_run_fake_demo_flag_picks_the_scripted_company(env: SimpleNamespace,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    a = cli.build_parser().parse_args(["run", GOAL])
+    assert a.demo == "todo"
+    assert cli.main(["run", GOAL, "--demo", "nope"]) == 2
+    assert cli.main(["run", GOAL, "--yes", "--fake", "--demo", "shortener"]) == 0
+    llm = env.seen["llm"]
+    assert type(llm).__name__ == "V2DemoLLM" and "planner" in llm.scripts
+    assert llm.scripts["ceo"][0].tool_calls[0]["name"] == "propose_org"
+    # without a TTY the printed approve command keeps the demo
+    assert cli.main(["run", GOAL, "--fake", "--demo", "shortener"]) == 0
+    assert "aicorp approve R1 --fake --demo shortener" in capsys.readouterr().out
+    # the fresh-process approve builds the same demo, minus propose_org
+    assert cli.main(["approve", "R1", "--fake", "--demo", "shortener"]) == 0
+    llm = env.seen["llm"]
+    assert type(llm).__name__ == "V2DemoLLM"
+    assert not any(getattr(i, "tool_calls", None) for i in llm.scripts["ceo"])
+    # --demo without --fake changes nothing: the real provider path
+    assert cli.main(["run", GOAL, "--yes", "--demo", "shortener"]) == 0
+    assert env.seen["llm"] is None
+
+
 def test_run_without_tty_prints_approve_command(env: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["run", GOAL, "--fake"]) == 0
     out = capsys.readouterr().out
