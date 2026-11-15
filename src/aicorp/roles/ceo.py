@@ -27,7 +27,7 @@ TEMPLATES_DIR = Path(__file__).parent / "templates"
 DEFAULT_TEMPLATE = "code_company"
 # Roles the CEO may staff in V1 (fixed shape). CEO and tester are created by the runtime.
 TEAM_ROLES: tuple[str, ...] = ("planner", "builder", "fixer")
-_RESERVED_NAMES = frozenset({"ceo", "tester", "owner", "system"})
+_RESERVED_NAMES = frozenset({"ceo", "tester", "hr", "owner", "system"})
 _TEMPLATE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 # V2: tools only seats with can_hire get (team_agent_specs gates them).
 HIRING_TOOLS: tuple[str, ...] = ("hire", "request_retire")

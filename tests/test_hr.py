@@ -54,6 +54,11 @@ class H:
     def a(self, name: str) -> AgentSpec:
         return self.store.get_agent(self.agents[name].id)
 
+    def hired(self, name: str) -> None:
+        """Mark a seat as hired during the run (depth 2): only those are retired (V2 fix)."""
+        aid = self.agents[name].id
+        self.store.agents[aid] = self.store.agents[aid].model_copy(update={"depth": 2})
+
     def spend(self, name: str, usd: float) -> None:
         self.store.add_ledger_entry(LedgerEntry(
             run_id=self.run_id, agent_id=self.agents[name].id, model=FAKE_MODEL,
@@ -166,6 +171,7 @@ def test_protected_and_ceo_never_idled_or_retired(h: H) -> None:
 
 def test_idle_then_retire_timeline(h: H) -> None:
     # N = 3 idle_after, M = 3 retire_after (defaults). The planner works at 1 and 2.
+    h.hired("planner")
     h.step(1, "planner", "builder", "writer")
     h.step(2, "planner", "builder", "writer")
     h.memo("builder")  # the builder has mail: never idle while it is unread
@@ -197,6 +203,7 @@ def test_idle_then_retire_timeline(h: H) -> None:
 def test_idle_clock_starts_when_idle_not_when_last_active(h: H) -> None:
     # The writer never runs but has mail until superstep 6, so it can only go idle at 6;
     # it must then get a full M supersteps before retirement.
+    h.hired("writer")
     h.memo("writer")
     for s in range(1, 6):
         h.step(s)
@@ -211,6 +218,7 @@ def test_idle_clock_starts_when_idle_not_when_last_active(h: H) -> None:
 
 
 def test_reactivation_on_new_memo(h: H) -> None:
+    h.hired("planner")
     for s in range(1, 4):
         h.step(s)
     assert h.a("planner").status == "idle"
@@ -220,9 +228,10 @@ def test_reactivation_on_new_memo(h: H) -> None:
     log = h.step(5)
     assert h.a("planner").status == "active"
     assert "active: planner (new memo)" in log
-    # Only memo.sent was added: reactivation itself emits no event.
+    # memo.sent, then the reactivation itself (V2 fix: agent.reactivated).
     new = h.store.events.query(h.run_id, after_seq=events_before)
-    assert [e.type for e in new if e.target_id == h.agents["planner"].id] == [EventType.MEMO_SENT]
+    assert [e.type for e in new if e.target_id == h.agents["planner"].id] == [
+        EventType.MEMO_SENT, EventType.AGENT_REACTIVATED]
     # It takes its turn, then the clock restarts from that turn.
     h.read_all("planner")
     h.step(6, "planner")

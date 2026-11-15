@@ -50,6 +50,7 @@ class EventType(StrEnum):
     TEMPLATE_SAVED = "template.saved"
     AGENT_REPARENTED = "agent.reparented"  # a retired manager's reports move up
     EVAL_HIDDEN_TESTS = "eval.hidden_tests"  # eval runner ran a task's hidden suite
+    AGENT_REACTIVATED = "agent.reactivated"  # an idle agent got a memo and is active again
 
 
 class Event(BaseModel):

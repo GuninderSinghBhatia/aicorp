@@ -159,9 +159,13 @@ class InMemoryStore:
 
     def set_agent_status(self, agent_id: str, status: AgentStatus, *, actor_id: str,
                          reason: str = "") -> AgentSpec:
-        a = self.get_agent(agent_id).model_copy(update={"status": status})
+        old = self.get_agent(agent_id)
+        a = old.model_copy(update={"status": status})
         self.agents[agent_id] = a
-        et = {"idle": EventType.AGENT_IDLE, "retired": EventType.AGENT_RETIRED}.get(status)
+        if status == "active":
+            et = EventType.AGENT_REACTIVATED if old.status == "idle" else None
+        else:
+            et = {"idle": EventType.AGENT_IDLE, "retired": EventType.AGENT_RETIRED}.get(status)
         if et:
             self.events.emit(a.run_id, et, actor_id, target_id=agent_id, payload={"reason": reason})
         return a
@@ -191,15 +195,18 @@ class InMemoryStore:
         return a
 
     def set_agent_parent(self, agent_id: str, parent_id: str | None, *, reports_to: str,
-                         actor_id: str, reason: str) -> AgentSpec:
+                         actor_id: str, reason: str, new_depth: int | None = None) -> AgentSpec:
         with self._lock:
             old = self.get_agent(agent_id)
             a = old.model_copy(update={"parent_id": parent_id, "reports_to": reports_to})
             self.agents[agent_id] = a
+            payload: dict[str, Any] = {"name": a.name, "old_parent_id": old.parent_id,
+                                       "new_parent_id": parent_id, "reports_to": reports_to,
+                                       "reason": reason}
+            if new_depth is not None:
+                payload["new_depth"] = new_depth
             self.events.emit(a.run_id, EventType.AGENT_REPARENTED, actor_id, target_id=agent_id,
-                             payload={"name": a.name, "old_parent_id": old.parent_id,
-                                      "new_parent_id": parent_id, "reports_to": reports_to,
-                                      "reason": reason})
+                             payload=payload)
         return a
 
     def set_run_superstep(self, run_id: str, superstep: int) -> None:

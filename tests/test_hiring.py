@@ -27,14 +27,7 @@ WORKER_TOOLS = ["send_memo", "read_file", "write_file", "list_files", "hire", "r
 
 
 class ReparentStore(InMemoryStore):
-    """InMemoryStore plus the proposed set_agent_parent (docs/change-requests.md)."""
-
-    def set_agent_parent(self, agent_id: str, parent_id: str | None, *, reports_to: str,
-                         actor_id: str, reason: str) -> AgentSpec:
-        a = self.get_agent(agent_id).model_copy(
-            update={"parent_id": parent_id, "reports_to": reports_to})
-        self.agents[agent_id] = a
-        return a
+    """Kept as a name: InMemoryStore now implements set_agent_parent (with its event)."""
 
 
 def spec(run_id: str, name: str, *, role: str = "builder", parent: AgentSpec | None = None,
@@ -226,6 +219,8 @@ def test_hire_carves_budget_and_inserts_child(co: Co) -> None:
 
 
 def test_hire_team_model_and_flags_from_request(co: Co) -> None:
+    # V2 fix: a requested model must be the caller's or the role default.
+    co.settings.role_models["intern"] = "anthropic:x"
     kid = co.hiring.hire(co.ceo, req("k1", team="research", model="anthropic:x",
                                      can_hire=True, max_children=2))
     assert (kid.team, kid.model, kid.can_hire, kid.max_children, kid.depth) == (
@@ -337,7 +332,10 @@ def test_retire_reparents_children(co: Co) -> None:
     co.hiring.retire(mid.id, actor_id="hr", reason="r")
     leaf2 = co.store.get_agent(leaf.id)
     assert (leaf2.parent_id, leaf2.reports_to) == (co.ceo.id, co.ceo.id)
-    assert leaf2.depth == 2  # depth never grows on re-parenting
+    assert leaf2.depth == 2  # the stored column keeps the depth at hire
+    assert co.hiring.effective_depth(leaf2) == 1  # it now sits right under the CEO
+    moved = [e for e in co.events(EventType.AGENT_REPARENTED) if e.target_id == leaf.id]
+    assert [e.payload["new_depth"] for e in moved] == [1]
     assert leaf2.budget_usd == 0.02
     summary = [m for m in co.store.list_memos(co.run.id)
                if m.from_id == mid.id and m.to_id == co.ceo.id]

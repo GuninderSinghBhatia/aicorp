@@ -104,7 +104,7 @@ def test_no_hire_sequence_exceeds_limits(max_agents: int, max_depth: int,
                     budget_usd=max(frac * remaining, 1e-6), can_hire=can_hire,
                     max_children=max_children,
                     task_subject="t", task_body="b"))
-                assert kid.depth == pick.depth + 1
+                assert kid.depth == hiring.effective_depth(pick) + 1 <= max_depth
                 event("hired")
             except HireDenied as e:
                 event(f"denied:{e.reason}")
