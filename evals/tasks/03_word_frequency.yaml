@@ -1,0 +1,71 @@
+name: 03_word_frequency
+prompt: |
+  Build a Python module `wordfreq.py` (standard library only) with:
+  - `word_frequencies(text: str) -> dict[str, int]`: lowercase the text; words are maximal
+    runs matching the regex `[a-z0-9']+`; strip leading and trailing apostrophes from each
+    word and drop words that become empty; return word -> count.
+  - `top_words(text: str, n: int) -> list[tuple[str, int]]`: the n most frequent words as
+    (word, count), sorted by count descending, then word ascending. n <= 0 returns [].
+  Include pytest tests in `test_wordfreq.py`.
+budget_usd: 0.6
+hidden_tests:
+  test_hidden_wordfreq.py: |
+    from wordfreq import top_words, word_frequencies
+
+
+    def test_counts_case_insensitive_and_punctuation():
+        text = "The cat; the CAT! the dog."
+        assert word_frequencies(text) == {"the": 3, "cat": 2, "dog": 1}
+
+
+    def test_apostrophes():
+        freqs = word_frequencies("Don't stop 'quoted' words ''")
+        assert freqs == {"don't": 1, "stop": 1, "quoted": 1, "words": 1}
+
+
+    def test_numbers_are_words():
+        assert word_frequencies("route 66, route 66") == {"route": 2, "66": 2}
+
+
+    def test_empty():
+        assert word_frequencies("") == {}
+        assert top_words("", 3) == []
+
+
+    def test_top_words_order_and_ties():
+        text = "b a c b a d b"
+        assert top_words(text, 2) == [("b", 3), ("a", 2)]
+        assert top_words(text, 10) == [("b", 3), ("a", 2), ("c", 1), ("d", 1)]
+        assert top_words(text, 0) == []
+fake_script:
+  summary: wordfreq.py counts words and ranks the top n; tests pass.
+  files:
+    wordfreq.py: |
+      """Word frequency counter."""
+
+      import re
+      from collections import Counter
+
+      _WORD = re.compile(r"[a-z0-9']+")
+
+
+      def word_frequencies(text: str) -> dict[str, int]:
+          words = (w.strip("'") for w in _WORD.findall(text.lower()))
+          return dict(Counter(w for w in words if w))
+
+
+      def top_words(text: str, n: int) -> list[tuple[str, int]]:
+          if n <= 0:
+              return []
+          items = sorted(word_frequencies(text).items(), key=lambda kv: (-kv[1], kv[0]))
+          return items[:n]
+    test_wordfreq.py: |
+      from wordfreq import top_words, word_frequencies
+
+
+      def test_counts():
+          assert word_frequencies("a A b") == {"a": 2, "b": 1}
+
+
+      def test_top():
+          assert top_words("x y y", 1) == [("y", 2)]

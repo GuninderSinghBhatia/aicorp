@@ -1,0 +1,128 @@
+name: 08_lru_cache
+prompt: |
+  Build a Python module `lru.py` (standard library only) with a class `LRUCache`:
+  - `LRUCache(capacity: int)`; raise ValueError if capacity < 1.
+  - `get(key, default=None)` returns the value (and marks the key most recently used) or
+    `default` when missing.
+  - `put(key, value)` inserts or updates the key and marks it most recently used; when the
+    cache is over capacity it evicts the least recently used key.
+  - `__len__`, `__contains__(key)` (does NOT change recency), `keys() -> list` from least
+    to most recently used.
+  - attributes `hits` and `misses` counting `get` calls that found / did not find the key.
+  get and put must be O(1) on average.
+  Include pytest tests in `test_lru.py`.
+budget_usd: 1.2
+hidden_tests:
+  test_hidden_lru.py: |
+    import time
+
+    import pytest
+
+    from lru import LRUCache
+
+
+    def test_capacity_validation():
+        with pytest.raises(ValueError):
+            LRUCache(0)
+
+
+    def test_eviction_order():
+        c = LRUCache(2)
+        c.put("a", 1)
+        c.put("b", 2)
+        assert c.get("a") == 1      # a is now most recent
+        c.put("c", 3)               # evicts b
+        assert "b" not in c
+        assert c.keys() == ["a", "c"]
+        assert len(c) == 2
+
+
+    def test_update_moves_to_front():
+        c = LRUCache(2)
+        c.put("a", 1)
+        c.put("b", 2)
+        c.put("a", 10)
+        c.put("c", 3)               # evicts b, not a
+        assert c.get("a") == 10
+        assert c.get("b", "missing") == "missing"
+
+
+    def test_contains_does_not_touch_recency():
+        c = LRUCache(2)
+        c.put("a", 1)
+        c.put("b", 2)
+        assert "a" in c
+        c.put("c", 3)               # a is still least recent
+        assert "a" not in c
+
+
+    def test_hits_and_misses():
+        c = LRUCache(3)
+        c.put(1, "x")
+        c.get(1)
+        c.get(2)
+        c.get(1)
+        assert (c.hits, c.misses) == (2, 1)
+
+
+    def test_large_workload_is_fast():
+        c = LRUCache(1000)
+        start = time.perf_counter()
+        for i in range(200_000):
+            c.put(i, i)
+            c.get(i - 500)
+        assert time.perf_counter() - start < 5
+        assert len(c) == 1000
+        assert 199_999 in c and 0 not in c
+fake_script:
+  summary: lru.py implements an O(1) LRUCache with hit/miss counters; tests pass.
+  files:
+    lru.py: |
+      """A least-recently-used cache."""
+
+      from collections import OrderedDict
+
+      _MISSING = object()
+
+
+      class LRUCache:
+          def __init__(self, capacity: int) -> None:
+              if capacity < 1:
+                  raise ValueError("capacity must be >= 1")
+              self.capacity = capacity
+              self._data: OrderedDict = OrderedDict()
+              self.hits = 0
+              self.misses = 0
+
+          def get(self, key, default=None):
+              value = self._data.get(key, _MISSING)
+              if value is _MISSING:
+                  self.misses += 1
+                  return default
+              self.hits += 1
+              self._data.move_to_end(key)
+              return value
+
+          def put(self, key, value) -> None:
+              self._data[key] = value
+              self._data.move_to_end(key)
+              while len(self._data) > self.capacity:
+                  self._data.popitem(last=False)
+
+          def keys(self) -> list:
+              return list(self._data)
+
+          def __len__(self) -> int:
+              return len(self._data)
+
+          def __contains__(self, key) -> bool:
+              return key in self._data
+    test_lru.py: |
+      from lru import LRUCache
+
+
+      def test_evicts_lru():
+          c = LRUCache(1)
+          c.put("a", 1)
+          c.put("b", 2)
+          assert c.get("a") is None and c.get("b") == 2

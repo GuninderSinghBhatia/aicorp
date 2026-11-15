@@ -1,0 +1,135 @@
+name: 05_url_shortener
+prompt: |
+  Build a Python module `shortener.py` (standard library only) with a class `URLShortener`:
+  - `URLShortener()` starts empty (in memory).
+  - `shorten(url: str) -> str` returns a code of exactly 6 characters from [A-Za-z0-9].
+    Shortening the same URL again returns the same code; different URLs get different
+    codes. Raise ValueError unless the url starts with "http://" or "https://" and has
+    something after the scheme.
+  - `expand(code: str) -> str` returns the original URL; raise KeyError for unknown codes.
+  - `__len__()` returns the number of distinct URLs stored.
+  - `stats(code: str) -> int` returns how many times `expand` succeeded for that code
+    (0 for a new code); raise KeyError for unknown codes.
+  Include pytest tests in `test_shortener.py`.
+budget_usd: 0.8
+hidden_tests:
+  test_hidden_shortener.py: |
+    import re
+
+    import pytest
+
+    from shortener import URLShortener
+
+
+    def test_round_trip_and_code_shape():
+        s = URLShortener()
+        code = s.shorten("https://example.com/a?b=1")
+        assert re.fullmatch(r"[A-Za-z0-9]{6}", code)
+        assert s.expand(code) == "https://example.com/a?b=1"
+
+
+    def test_same_url_same_code_distinct_urls_distinct_codes():
+        s = URLShortener()
+        urls = [f"http://example.com/{i}" for i in range(500)]
+        codes = [s.shorten(u) for u in urls]
+        assert len(set(codes)) == 500
+        assert s.shorten(urls[7]) == codes[7]
+        assert len(s) == 500
+        assert all(s.expand(c) == u for c, u in zip(codes, urls))
+
+
+    def test_instances_are_independent():
+        a, b = URLShortener(), URLShortener()
+        a.shorten("https://a.example")
+        assert len(b) == 0
+
+
+    @pytest.mark.parametrize("bad", ["", "example.com", "ftp://x.org", "http://", "https://"])
+    def test_invalid_urls(bad):
+        with pytest.raises(ValueError):
+            URLShortener().shorten(bad)
+
+
+    def test_unknown_code():
+        s = URLShortener()
+        with pytest.raises(KeyError):
+            s.expand("zzzzzz")
+        with pytest.raises(KeyError):
+            s.stats("zzzzzz")
+
+
+    def test_stats_counts_expansions():
+        s = URLShortener()
+        code = s.shorten("https://example.org")
+        assert s.stats(code) == 0
+        s.expand(code)
+        s.expand(code)
+        assert s.stats(code) == 2
+fake_script:
+  summary: shortener.py implements URLShortener with stable 6-character codes; tests pass.
+  files:
+    shortener.py: |
+      """In-memory URL shortener."""
+
+      import hashlib
+      import string
+
+      _ALPHABET = string.ascii_letters + string.digits
+
+
+      class URLShortener:
+          def __init__(self) -> None:
+              self._by_code: dict[str, str] = {}
+              self._by_url: dict[str, str] = {}
+              self._hits: dict[str, int] = {}
+
+          def _code_for(self, url: str, salt: int) -> str:
+              n = int.from_bytes(hashlib.sha256(f"{salt}:{url}".encode()).digest()[:8], "big")
+              chars = []
+              for _ in range(6):
+                  n, r = divmod(n, len(_ALPHABET))
+                  chars.append(_ALPHABET[r])
+              return "".join(chars)
+
+          def shorten(self, url: str) -> str:
+              scheme = next((p for p in ("http://", "https://") if url.startswith(p)), None)
+              if scheme is None or len(url) == len(scheme):
+                  raise ValueError(f"not an http(s) URL: {url!r}")
+              if url in self._by_url:
+                  return self._by_url[url]
+              salt = 0
+              code = self._code_for(url, salt)
+              while code in self._by_code:
+                  salt += 1
+                  code = self._code_for(url, salt)
+              self._by_code[code] = url
+              self._by_url[url] = code
+              self._hits[code] = 0
+              return code
+
+          def expand(self, code: str) -> str:
+              url = self._by_code[code]
+              self._hits[code] += 1
+              return url
+
+          def stats(self, code: str) -> int:
+              return self._hits[code]
+
+          def __len__(self) -> int:
+              return len(self._by_code)
+    test_shortener.py: |
+      import pytest
+
+      from shortener import URLShortener
+
+
+      def test_round_trip():
+          s = URLShortener()
+          code = s.shorten("https://x.org")
+          assert len(code) == 6 and s.expand(code) == "https://x.org"
+          assert s.stats(code) == 1
+
+
+      def test_invalid():
+          with pytest.raises(ValueError):
+              URLShortener().shorten("x.org")

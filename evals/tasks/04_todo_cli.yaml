@@ -1,0 +1,128 @@
+name: 04_todo_cli
+prompt: |
+  Build a command-line todo app as a Python module `todo.py` (standard library only).
+  Todos are stored as a JSON list of {"id": int, "text": str, "done": bool} in the file
+  given by the `--file PATH` option (default `todos.json`). Expose
+  `main(argv: list[str] | None = None) -> int` (argv excludes the program name) with:
+  - `add <text...>`: words are joined with single spaces; append a todo with id = highest
+    id + 1 (the first id is 1); print `Added <id>: <text>`; return 0. Empty or blank text:
+    print an error to stderr, store nothing, return 1.
+  - `list`: print one line per todo, `<id>. [ ] <text>` or `<id>. [x] <text>`, or
+    `No todos yet.` when there are none; return 0.
+  - `done <id>`: mark it done, print `Done <id>: <text>`, return 0; unknown id: print an
+    error to stderr, return 1.
+  `--file` comes before the command, e.g. `main(["--file", "t.json", "add", "milk"])`.
+  Include pytest tests in `test_todo.py`.
+budget_usd: 0.8
+hidden_tests:
+  test_hidden_todo.py: |
+    import json
+
+    import todo
+
+
+    def run(path, *args):
+        return todo.main(["--file", str(path), *args])
+
+
+    def test_add_list_done(tmp_path, capsys):
+        path = tmp_path / "t.json"
+        assert run(path, "list") == 0
+        assert capsys.readouterr().out.strip() == "No todos yet."
+        assert run(path, "add", "buy", "milk") == 0
+        assert capsys.readouterr().out.strip() == "Added 1: buy milk"
+        assert run(path, "add", "walk dog") == 0
+        assert run(path, "done", "1") == 0
+        assert capsys.readouterr().out.strip().endswith("Done 1: buy milk")
+        assert run(path, "list") == 0
+        assert capsys.readouterr().out.splitlines() == ["1. [x] buy milk", "2. [ ] walk dog"]
+
+
+    def test_json_storage(tmp_path):
+        path = tmp_path / "t.json"
+        run(path, "add", "one")
+        run(path, "add", "two")
+        run(path, "done", "2")
+        assert json.loads(path.read_text(encoding="utf-8")) == [
+            {"id": 1, "text": "one", "done": False},
+            {"id": 2, "text": "two", "done": True},
+        ]
+
+
+    def test_errors(tmp_path, capsys):
+        path = tmp_path / "t.json"
+        assert run(path, "done", "9") == 1
+        assert capsys.readouterr().err.strip()
+        assert run(path, "add", "  ") == 1
+        assert not path.exists() or json.loads(path.read_text(encoding="utf-8")) == []
+fake_script:
+  summary: todo.py implements add, list and done with JSON storage; tests pass.
+  files:
+    todo.py: |
+      """A tiny todo CLI: add, list, done."""
+
+      import argparse
+      import json
+      import sys
+      from pathlib import Path
+
+
+      def load(path: Path) -> list[dict]:
+          return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+      def save(path: Path, todos: list[dict]) -> None:
+          path.write_text(json.dumps(todos, indent=2), encoding="utf-8")
+
+
+      def main(argv: list[str] | None = None) -> int:
+          parser = argparse.ArgumentParser(prog="todo")
+          parser.add_argument("--file", default="todos.json")
+          sub = parser.add_subparsers(dest="command", required=True)
+          sub.add_parser("add").add_argument("text", nargs="*")
+          sub.add_parser("list")
+          sub.add_parser("done").add_argument("id", type=int)
+          args = parser.parse_args(argv)
+          path = Path(args.file)
+          todos = load(path)
+          if args.command == "add":
+              text = " ".join(w.strip() for w in args.text if w.strip())
+              if not text:
+                  print("error: empty todo", file=sys.stderr)
+                  return 1
+              item = {"id": max((t["id"] for t in todos), default=0) + 1, "text": text,
+                      "done": False}
+              save(path, [*todos, item])
+              print(f"Added {item['id']}: {text}")
+          elif args.command == "list":
+              if not todos:
+                  print("No todos yet.")
+              for t in todos:
+                  print(f"{t['id']}. [{'x' if t['done'] else ' '}] {t['text']}")
+          else:
+              for t in todos:
+                  if t["id"] == args.id:
+                      t["done"] = True
+                      save(path, todos)
+                      print(f"Done {t['id']}: {t['text']}")
+                      return 0
+              print(f"error: no todo with id {args.id}", file=sys.stderr)
+              return 1
+          return 0
+
+
+      if __name__ == "__main__":
+          raise SystemExit(main())
+    test_todo.py: |
+      import todo
+
+
+      def test_add_and_list(tmp_path, capsys):
+          f = str(tmp_path / "t.json")
+          assert todo.main(["--file", f, "add", "x"]) == 0
+          assert todo.main(["--file", f, "list"]) == 0
+          assert "1. [ ] x" in capsys.readouterr().out
+
+
+      def test_done_unknown(tmp_path):
+          assert todo.main(["--file", str(tmp_path / "t.json"), "done", "3"]) == 1
