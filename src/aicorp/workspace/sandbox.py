@@ -39,7 +39,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from aicorp.config import Settings
 from aicorp.errors import AicorpError
@@ -104,10 +104,21 @@ class SandboxManager:
     daemon answers, else subprocess). "docker" with the daemon down is an error, never a
     silent fallback."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, store: Any = None) -> None:
         self.settings = settings
+        self.store = store  # V3: when given, sandbox lifecycle changes become events
         self._lock = threading.Lock()
         self._by_run: dict[str, Sandbox] = {}
+
+    def _emit(self, run_id: str, type_: str, payload: dict[str, Any]) -> None:
+        if self.store is None:
+            return
+        from aicorp.models.events import EventType
+
+        try:
+            self.store.events.emit(run_id, EventType(type_), "system", payload=payload)
+        except Exception:  # noqa: BLE001 - the event log must never break a command
+            _log.warning("could not emit %s for run %s", type_, run_id, exc_info=True)
 
     def kind(self) -> str:
         """The resolved kind for new sandboxes: "subprocess" or "docker"."""
@@ -133,17 +144,22 @@ class SandboxManager:
                 else:
                     sb = SubprocessSandbox(workspace_root)
                 _log.info("sandbox.created run=%s kind=%s", run_id, sb.kind)
+                if sb.kind == "subprocess":
+                    self._emit(run_id, "sandbox.started", {"kind": "subprocess"})
                 self._by_run[run_id] = sb
             return sb
 
     def _docker(self, run_id: str, workspace_root: Path) -> Sandbox:
-        return DockerSandbox(run_id, workspace_root, self.settings)
+        return DockerSandbox(run_id, workspace_root, self.settings,
+                             on_event=lambda t, p: self._emit(run_id, t, p))
 
     def close(self, run_id: str) -> None:
         with self._lock:
             sb = self._by_run.pop(run_id, None)
         if sb is not None:
             sb.close()
+            if sb.kind == "subprocess":
+                self._emit(run_id, "sandbox.closed", {"kind": "subprocess"})
 
 
 def sandbox_for(services: object, run_id: str) -> Sandbox:
@@ -207,7 +223,9 @@ class DockerSandbox:
 
     kind = "docker"
 
-    def __init__(self, run_id: str, workspace_root: Path, settings: Settings) -> None:
+    def __init__(self, run_id: str, workspace_root: Path, settings: Settings,
+                 on_event: Callable[[str, dict[str, Any]], None] | None = None) -> None:
+        self._on_event = on_event or (lambda _t, _p: None)
         self.run_id = run_id
         self.root = Path(workspace_root)
         self.settings = settings
@@ -302,6 +320,8 @@ class DockerSandbox:
             self._started = True
         _log.info("sandbox.started run=%s container=%s image=%s", self.run_id, self.name,
                   self.settings.sandbox_image)
+        self._on_event("sandbox.started", {"kind": "docker", "container": self.name,
+                                           "image": self.settings.sandbox_image})
         return None
 
     def _kill(self, name: str, *, run_container: bool) -> None:
@@ -318,6 +338,7 @@ class DockerSandbox:
             with self._lock:
                 self._started = False
         _log.info("sandbox.killed run=%s container=%s", self.run_id, name)
+        self._on_event("sandbox.killed", {"container": name, "run_container": run_container})
 
     def run(self, cmd: str, *, timeout_s: float, output_cap: int,
             should_stop: Callable[[], bool] | None = None,
@@ -424,3 +445,4 @@ class DockerSandbox:
                          self.name, exc_info=True)
             return
         _log.info("sandbox.closed run=%s container=%s", self.run_id, self.name)
+        self._on_event("sandbox.closed", {"kind": "docker", "container": self.name})

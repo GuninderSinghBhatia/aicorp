@@ -54,6 +54,9 @@ class EventType(StrEnum):
     # V3
     TEST_PREPARED = "test.prepared"  # tester wrote acceptance tests (visible + hidden) from the spec
     ORG_TEMPLATE_SELECTED = "org.template_selected"  # CEO picked a template for --template auto
+    SANDBOX_STARTED = "sandbox.started"  # a run's container (or sandbox) came up
+    SANDBOX_KILLED = "sandbox.killed"  # timeout / kill switch killed the container
+    SANDBOX_CLOSED = "sandbox.closed"  # the run's container was removed at finish
 
 
 class Event(BaseModel):

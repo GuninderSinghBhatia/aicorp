@@ -56,5 +56,5 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         tools=build_registry(),
         workspaces=WorkspaceManager(settings),
         hiring=HiringManager(store, ledger, settings),
-        sandboxes=SandboxManager(settings),
+        sandboxes=SandboxManager(settings, store),
     )
