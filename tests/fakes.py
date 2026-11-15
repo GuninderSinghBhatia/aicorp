@@ -202,6 +202,12 @@ class InMemoryStore:
                                       "reason": reason})
         return a
 
+    def set_run_template(self, run_id: str, template: str, *, actor_id: str, reason: str) -> Run:
+        r = self._update_run(run_id, template=template)
+        self.events.emit(run_id, EventType.ORG_TEMPLATE_SELECTED, actor_id,
+                         payload={"template": template, "reason": reason})
+        return r
+
     def set_run_superstep(self, run_id: str, superstep: int) -> None:
         self._update_run(run_id, superstep=superstep)
 

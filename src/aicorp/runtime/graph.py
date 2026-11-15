@@ -24,6 +24,7 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, OrgProposal
 from aicorp.governance import policies
+from aicorp.meetings import meeting as meetings
 from aicorp.roles import ceo as ceo_role
 from aicorp.roles import hr as hr_role
 from aicorp.roles import templates_store
@@ -73,6 +74,12 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             return _fail(run_id, "no_ceo")
         proposal: OrgProposal | None = None
         try:
+            if run.template == "auto":  # V3: the CEO picks the template from the prompt
+                try:
+                    name, why = ceo_role.select_template(services, run.goal)
+                except NotImplementedError:  # Phase 0 stub until V3 S3 merges
+                    name, why = "code_company", "default (selection not available)"
+                run = store.set_run_template(run_id, name, actor_id=ceo.id, reason=why)
             template = templates_store.resolve_template(services, run.template)
             base: list[BaseMessage] = list(ceo_role.build_plan_messages(run.goal, template))
             tools = [ceo_role.propose_org_tool_schema()]
@@ -80,7 +87,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             for _attempt in range(2):  # one retry on an invalid proposal
                 resp = governed_call(services, ceo, messages, tools)
                 try:
-                    proposal = ceo_role.parse_proposal(resp.message)
+                    proposal = ceo_role.parse_proposal(resp.message, template)
                     break
                 except ValueError as exc:
                     messages = [
@@ -119,7 +126,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER,
                 payload={"kind": "org_approval", "proposal_event_id": proposed.id},
             )
-        answer = interrupt({"proposal": proposed.payload})
+        answer = interrupt({"kind": "org_approval", "proposal": proposed.payload})
         if isinstance(answer, dict):
             approved = bool(answer.get("approved", False))
             note = str(answer.get("note", "") or "")
@@ -186,11 +193,68 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 f"Acceptance criteria:\n{criteria}\n\nTest command: {proposal.test_command}",
             )
         )
-        return Command(goto="dispatcher", update={"phase": "building"})
+        return Command(goto="tester_prepare", update={"phase": "building"})
+
+    # ---- tester_prepare (V3) ------------------------------------------------------
+    def tester_prepare(state: CompanyState) -> Command:
+        """The independent tester writes acceptance tests from the frozen spec before the
+        team builds (visible subset in the workspace, hidden subset outside it)."""
+        run_id = state["run_id"]
+        try:
+            tester_role.prepare_tests(services, run_id)
+        except NotImplementedError:  # Phase 0 stub until V3 S2 merges
+            pass
+        except (Halted, TurnAborted) as exc:
+            return _halt(run_id, exc, prefix="tester_")
+        except Exception:  # noqa: BLE001 - a broken preparation must not kill the run
+            _log.exception("tester_prepare failed for run %s", run_id, extra={"run_id": run_id})
+        return Command(goto="dispatcher")
 
     # ---- dispatcher / agent_turn ----------------------------------------------------
     def dispatcher(state: CompanyState) -> Command:
+        run_id = state["run_id"]
+        # V3: a milestone meeting comes before more work (or before the tester).
+        if stop_reason(services, run_id) is None and services.settings.meeting_triggers:
+            trigger: str | None = None
+            try:
+                trigger = meetings.due_trigger(services, run_id)
+            except NotImplementedError:  # Phase 0 stub until V3 S1 merges
+                trigger = None
+            except Exception:  # noqa: BLE001
+                _log.exception("meeting trigger check failed for run %s", run_id)
+            if trigger:
+                return Command(goto="meeting_node",
+                               update={"meeting": {"trigger": trigger}, "phase": "meeting"})
         return dispatch(services, state)
+
+    # ---- meeting_node (V3) ----------------------------------------------------------
+    def meeting_node(state: CompanyState) -> Command:
+        """One round per execution: participants speak, then ONE interrupt() for the
+        owner's seat. The node re-runs from the top on resume, so every meetings.* call is
+        idempotent. After max_rounds the CEO writes the decision; back to the dispatcher."""
+        run_id = state["run_id"]
+        m = dict(state.get("meeting") or {})
+        try:
+            info = meetings.open_meeting(services, run_id, m["trigger"])
+            rnd = int(m.get("round", 1))
+            meetings.run_round(services, run_id, info.id, rnd)
+            prompt = meetings.human_seat_prompt(services, run_id, info.id, rnd)
+        except (Halted, TurnAborted) as exc:
+            return _halt(run_id, exc)
+        except NotImplementedError:
+            return Command(goto="dispatcher", update={"meeting": None})
+        answer = interrupt(prompt)
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        try:
+            meetings.record_human(services, run_id, info.id, rnd, answer)
+            if rnd >= info.max_rounds:
+                meetings.close_meeting(services, run_id, info.id)
+                return Command(goto="dispatcher", update={"meeting": None, "phase": "building"})
+        except (Halted, TurnAborted) as exc:
+            return _halt(run_id, exc)
+        return Command(goto="meeting_node",
+                       update={"meeting": {**m, "id": info.id, "round": rnd + 1}})
 
     def agent_turn(inp: AgentTurnInput) -> dict[str, Any]:
         line = run_agent_turn(services, inp["run_id"], inp["agent_id"], inp.get("superstep"))
@@ -247,6 +311,11 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         run = store.get_run(run_id)
         if run.status not in TERMINAL:
             run = end_run(services, run_id, "failed", "ended_without_status")
+        if services.sandboxes is not None:  # V3: stop the run's container
+            try:
+                services.sandboxes.close(run_id)
+            except Exception:  # noqa: BLE001
+                _log.warning("sandbox close failed for run %s", run_id, exc_info=True)
         try:
             services.workspaces.get(run_id).commit(f"run {run.status}", author=SYSTEM)
         except Exception:  # noqa: BLE001 - a missing workspace must not crash finish
@@ -256,8 +325,11 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g = StateGraph(CompanyState)
     g.add_node("ceo_plan", ceo_plan, destinations=("human_gate", "finish"))
     g.add_node("human_gate", human_gate, destinations=("apply_org", "finish"))
-    g.add_node("apply_org", apply_org, destinations=("dispatcher", "finish", END))
-    g.add_node("dispatcher", dispatcher, destinations=("agent_turn", "tester_branch", "finish"))
+    g.add_node("apply_org", apply_org, destinations=("tester_prepare", "finish", END))
+    g.add_node("tester_prepare", tester_prepare, destinations=("dispatcher", "finish"))
+    g.add_node("dispatcher", dispatcher,
+               destinations=("agent_turn", "tester_branch", "meeting_node", "finish"))
+    g.add_node("meeting_node", meeting_node, destinations=("meeting_node", "dispatcher", "finish"))
     g.add_node("agent_turn", agent_turn)
     g.add_node("tester_branch", tester_branch, destinations=("dispatcher", "finish"))
     g.add_node("finish", finish)
@@ -276,5 +348,5 @@ def _runtime_error(exc: BaseException) -> str:
 def graph_config(services: Services, run_id: str) -> dict[str, Any]:
     """thread_id == run_id. The recursion limit sits well above our own superstep limit
     (each superstep is two graph steps, plus tester rounds), so ours always fires first."""
-    limit = 4 * services.settings.limits.max_supersteps + 50
+    limit = 6 * services.settings.limits.max_supersteps + 100  # V3: meetings add steps
     return {"configurable": {"thread_id": run_id}, "recursion_limit": limit}

@@ -50,3 +50,7 @@ class Verdict(BaseModel):
     review_passed: bool  # LLM review against acceptance criteria (after deterministic checks)
     failures: list[str] = Field(default_factory=list)
     attempt: int
+    # V3
+    kind: str = "code"  # "code" (tests, build, lint) or "rubric" (non-code deliverables)
+    checks: dict[str, int] = Field(default_factory=dict)  # check name -> REAL exit code
+    scores: dict[str, int] = Field(default_factory=dict)  # rubric item -> 0..5

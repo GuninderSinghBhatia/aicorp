@@ -13,6 +13,7 @@ from aicorp.governance.contracts import Gate, HiringPolicy, KillSwitch, Ledger
 from aicorp.runtime.llm import LLMClient
 from aicorp.tools.base import ToolRegistry
 from aicorp.workspace.manager import WorkspaceManager
+from aicorp.workspace.sandbox import SandboxManager
 
 
 @dataclass
@@ -26,6 +27,7 @@ class Services:
     tools: ToolRegistry
     workspaces: WorkspaceManager
     hiring: HiringPolicy | None = None  # V2; build_services always sets it
+    sandboxes: SandboxManager | None = None  # V3; None -> subprocess (tests)
 
 
 def build_services(settings: Settings, llm: LLMClient | None = None) -> Services:
@@ -54,4 +56,5 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         tools=build_registry(),
         workspaces=WorkspaceManager(settings),
         hiring=HiringManager(store, ledger, settings),
+        sandboxes=SandboxManager(settings),
     )

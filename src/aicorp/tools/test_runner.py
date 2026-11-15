@@ -16,6 +16,8 @@ present AND it reports at least one passed test (TestRunResult.ok).
 
 from __future__ import annotations
 
+from typing import Any
+
 import os
 import re
 import shlex
@@ -149,9 +151,16 @@ def run_tests(
     timeout_s: float,
     output_cap: int,
     should_stop: Callable[[], bool] | None = None,
+    sandbox: Any = None,
 ) -> TestRunResult:
+    """V3: pass `sandbox` (workspace.sandbox.Sandbox) to run inside the run's sandbox;
+    None keeps the plain subprocess runner (unit tests, eval hidden suites)."""
     cmd = build_test_command(ws, test_command, target)
-    res = run_command(cmd, Path(ws.root), timeout_s, output_cap, should_stop=should_stop)
+    if sandbox is not None:
+        res = sandbox.run(cmd, timeout_s=timeout_s, output_cap=output_cap,
+                          should_stop=should_stop)
+    else:
+        res = run_command(cmd, Path(ws.root), timeout_s, output_cap, should_stop=should_stop)
     counts = parse_pytest_summary(res.output) if not (res.timed_out or res.killed) else None
     c = counts or {}
     return TestRunResult(
@@ -182,6 +191,12 @@ class RunTestsArgs(BaseModel):
     )
 
 
+def _sandbox(ctx: ToolContext) -> Any:
+    from aicorp.workspace.sandbox import sandbox_for
+
+    return sandbox_for(ctx.services, ctx.run_id)
+
+
 def _run_tests(ctx: ToolContext, args: RunTestsArgs) -> str:
     services = ctx.services
     run = services.store.get_run(ctx.run_id)
@@ -197,6 +212,7 @@ def _run_tests(ctx: ToolContext, args: RunTestsArgs) -> str:
         timeout_s=services.settings.shell_timeout_s,
         output_cap=services.settings.shell_output_cap_chars,
         should_stop=kill_probe(ctx),
+        sandbox=_sandbox(ctx),
     )
     note = record_changes(ctx, before, snapshot_files(ws.root, ws.list_files()))
     return redact(format_test_result(result) + note)

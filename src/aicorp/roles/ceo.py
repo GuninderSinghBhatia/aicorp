@@ -225,7 +225,14 @@ def validate_test_command(cmd: str) -> str:
     return " ".join(tokens)
 
 
-def parse_proposal(message: AIMessage) -> OrgProposal:
+def select_template(services: Any, goal: str) -> tuple[str, str]:
+    """V3 (stream S3). For --template auto: one governed_call as the CEO under the side
+    identity "ceo@select" with a private choose_template tool over the available templates
+    (built-in YAML + saved). Returns (template_name, reason). Falls back to code_company."""
+    raise NotImplementedError("V3 S3 Content studio")
+
+
+def parse_proposal(message: AIMessage, template: dict[str, Any] | None = None) -> OrgProposal:
     """Extract and validate the propose_org tool call. Raises ValueError if missing or
     invalid. Drops tools not in ROLE_TOOLS for that role (V1 is a fixed shape). V2:
     can_hire only for team roles that may hire; max_children capped (see _normalize_hiring)."""

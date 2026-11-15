@@ -79,6 +79,21 @@ class Settings(BaseModel):
     # Fraction of a parent's remaining budget it must keep when hiring (hire reserve).
     hire_reserve_fraction: float = 0.1
 
+    # ---- V3 ----
+    # Strategy meetings (Part C 2.10). Empty list = no meetings.
+    meeting_triggers: list[str] = Field(
+        default_factory=lambda: ["after_planning", "first_build", "before_delivery"])
+    meeting_max_rounds: int = 2
+    # Sandbox for agent and tester commands (Part C 2.11): "subprocess" (dev fallback, NOT
+    # a security boundary), "docker" (container per run, no network), "auto" (docker if
+    # the daemon answers, else subprocess).
+    sandbox: str = "subprocess"
+    sandbox_image: str = "aicorp-sandbox:py313"
+    sandbox_cpus: str = "1"
+    sandbox_memory: str = "1g"
+    # Share of the tester's acceptance tests kept hidden from the team.
+    hidden_test_fraction: float = 0.5
+
     @property
     def db_path(self) -> Path:
         return self.home / "aicorp.sqlite"
@@ -90,6 +105,12 @@ class Settings(BaseModel):
     @property
     def workspaces_dir(self) -> Path:
         return self.home / "workspaces"
+
+    @property
+    def tester_dir(self) -> Path:
+        """Tester-only files (hidden tests). Outside every workspace; in docker mode it is
+        never mounted into team containers."""
+        return self.home / "tester"
 
     def model_for_role(self, role: str) -> str:
         return self.role_models.get(role, self.role_models["default"])
@@ -110,6 +131,10 @@ class Settings(BaseModel):
             s.role_models["tester"] = strong
         if cheap := os.environ.get("AICORP_MODEL_CHEAP"):
             s.role_models["default"] = cheap
+        if sb := os.environ.get("AICORP_SANDBOX"):
+            s.sandbox = sb
+        if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
+            s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
         if p := os.environ.get("AICORP_PRICES"):
             for model, price in json.loads(p).items():
                 s.prices[model] = ModelPrice(**price)

@@ -192,7 +192,7 @@ def fake_build_plan_messages(goal: str, template: dict[str, Any]) -> list[BaseMe
     return [SystemMessage(content="plan"), HumanMessage(content=f"PLAN: {goal}")]
 
 
-def fake_parse_proposal(message: AIMessage) -> OrgProposal:
+def fake_parse_proposal(message: AIMessage, template: Any = None) -> OrgProposal:
     for tc in message.tool_calls:
         if tc["name"] == "propose_org":
             return OrgProposal(**tc["args"])

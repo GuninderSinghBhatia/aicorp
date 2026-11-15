@@ -77,6 +77,8 @@ class FakeLLM:
     ) -> LLMResponse:
         with self._lock:
             self.calls.append((agent.name, list(messages), list(tools)))
+            # V3: side calls use identities like "ceo@meeting" (name AND role renamed), so
+            # they never consume an agent's main script.
             queue = self.scripts.get(agent.name) or self.scripts.get(agent.role) or []
             item: ScriptItem | None = queue.pop(0) if queue else None
         if item is None:

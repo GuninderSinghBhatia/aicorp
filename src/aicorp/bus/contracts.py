@@ -163,6 +163,11 @@ class Store(Protocol):
         kept. Emits agent.reparented (target agent, payload: old/new parent, reason)."""
         ...
 
+    def set_run_template(self, run_id: str, template: str, *, actor_id: str, reason: str) -> Run:
+        """V3: record the template the CEO selected for --template auto. Emits
+        org.template_selected (payload: template, reason)."""
+        ...
+
     def set_run_superstep(self, run_id: str, superstep: int) -> None:
         """Mirror of the graph's superstep counter. No event (bookkeeping only)."""
         ...

@@ -50,3 +50,14 @@ builder's calls: choices the docs left open.
 - builder's call: superstep is mirrored on the run row and stamped on agents (`last_active_superstep`) for idle detection.
 - builder's call: added event types `budget.allocated`, `hr.report`, `template.saved`; added tables/columns via an in-place migration in `SqliteDb._migrate`.
 - builder's call: eval results live in an `eval_results` table in the same DB, keyed by `eval_run_id` and git commit.
+
+## V3, Phase 0 (Lead)
+
+- builder's call: one interrupt per graph execution. `meeting_node` runs one round, asks the owner once, then loops to itself for the next round, because LangGraph replays a node from the top on resume and matches multiple interrupts by call order. All `meetings.*` functions are idempotent (they check the event log).
+- builder's call: meeting speech uses a side identity (`<name>@meeting`, `ceo@select`) for the LLM call. Budget and gate still apply to the real agent id; scripted fake companies keep their main scripts.
+- builder's call: `Company.respond(run_id, {"say": ...} | {"skip": True})` answers a meeting seat; `RunReport.pending` exposes the waiting interrupt. `aicorp run --yes` approves and skips the owner's meeting seats; `aicorp say` answers one.
+- builder's call: meetings are on by default (`AICORP_MEETINGS`, default all three triggers); unit tests turn them off in the shared fixture and opt in where tested.
+- builder's call: the tester prepares acceptance tests right after approval (`tester_prepare` node); the hidden subset lives in `<home>/tester/<run_id>/hidden`, outside every workspace and never mounted into team containers.
+- builder's call: every command goes through `workspace/sandbox.Sandbox` (subprocess dev fallback, Docker per run). `AICORP_SANDBOX=subprocess|docker|auto`.
+- builder's call: `--template auto` lets the CEO pick the template (`org.template_selected` event); the default stays `code_company`.
+- builder's call: ruff added as a dependency for the tester's lint check.

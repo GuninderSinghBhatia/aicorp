@@ -87,6 +87,9 @@ class OrgProposal(BaseModel):
         default="python -m pytest -q -p no:cacheprovider",
         description="Command the tester runs in the workspace; exit code 0 means pass.",
     )
+    # V3: for non-code deliverables (content templates) the tester scores the output
+    # against this rubric. Shown to the owner at approval time.
+    rubric: list[str] = Field(default_factory=list)
 
 
 class HireRequest(BaseModel):

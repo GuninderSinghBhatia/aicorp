@@ -6,7 +6,7 @@ State holds pointers only; content lives in the DB.
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 Phase = Literal["planning", "building", "testing", "meeting", "done", "halted"]
 
@@ -21,6 +21,8 @@ class CompanyState(TypedDict, total=False):
     idle_nudges: int
     # Parallel agent_turn nodes each append one short line; reducer concatenates.
     turn_log: Annotated[list[str], operator.add]
+    # V3: the meeting in progress: {"trigger", "id", "round", "max_rounds"} or None.
+    meeting: dict[str, Any] | None
 
 
 class AgentTurnInput(TypedDict):

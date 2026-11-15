@@ -80,6 +80,16 @@ UNTRUSTED_NOTICE = (
 )
 
 
+def prepare_tests(services: "Services", run_id: str) -> None:
+    """V3 (stream S2 Tester). Runs right after org approval, before the team builds.
+    Code domain: the tester (one governed_call, private tool write_acceptance_tests) writes
+    acceptance tests from the FROZEN spec only; settings.hidden_test_fraction of them go to
+    settings.tester_dir/<run_id>/hidden (never in the workspace), the rest to the workspace
+    under acceptance_tests/. Content domain: nothing to write (the rubric was approved with
+    the org chart). Emits test.prepared (payload: visible paths, hidden count)."""
+    raise NotImplementedError("V3 S2 Tester")
+
+
 def run_tester(services: "Services", run_id: str) -> Verdict:
     """1. attempt = store.increment_tester_attempts; emit test.started (actor tester).
     2. Snapshot the workspace files BEFORE any team code runs (running the tests executes

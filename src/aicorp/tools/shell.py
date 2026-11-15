@@ -233,8 +233,11 @@ def _run_shell(ctx: ToolContext, args: RunShellArgs) -> str:
     ws = ctx.services.workspaces.get(ctx.run_id)
     timeout = min(args.timeout, settings.shell_timeout_s)
     before = snapshot_files(ws.root, ws.list_files())
-    result = run_command(
-        args.cmd, ws.root, timeout, settings.shell_output_cap_chars, should_stop=kill_probe(ctx)
+    from aicorp.workspace.sandbox import sandbox_for  # V3: every command runs in the run's sandbox
+
+    result = sandbox_for(ctx.services, ctx.run_id).run(
+        args.cmd, timeout_s=timeout, output_cap=settings.shell_output_cap_chars,
+        should_stop=kill_probe(ctx),
     )
     note = record_changes(ctx, before, snapshot_files(ws.root, ws.list_files()))
     return redact(format_result(result) + note)

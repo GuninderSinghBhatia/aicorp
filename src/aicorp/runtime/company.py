@@ -37,6 +37,9 @@ class RunReport(BaseModel):
     spend_by_agent: dict[str, float] = Field(default_factory=dict)  # agent NAME -> usd
     workspace: str
     failure_reason: str | None = None
+    # V3: the interrupt the run is waiting on, if any: {"kind": "org_approval", ...} or
+    # {"kind": "meeting", "meeting_id", "round", "transcript", ...}.
+    pending: dict[str, Any] | None = None
 
 
 class Company:
@@ -79,6 +82,7 @@ class Company:
             "last_verdict_id": None,
             "idle_nudges": 0,
             "turn_log": [],
+            "meeting": None,
         }
         self._invoke(initial, run.id)
         return self.report(run.id)
@@ -97,6 +101,34 @@ class Company:
             raise AicorpError(f"run {run_id} is not awaiting approval (status: {status})")
         self._invoke(Command(resume={"approved": approved, "note": note}), run_id)
         return self.report(run_id)
+
+    def respond(self, run_id: str, response: dict[str, Any]) -> RunReport:
+        """V3: answer the pending interrupt and keep running until the next interrupt or the
+        end. For a meeting seat: {"say": "..."} or {"skip": True}. Org approval keeps using
+        approve() (it re-checks the run status)."""
+        config = graph_config(self.services, run_id)
+        self.services.store.get_run(run_id)  # NotFound for unknown runs
+        pending = self._pending(run_id)
+        if pending is None:
+            raise AicorpError(f"run {run_id} is not waiting for the owner")
+        if pending.get("kind") == "org_approval":
+            return self.approve(run_id, approved=bool(response.get("approved", False)),
+                                note=str(response.get("note", "")))
+        if self.services.store.get_run(run_id).status in ("finished", "failed", "halted"):
+            raise AicorpError(f"run {run_id} already ended")
+        self._invoke(Command(resume=response), run_id)
+        del config
+        return self.report(run_id)
+
+    def _pending(self, run_id: str) -> dict[str, Any] | None:
+        try:
+            ints = self.graph.get_state(graph_config(self.services, run_id)).interrupts
+        except Exception:  # noqa: BLE001 - no checkpoint yet
+            return None
+        if not ints:
+            return None
+        value = ints[0].value
+        return value if isinstance(value, dict) else {"kind": "unknown", "value": value}
 
     def _invoke(self, inp: Any, run_id: str) -> None:
         """Run the graph. An unexpected exception escaping a node (e.g. a provider 401)
@@ -139,4 +171,5 @@ class Company:
             spend_by_agent=spend,
             workspace=workspace,
             failure_reason=run.failure_reason,
+            pending=self._pending(run_id) if run.status not in ("finished", "failed", "halted") else None,
         )

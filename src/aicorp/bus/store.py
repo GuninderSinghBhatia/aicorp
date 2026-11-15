@@ -307,6 +307,13 @@ class SqliteStore:
                                       "reason": reason})
         return self.get_agent(agent_id)
 
+    def set_run_template(self, run_id: str, template: str, *, actor_id: str, reason: str) -> Run:
+        with self.db.transaction():
+            self._update_run(run_id, template=template)
+            self.events.emit(run_id, EventType.ORG_TEMPLATE_SELECTED, actor_id,
+                             payload={"template": template, "reason": reason})
+        return self.get_run(run_id)
+
     def set_run_superstep(self, run_id: str, superstep: int) -> None:
         with self.db.transaction():
             self._update_run(run_id, superstep=superstep)

@@ -18,6 +18,7 @@ def settings(tmp_path: Path) -> Settings:
         home=tmp_path / "home",
         limits=Limits(company_budget_usd=1.0),
         role_models={"ceo": FAKE_MODEL, "tester": FAKE_MODEL, "default": FAKE_MODEL},
+        meeting_triggers=[],  # V3: tests opt in to meetings explicitly
     )
     s.ensure_dirs()
     return s

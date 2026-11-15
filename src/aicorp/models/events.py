@@ -49,7 +49,10 @@ class EventType(StrEnum):
     HR_REPORT = "hr.report"  # HR payroll report (a report, not a decision)
     TEMPLATE_SAVED = "template.saved"
     AGENT_REPARENTED = "agent.reparented"  # a retired manager's reports move up
-    EVAL_HIDDEN_TESTS = "eval.hidden_tests"  # eval runner ran a task's hidden suite
+    EVAL_HIDDEN_TESTS = "eval.hidden_tests"
+    # V3
+    TEST_PREPARED = "test.prepared"  # tester wrote acceptance tests (visible + hidden) from the spec
+    ORG_TEMPLATE_SELECTED = "org.template_selected"  # CEO picked a template for --template auto  # eval runner ran a task's hidden suite
 
 
 class Event(BaseModel):
