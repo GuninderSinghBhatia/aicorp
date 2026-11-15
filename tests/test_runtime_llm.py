@@ -126,3 +126,23 @@ def test_is_transient_classification() -> None:
     assert not is_transient(StatusError(400))
     assert not is_transient(AuthenticationError())
     assert not is_transient(ValueError("bad"))
+
+
+def test_max_tokens_passed_to_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def fake_init(model: str, **kwargs: Any) -> FakeChat:
+        seen.append(kwargs)
+        return FakeChat(model, [_reply(usage={"in": 1, "out": 1})])
+
+    monkeypatch.setattr(langchain.chat_models, "init_chat_model", fake_init)
+    LangChainLLM(max_tokens=123, sleep=lambda s: None).call(_agent(), [], [])
+    assert seen == [{"max_tokens": 123}]
+
+
+def test_build_services_caps_output_tokens(settings: Any) -> None:
+    from aicorp.services import build_services
+
+    settings.max_tokens_per_call = 777
+    llm = build_services(settings).llm
+    assert isinstance(llm, LangChainLLM) and llm.max_tokens == 777
