@@ -190,6 +190,18 @@ class InMemoryStore:
                                       "reason": reason})
         return a
 
+    def set_agent_parent(self, agent_id: str, parent_id: str | None, *, reports_to: str,
+                         actor_id: str, reason: str) -> AgentSpec:
+        with self._lock:
+            old = self.get_agent(agent_id)
+            a = old.model_copy(update={"parent_id": parent_id, "reports_to": reports_to})
+            self.agents[agent_id] = a
+            self.events.emit(a.run_id, EventType.AGENT_REPARENTED, actor_id, target_id=agent_id,
+                             payload={"name": a.name, "old_parent_id": old.parent_id,
+                                      "new_parent_id": parent_id, "reports_to": reports_to,
+                                      "reason": reason})
+        return a
+
     def set_run_superstep(self, run_id: str, superstep: int) -> None:
         self._update_run(run_id, superstep=superstep)
 

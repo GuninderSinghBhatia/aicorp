@@ -155,6 +155,14 @@ class Store(Protocol):
         retirement). Emits budget.allocated (target agent, payload: name, old, new, reason)."""
         ...
 
+    def set_agent_parent(
+        self, agent_id: str, parent_id: str | None, *, reports_to: str, actor_id: str,
+        reason: str,
+    ) -> AgentSpec:
+        """Move an agent under a new manager (used when its manager retires). Depth is
+        kept. Emits agent.reparented (target agent, payload: old/new parent, reason)."""
+        ...
+
     def set_run_superstep(self, run_id: str, superstep: int) -> None:
         """Mirror of the graph's superstep counter. No event (bookkeeping only)."""
         ...

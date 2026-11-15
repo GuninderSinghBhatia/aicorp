@@ -292,6 +292,21 @@ class SqliteStore:
                                       "new": budget_usd, "reason": reason})
         return self.get_agent(agent_id)
 
+    def set_agent_parent(
+        self, agent_id: str, parent_id: str | None, *, reports_to: str, actor_id: str,
+        reason: str,
+    ) -> AgentSpec:
+        with self.db.transaction() as conn:
+            agent = self.get_agent(agent_id)
+            conn.execute("UPDATE agents SET parent_id = ?, reports_to = ? WHERE id = ?",
+                         (parent_id, reports_to, agent_id))
+            self.events.emit(agent.run_id, EventType.AGENT_REPARENTED, actor_id,
+                             target_id=agent_id,
+                             payload={"name": agent.name, "old_parent_id": agent.parent_id,
+                                      "new_parent_id": parent_id, "reports_to": reports_to,
+                                      "reason": reason})
+        return self.get_agent(agent_id)
+
     def set_run_superstep(self, run_id: str, superstep: int) -> None:
         with self.db.transaction():
             self._update_run(run_id, superstep=superstep)

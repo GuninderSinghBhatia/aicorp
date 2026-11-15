@@ -48,6 +48,7 @@ class EventType(StrEnum):
     BUDGET_ALLOCATED = "budget.allocated"  # an agent's budget changed (hire carve-out, retire refund)
     HR_REPORT = "hr.report"  # HR payroll report (a report, not a decision)
     TEMPLATE_SAVED = "template.saved"
+    AGENT_REPARENTED = "agent.reparented"  # a retired manager's reports move up
 
 
 class Event(BaseModel):
