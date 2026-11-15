@@ -7,9 +7,14 @@ files (path -> content) and an optional `fake_script` for offline runs.
 from __future__ import annotations
 
 import logging
+import os
+import shlex
 import shutil
 import subprocess
+import tempfile
 import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,17 +23,75 @@ from ulid import ULID
 from aicorp.models.evals import EvalResult
 from aicorp.models.events import EventType
 from aicorp.models.org import OWNER, SYSTEM, new_id
+from aicorp.tools.test_runner import TestRunResult
 
 if TYPE_CHECKING:
     from aicorp.config import Settings
     from aicorp.evals.tasks import EvalTask
     from aicorp.services import Services
-    from aicorp.tools.test_runner import TestRunResult
 
 _log = logging.getLogger(__name__)
 
 HIDDEN_TEST_COMMAND = "python -m pytest -q -p no:cacheprovider"
 HIDDEN_DIR_PREFIX = "_hidden_tests_"
+JUNIT_NAME = "hidden-junit.xml"
+
+
+@dataclass(frozen=True)
+class HiddenSuiteResult(TestRunResult):
+    """TestRunResult plus the JUnit XML counts. The solution module is imported into the
+    same pytest process as the hidden tests, so it could patch pytest's exit code or its
+    summary line. The JUnit report is written to a private temp dir OUTSIDE the workspace
+    and is a second, independent signal: the hidden suite only passes when both agree.
+    Not full isolation (that is the V3 Docker sandbox); see evals/README.md."""
+
+    junit_found: bool = False
+    junit_tests: int = 0
+    junit_failures: int = 0
+    junit_errors: int = 0
+
+    @property
+    def junit_ok(self) -> bool:
+        return (self.junit_found and self.junit_tests > 0 and self.junit_failures == 0
+                and self.junit_errors == 0)
+
+    @property
+    def disagree(self) -> bool:
+        """Exit code and JUnit report tell different stories (a sign of tampering)."""
+        return (self.exit_code == 0) != self.junit_ok
+
+    @property
+    def verdict_ok(self) -> bool:
+        """Passed: JUnit tests>0, failures=0, errors=0 AND exit 0 AND the summary check.
+        When exit code and JUnit disagree, this is False."""
+        return self.ok and self.junit_ok and not self.disagree
+
+    def counts_line(self) -> str:
+        junit = (f"junit: {self.junit_tests} tests, {self.junit_failures} failures, "
+                 f"{self.junit_errors} errors" if self.junit_found else "junit: no report")
+        return f"{super().counts_line()}; {junit}"
+
+
+def parse_junit(path: Path) -> tuple[int, int, int] | None:
+    """(tests, failures, errors) summed over every <testsuite> in a JUnit XML file, or
+    None when the file is missing or not valid JUnit XML."""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    if not suites:
+        return None
+    try:
+        return (sum(int(s.get("tests", "0")) for s in suites),
+                sum(int(s.get("failures", "0")) for s in suites),
+                sum(int(s.get("errors", "0")) for s in suites))
+    except ValueError:
+        return None
+
+
+def _quote(arg: str) -> str:
+    return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
 
 
 def run_evals(settings: "Settings", *, tasks_dir: Path, names: list[str] | None = None,
@@ -77,7 +140,7 @@ def _run_one(settings: "Settings", path: Path, *, eval_run_id: str, commit: str 
         hidden = run_hidden_tests(services, run_id, task)
         result = EvalResult(
             eval_run_id=eval_run_id, task=task.name, run_id=run_id, git_commit=commit,
-            passed=report.status == "finished" and hidden.exit_code == 0,
+            passed=report.status == "finished" and hidden.verdict_ok,
             hidden_exit=hidden.exit_code, status=report.status, wall_s=round(wall_s, 3),
             **run_metrics(services, run_id),
         )
@@ -101,7 +164,7 @@ def _run_one(settings: "Settings", path: Path, *, eval_run_id: str, commit: str 
     return result
 
 
-def run_hidden_tests(services: "Services", run_id: str, task: "EvalTask") -> "TestRunResult":
+def run_hidden_tests(services: "Services", run_id: str, task: "EvalTask") -> HiddenSuiteResult:
     """Copy the hidden tests into a fresh workspace directory, run them with the hardened
     test runner (real exit code), delete them, and log one tool.call event."""
     ws = services.workspaces.get(run_id)
@@ -111,33 +174,47 @@ def run_hidden_tests(services: "Services", run_id: str, task: "EvalTask") -> "Te
                               output_cap=services.settings.shell_output_cap_chars)
     services.store.events.emit(
         run_id, EventType.EVAL_HIDDEN_TESTS, SYSTEM,
-        payload={"tool": "eval_hidden_tests", "task": task.name, "ok": result.ok,
-                 "exit_code": result.exit_code, "files": sorted(task.hidden_tests),
+        payload={"tool": "eval_hidden_tests", "task": task.name, "ok": result.verdict_ok,
+                 "exit_code": result.exit_code, "junit_ok": result.junit_ok,
+                 "disagree": result.disagree, "files": sorted(task.hidden_tests),
                  "dir": dirname, "counts": result.counts_line(), "agent_name": "evals"},
     )
     return result
 
 
 def run_hidden_suite(root: Path, hidden_tests: dict[str, str], *, dirname: str,
-                     timeout_s: float = 60, output_cap: int = 20_000) -> "TestRunResult":
-    """Write hidden_tests under root/dirname, run them with the hardened runner, and always
-    remove the directory. The solution is imported from root (`python -m pytest` puts the
-    working directory on sys.path)."""
+                     timeout_s: float = 60, output_cap: int = 20_000) -> HiddenSuiteResult:
+    """Write hidden_tests under root/dirname, run them with the hardened runner plus
+    `--junitxml=<private temp dir outside the workspace>`, and always remove both
+    directories. The solution is imported from root (`python -m pytest` puts the working
+    directory on sys.path). Use `.verdict_ok`: exit code, summary line and JUnit report
+    must all say green."""
     from aicorp.tools.test_runner import run_tests
     from aicorp.workspace.manager import Workspace
 
     target = root / dirname
     if target.exists():
         raise FileExistsError(f"hidden test dir already exists: {target}")
+    report_dir = Path(tempfile.mkdtemp(prefix="aicorp-junit-"))
+    junit = report_dir / JUNIT_NAME
     try:
         for rel, content in hidden_tests.items():
             dest = target / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(content, encoding="utf-8")
-        return run_tests(Workspace(root.name, root), HIDDEN_TEST_COMMAND, dirname,
-                         timeout_s=timeout_s, output_cap=output_cap)
+        cmd = f"{HIDDEN_TEST_COMMAND} --junitxml={_quote(str(junit))}"
+        res = run_tests(Workspace(root.name, root), cmd, dirname,
+                        timeout_s=timeout_s, output_cap=output_cap)
+        counts = parse_junit(junit)
+        base = {f.name: getattr(res, f.name) for f in fields(TestRunResult)}
+        if counts is None:
+            return HiddenSuiteResult(**base)
+        tests, failures, errors = counts
+        return HiddenSuiteResult(**base, junit_found=True, junit_tests=tests,
+                                 junit_failures=failures, junit_errors=errors)
     finally:
         shutil.rmtree(target, ignore_errors=True)
+        shutil.rmtree(report_dir, ignore_errors=True)
 
 
 def run_metrics(services: "Services", run_id: str) -> dict[str, float | int]:

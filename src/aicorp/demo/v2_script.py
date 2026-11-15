@@ -11,11 +11,36 @@
 5. The builder hires an intern ("intern1", role intern, a subset of its tools, a small
    budget carved from its own) whose first task is to write the tests.
 6. The intern writes test_shortener.py and reports to the builder in the hire's thread.
-7. The builder writes shortener.py, runs the tests and reports to the CEO.
-8. The CEO declares done; the independent tester really runs the tests and passes.
+7. The builder reads the tests, writes shortener.py, runs the tests and asks the planner
+   for a `review` of the code against SPEC.md; the planner replies in the same thread.
+8. The builder tries to hire a second intern ("intern2") to write README.md.
+   - Spend below 80% of the cap: intern2 is hired, writes README.md and reports; then
+     the builder reports to the CEO.
+   - HR froze hiring (spend passed 80% of the cap): the hire is denied with
+     `hiring_freeze` and the builder reports to the CEO without a README.
+9. The CEO declares done; the independent tester really runs the tests and passes.
 
-If the hire is refused (for example HR froze hiring past 80% of the cap) the builder
-writes the tests itself and carries on, so the run can still finish.
+If the first hire is refused (for example HR already froze hiring) the builder writes
+the tests itself and carries on, so the run can still finish.
+
+One run, every V2 demo beat (spec gap -> answer -> intern1 hired -> spend passes 80% ->
+HR freeze.on -> intern2 denied with hiring_freeze -> tester passes): run it with a
+company cap of FREEZE_DEMO_BUDGET_USD ($0.50):
+
+    aicorp run "Build a URL shortener API with tests" --fake --demo shortener --yes --budget 0.5
+
+Why one expensive call: every scripted call bills $0.002 (FakeLLM's fixed usage), while
+each agent may only start a call when its budget still covers the worst-case reservation
+(about $0.01: max_tokens_per_call output tokens). Agent budgets are shares of the cap
+(CEO 15%, tester 10%, HR 5%, team 60%, 10% held back), so ordinary calls can never push
+company spend to 80% of the cap: whatever the cap, agents run dry first. Spend passes
+80% only when a call costs more than its reservation, as a real call can when its input
+is far larger than estimated. So the planner's code review "reads the whole workspace":
+the last call of its review turn bills REVIEW_USAGE (380k input tokens, $0.38 at fake
+prices) via V2DemoLLM. With a $0.50 cap that lifts spend from about $0.06 to about $0.44
+(>= $0.40) after intern1 was hired and before the builder's second hire; the remaining
+calls (about $0.015 plus one reservation) still fit under the cap. With the default cap
+($2.00, or about $0.55 and more) the review leaves spend below 80%: intern2 is hired.
 
 Agents are rule-based responders, not fixed queues: each turn they read their inbox
 (the human message built by roles/prompts.py) and pick steps from what arrived, so extra
@@ -35,8 +60,10 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
+from aicorp.models.budget import Usage
 from aicorp.models.org import AgentSpec
 from aicorp.runtime.fake_llm import FakeLLM, ScriptItem, text, tool_call
+from aicorp.runtime.llm import LLMResponse
 
 V2_DEMO_GOAL = "Build a URL shortener API with tests"
 
@@ -44,6 +71,12 @@ TEST_COMMAND = "python -m pytest -q -p no:cacheprovider"
 
 INTERN_NAME = "intern1"
 INTERN_BUDGET_USD = 0.03
+INTERN2_NAME = "intern2"
+INTERN2_BUDGET_USD = 0.02
+FREEZE_DEMO_BUDGET_USD = 0.5  # --budget for the one-run gap + hire + freeze demo
+# The planner's whole-workspace review: $0.38 at FAKE_MODEL prices ($1 per 1M input).
+REVIEW_USAGE = Usage(tokens_in=380_000, tokens_out=0)
+REVIEW_SUBJECT = "Review shortener.py against SPEC.md"
 INTERN_TOOLS = ["send_memo", "read_file", "write_file", "list_files"]
 SPEC_GAP_SUBJECT = "Spec gap: duplicate URLs"
 SPEC_GAP_BODY = (
@@ -303,6 +336,40 @@ def hire_args() -> dict[str, Any]:
     }
 
 
+def hire2_args() -> dict[str, Any]:
+    """The builder's second hire (denied once HR has frozen hiring)."""
+    return {
+        "name": INTERN2_NAME,
+        "role": "intern",
+        "team": "engineering",
+        "system_prompt": "You are an intern on the engineering team. Do exactly the task in "
+        "your first memo, then report to whoever hired you with a status memo.",
+        "tools": list(INTERN_TOOLS),
+        "budget_usd": INTERN2_BUDGET_USD,
+        "can_hire": False,
+        "max_children": 0,
+        "model": "",
+        "task_subject": "Write README.md for the URL shortener",
+        "task_body": "Write README.md: what shortener.py does, a usage example and how to "
+        "run the tests. Send me a status memo when done.",
+    }
+
+
+README_MD = """# URL shortener
+
+In-memory URL shortener API (`shortener.py`, standard library only).
+
+```python
+from shortener import URLShortener
+s = URLShortener()
+code = s.shorten("https://example.com/")
+s.resolve(code)  # "https://example.com/"
+```
+
+Run the tests: `python -m pytest -q`
+"""
+
+
 # ---- inbox parsing (format produced by roles/prompts.py) -------------------------------
 
 _HEADER_RE = re.compile(r"^- from (\S+) \[(\w+)\] (.*)$")
@@ -410,6 +477,19 @@ def _planner_plan(inbox: list[InboxMemo]) -> list[Step]:
                 "artifact_refs": ["SPEC.md"],
             }),
         ]
+    review = _find(inbox, "builder", "review")
+    if review:
+        steps += [
+            tool_call("read_file", {"path": "shortener.py"}),
+            tool_call("send_memo", {
+                "to": "builder",
+                "kind": "review",
+                "subject": "Re: " + review.subject,
+                "body": "Reviewed: shortener.py matches SPEC.md, duplicates keep their code.",
+                "artifact_refs": ["shortener.py"],
+                "thread_id": review.thread_id,
+            }),
+        ]
     gap = _find(inbox, "builder", "spec_gap")
     if gap:
         steps += [
@@ -426,7 +506,21 @@ def _planner_plan(inbox: list[InboxMemo]) -> list[Step]:
     return steps
 
 
+def _report_done(*, readme: bool) -> list[Step]:
+    refs = ["shortener.py", "test_shortener.py"] + (["README.md"] if readme else [])
+    note = "" if readme else " No README: the second hire was refused."
+    return [tool_call("send_memo", {
+        "to": "ceo",
+        "kind": "status",
+        "subject": DONE_SUBJECT,
+        "body": "shortener.py implements SPEC.md (duplicate URLs keep their code) and "
+                "test_shortener.py covers it. The test command exits 0." + note,
+        "artifact_refs": refs,
+    })]
+
+
 def _write_code_and_report(*, tests_too: bool) -> list[Step]:
+    """Fallback when the first hire is refused: tests, code, run, report."""
     steps: list[Step] = []
     if tests_too:
         steps.append(tool_call("write_file", {"path": "test_shortener.py",
@@ -434,16 +528,8 @@ def _write_code_and_report(*, tests_too: bool) -> list[Step]:
     steps += [
         tool_call("write_file", {"path": "shortener.py", "content": SHORTENER_PY}),
         tool_call("run_tests", {"target": ""}),
-        tool_call("send_memo", {
-            "to": "ceo",
-            "kind": "status",
-            "subject": DONE_SUBJECT,
-            "body": "shortener.py implements SPEC.md (duplicate URLs keep their code) and "
-                    "test_shortener.py covers it. The test command exits 0.",
-            "artifact_refs": ["shortener.py", "test_shortener.py"],
-        }),
     ]
-    return steps
+    return steps + _report_done(readme=False)
 
 
 def _builder_plan(inbox: list[InboxMemo]) -> list[Step]:
@@ -470,7 +556,29 @@ def _builder_plan(inbox: list[InboxMemo]) -> list[Step]:
 
         steps += [tool_call("hire", hire_args()), after_hire]
     if _find(inbox, INTERN_NAME, "status"):
-        steps += _write_code_and_report(tests_too=False)
+        steps += [
+            tool_call("read_file", {"path": "test_shortener.py"}),
+            tool_call("write_file", {"path": "shortener.py", "content": SHORTENER_PY}),
+            tool_call("run_tests", {"target": ""}),
+            tool_call("send_memo", {
+                "to": "planner",
+                "kind": "review",
+                "subject": REVIEW_SUBJECT,
+                "body": "shortener.py is written and test_shortener.py passes. Please check "
+                        "it against SPEC.md, including the duplicate-URL rule.",
+                "artifact_refs": ["shortener.py", "SPEC.md"],
+            }),
+        ]
+    if _find(inbox, "planner", "review"):
+
+        def after_hire2(messages: Sequence[BaseMessage]) -> list[AIMessage]:
+            # Refused (HR hiring freeze): skip the README and report now. Hired: wait
+            # for intern2's status memo.
+            return _report_done(readme=False) if _last_tool_failed(messages) else []  # type: ignore[return-value]
+
+        steps += [tool_call("hire", hire2_args()), after_hire2]
+    if _find(inbox, INTERN2_NAME, "status"):
+        steps += _report_done(readme=True)
     return steps
 
 
@@ -493,11 +601,62 @@ def _intern_plan(inbox: list[InboxMemo]) -> list[Step]:
     ]
 
 
-def build_v2_demo_llm(*, skip_planning: bool = False, turns: int = 60) -> FakeLLM:
+def _intern2_plan(inbox: list[InboxMemo]) -> list[Step]:
+    task = _find(inbox, "builder", "task")
+    if not task:
+        return []
+    return [
+        tool_call("write_file", {"path": "README.md", "content": README_MD}),
+        tool_call("send_memo", {
+            "to": "builder",
+            "kind": "status",
+            "subject": "README.md written",
+            "body": "README.md describes the API, a usage example and how to run the tests.",
+            "artifact_refs": ["README.md"],
+            "thread_id": task.thread_id,
+        }),
+    ]
+
+
+def _sent_review(messages: Sequence[BaseMessage]) -> bool:
+    """The turn so far contains a send_memo of kind review and its tool result."""
+    return bool(messages) and isinstance(messages[-1], ToolMessage) and any(
+        isinstance(m, AIMessage) and any(
+            tc["name"] == "send_memo" and tc["args"].get("kind") == "review"
+            for tc in m.tool_calls)
+        for m in messages)
+
+
+class V2DemoLLM(FakeLLM):
+    """FakeLLM whose planner bills `review_usage` once: on the last call of the turn in
+    which it sent its code review (the call right after the review memo went out), so the
+    planner has nothing left to do when it runs over its own budget. See the module
+    docstring for why the one-run freeze demo needs one call above its reservation."""
+
+    def __init__(self, scripts: dict[str, list[ScriptItem]], *,
+                 review_usage: Usage | None) -> None:
+        super().__init__(scripts)
+        self.review_usage = review_usage
+        self.used_review_usage = False
+
+    def call(self, agent: AgentSpec, messages: Sequence[BaseMessage],
+             tools: Sequence[dict[str, Any]]) -> LLMResponse:
+        resp = super().call(agent, messages, tools)
+        if (self.review_usage is not None and not self.used_review_usage
+                and agent.name == "planner" and _sent_review(messages)):
+            self.used_review_usage = True
+            return resp.model_copy(update={"usage": self.review_usage})
+        return resp
+
+
+def build_v2_demo_llm(*, skip_planning: bool = False, turns: int = 60,
+                      review_usage: Usage | None = REVIEW_USAGE) -> V2DemoLLM:
     """FakeLLM scripting the V2 demo company, keyed by agent NAME.
 
     skip_planning=True drops the CEO's propose_org item (approve in a fresh process).
-    `turns` bounds how many LLM calls each responder answers (generous)."""
+    `turns` bounds how many LLM calls each responder answers (generous).
+    `review_usage` is billed once for the planner's code review (None: every call bills
+    the fixed FakeLLM usage)."""
     ceo: list[ScriptItem] = []
     if not skip_planning:
         ceo.append(tool_call("propose_org", proposal_args()))
@@ -506,10 +665,11 @@ def build_v2_demo_llm(*, skip_planning: bool = False, turns: int = 60) -> FakeLL
         "planner": Responder(_planner_plan),
         "builder": Responder(_builder_plan),
         INTERN_NAME: Responder(_intern_plan),
+        INTERN2_NAME: Responder(_intern2_plan),
     }
     scripts: dict[str, list[ScriptItem]] = {
         name: ([*ceo] if name == "ceo" else []) + [brain] * turns
         for name, brain in brains.items()
     }
     scripts["tester"] = [tool_call("submit_review", {"passed": True, "failures": []})]
-    return FakeLLM(scripts)
+    return V2DemoLLM(scripts, review_usage=review_usage)

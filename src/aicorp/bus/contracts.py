@@ -135,7 +135,8 @@ class Store(Protocol):
     def set_agent_status(
         self, agent_id: str, status: AgentStatus, *, actor_id: str, reason: str = ""
     ) -> AgentSpec:
-        """Emits agent.idle or agent.retired; no event when set back to "active"."""
+        """Emits agent.idle or agent.retired; idle -> "active" emits agent.reactivated
+        (payload: reason). Any other write of "active" emits nothing."""
         ...
 
     def touch_agent(self, agent_id: str, superstep: int | None = None) -> None:
@@ -158,9 +159,12 @@ class Store(Protocol):
     def set_agent_parent(
         self, agent_id: str, parent_id: str | None, *, reports_to: str, actor_id: str,
         reason: str,
+        new_depth: int | None = None,
     ) -> AgentSpec:
-        """Move an agent under a new manager (used when its manager retires). Depth is
-        kept. Emits agent.reparented (target agent, payload: old/new parent, reason)."""
+        """Move an agent under a new manager (used when its manager retires). The stored
+        depth column is kept (it records the depth at hire); the effective depth under the
+        new manager, when given, goes into the payload as new_depth. Emits agent.reparented
+        (target agent, payload: old/new parent, reports_to, reason[, new_depth])."""
         ...
 
     def set_run_template(self, run_id: str, template: str, *, actor_id: str, reason: str) -> Run:

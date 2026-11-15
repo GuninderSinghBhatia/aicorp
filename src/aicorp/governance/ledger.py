@@ -87,6 +87,12 @@ class BudgetLedger:
         with self._res_lock:
             self._reservations.pop(reservation.id, None)
 
+    def agent_reserved(self, agent_id: str) -> float:
+        """Dollars currently held by outstanding reservations of one agent (an in-flight
+        LLM call). Retirement keeps this much of the agent's budget so the call can settle."""
+        with self._res_lock:
+            return sum(r.usd for r in self._reservations.values() if r.agent_id == agent_id)
+
     def reserved(self, run_id: str) -> float:
         """Dollars currently held by outstanding reservations of the run."""
         with self._res_lock:

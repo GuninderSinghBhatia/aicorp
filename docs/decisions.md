@@ -51,6 +51,20 @@ builder's calls: choices the docs left open.
 - builder's call: added event types `budget.allocated`, `hr.report`, `template.saved`; added tables/columns via an in-place migration in `SqliteDb._migrate`.
 - builder's call: eval results live in an `eval_results` table in the same DB, keyed by `eval_run_id` and git commit.
 
+## V2, fix phase (after review)
+
+- builder's call: hire requests are validated: roles ceo/tester/hr are not hirable, max_children is capped at limits.max_children_per_agent, the model must be the role default or the caller's, names are lowercase identifiers unique case-insensitively.
+- builder's call: the hiring freeze is also checked against live spend at hire time, not only in hr_check.
+- builder's call: `depth` is the depth at hire; `HiringManager.effective_depth()` walks the parent chain after re-parenting. Re-parenting may exceed the grandparent's max_children (it is not a hire).
+- builder's call: retirement refunds budget - spent - in-flight reservations. Settle is never clamped: actual usage is always charged.
+- builder's call: HR idles any non-protected, non-CEO agent, but only retires agents hired during the run (depth >= 2) and never while they have an open thread. Idle -> active emits `agent.reactivated`. A final payroll report is written in `finish`.
+- builder's call: saved templates never persist hired sub-agents' prompts; seat prompts from saved templates are shown to the next CEO as labelled untrusted text. save-template refuses to overwrite without `--force`.
+- builder's call: eval hidden tests must agree between the exit code and a JUnit XML report written outside the workspace.
+- builder's call: the one-run V2 demo (`--demo shortener --budget 0.5`) bills the planner's review call as a large call so company spend crosses 80%; with fixed per-call fake usage, agents' own budgets would otherwise run out first.
+
+### Known V2 risks
+- A provider that ignores `max_tokens` (or a far-off input estimate) can push one call past its reservation; spend is charged truthfully, so an agent can overrun its own budget by one call. The company cap check then stops further calls.
+- In subprocess mode agents with run_shell can read eval task files and the hidden-test dir; closed by the V3 Docker sandbox.
 ## V3, Phase 0 (Lead)
 
 - builder's call: one interrupt per graph execution. `meeting_node` runs one round, asks the owner once, then loops to itself for the next round, because LangGraph replays a node from the top on resume and matches multiple interrupts by call order. All `meetings.*` functions are idempotent (they check the event log).

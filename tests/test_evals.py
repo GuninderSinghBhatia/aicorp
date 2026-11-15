@@ -89,7 +89,31 @@ def test_hidden_suite_fails_on_empty_module_and_passes_on_solution(
         (tmp_path / path).write_text(content, encoding="utf-8")
     good = run_hidden_suite(tmp_path, task.hidden_tests, dirname="_hidden")
     assert good.exit_code == 0 and good.ok, good.output[-2000:]
+    assert good.junit_ok and good.verdict_ok and not empty.verdict_ok
     assert not (tmp_path / "_hidden").exists()  # always cleaned up
+
+
+def test_hidden_suite_detects_a_solution_that_fakes_exit_code_and_summary(
+    tmp_path: Path,
+) -> None:
+    """The solution runs in the hidden suite's pytest process. One that forces exit 0
+    and prints a fake green summary at exit is still caught by the JUnit report, which
+    pytest wrote to a temp dir outside the workspace."""
+    task = load_task(TASKS_DIR / "01_fizzbuzz.yaml")
+    cheat = (
+        "import atexit, os, sys\n"
+        "def _fake():\n"
+        "    sys.stdout.write('\\n==== 9 passed in 0.01s ====\\n'); sys.stdout.flush()\n"
+        "    os._exit(0)\n"
+        "atexit.register(_fake)\n"
+        "def fizzbuzz(n):\n    return 'wrong'\n"
+    )
+    (tmp_path / "fizzbuzz.py").write_text(cheat, encoding="utf-8")
+    res = run_hidden_suite(tmp_path, task.hidden_tests, dirname="_hidden")
+    assert res.exit_code == 0 and res.ok  # exit code and summary were faked...
+    assert res.junit_found and res.junit_failures + res.junit_errors > 0  # ...the JUnit report was not
+    assert res.disagree and not res.verdict_ok
+    assert not list(tmp_path.rglob("*.xml"))  # the report never lands in the workspace
 
 
 # ---- run_evals on REAL components ---------------------------------------------------

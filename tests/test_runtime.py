@@ -221,6 +221,17 @@ def _proposal(*names: str, extra_tools: dict[str, list[str]] | None = None) -> d
 # --------------------------------------------------------------------------------------
 
 
+_FINAL_PAYROLL = {EventType.LLM_CALL, EventType.BUDGET_CHARGED, EventType.HR_REPORT}
+
+
+def _ends_with(types: list[EventType], terminal: EventType) -> bool:
+    """The run's terminal event, followed only by the final HR payroll report (V2 fix:
+    finish writes it after the run ended: its llm.call, budget.charged and hr.report)."""
+    i = len(types) - 1 - types[::-1].index(terminal)
+    tail = types[i + 1:]
+    return set(tail) <= _FINAL_PAYROLL and (not tail or tail[-1] == EventType.HR_REPORT)
+
+
 def _inbox(messages: Sequence[BaseMessage]) -> str:
     return next((str(m.content) for m in messages if isinstance(m, HumanMessage)), "")
 
@@ -373,7 +384,7 @@ def test_happy_path_start_interrupt_approve_finish(h: Harness) -> None:
     assert tester["protected"] and tester["parent_id"] is None and tester["reports_to"] == "owner"
     types = h.types(run_id)
     assert EventType.RUN_DONE_DECLARED in types and EventType.TEST_VERDICT in types
-    assert types[-1] == EventType.RUN_FINISHED
+    assert _ends_with(types, EventType.RUN_FINISHED)
     # the owner's task memo reached the CEO and was read
     task = next(m for m in h.store.list_memos(run_id) if m.from_id == "owner")
     assert task.kind == "task" and "A todo CLI." in task.body and task.read_at is not None
@@ -479,7 +490,7 @@ def test_company_cap_halts_run_as_failed(h: Harness, monkeypatch: pytest.MonkeyP
     assert rep.cap_usd == 0.005
     assert rep.spent_usd > 0
     assert rep.spent_usd <= rep.cap_usd + 1e-9  # hard cap: never over
-    assert h.types(run_id)[-1] == EventType.RUN_FAILED
+    assert _ends_with(h.types(run_id), EventType.RUN_FAILED)
 
 
 def test_tester_fail_then_retry_then_pass(h: Harness) -> None:

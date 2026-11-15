@@ -8,9 +8,8 @@ Built in Python on [LangGraph](https://github.com/langchain-ai/langgraph), with 
 event-first core: every action is an immutable event on one log, and everything else
 (budgets, the kill switch, the tester, later the UI and replay) reads from it.
 
-> **Status: V1 (headless skeleton company) in progress.** The contracts and the governance
-> layer are merged; storage, runtime, roles/tools and the CLI are being built in parallel.
-> This README describes the V1 target. See [CHANGELOG.md](CHANGELOG.md).
+> **Status: V2 (living org) released; V3 (meetings, stricter tester, second domain, Docker
+> sandbox) in progress.** See [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -47,7 +46,7 @@ Everything is appended to one event log (SQLite, append-only, enforced by trigge
 - **Small messages, shared files.** Memos point to artifacts, not pasted content.
 - **Bounded by construction.** Depth, headcount, steps, time and money all have hard limits.
 
-## Quick start (V1 target)
+## Quick start
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
 
@@ -56,6 +55,8 @@ uv sync
 # Offline demo with a scripted fake LLM (no API key needed):
 uv run aicorp run "Build a CLI todo app in Python with add, list, done" --yes --fake
 uv run aicorp events <run_id>
+# V2 demo: spec gap, sub-hire, HR hiring freeze and a denied hire in one run
+uv run aicorp run "Build a URL shortener API with tests" --fake --demo shortener --yes --budget 0.5
 
 # Real models: any LangChain provider, "provider:model" strings
 export ANTHROPIC_API_KEY=...            # or your provider's key
@@ -70,6 +71,9 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget
 | `aicorp approve <run_id> [--reject]` | Approve or reject a proposed org chart (resumes from the checkpoint) |
 | `aicorp kill <run_id>` | Stop a live run, from any terminal |
 | `aicorp events <run_id> [--follow] [--json]` | Print the run's event log |
+| `aicorp org <run_id>` | Org tree with budgets, status and spend |
+| `aicorp save-template <run_id> <name> [--force]` / `aicorp templates` | Save and list company templates; start from one with `run --template <name>` |
+| `aicorp eval [--fake] [--task NAME]` / `aicorp eval-results` | Run the golden eval tasks and show stored results |
 
 Environment: `AICORP_HOME` (data dir, default `./.aicorp`), `AICORP_BUDGET_USD`,
 `AICORP_MODEL_STRONG`, `AICORP_MODEL_CHEAP`, `AICORP_PRICES` (JSON price table override).

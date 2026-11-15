@@ -16,6 +16,8 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from aicorp.config import Settings
 from aicorp.demo.v2_script import (
+    FREEZE_DEMO_BUDGET_USD,
+    INTERN2_NAME,
     INTERN_BUDGET_USD,
     INTERN_NAME,
     V2_DEMO_GOAL,
@@ -146,4 +148,68 @@ def test_hr_freezes_hiring_past_80_percent(settings: Settings) -> None:
     assert "freeze" in denied[0].payload["reason"].lower()  # HireDenied("hiring_freeze")
     assert services.store.get_agent_by_name(run_id, INTERN_NAME) is None
     assert services.store.run_spent(run_id) <= cap
+    company.close()
+
+
+# ---- one run: spec gap -> answer -> hire -> 80% -> freeze -> denied hire -> pass --------
+
+
+def test_v2_demo_gap_hire_freeze_one_run(settings: Settings) -> None:
+    """The whole V2 demo in ONE scripted run, on real components, with the documented
+    demo cap (FREEZE_DEMO_BUDGET_USD, the value `aicorp run ... --demo shortener --budget`
+    uses)."""
+    cap = FREEZE_DEMO_BUDGET_USD
+    services, company = _boot(settings, build_v2_demo_llm())
+    started = company.start(V2_DEMO_GOAL, budget_usd=cap)
+    report = company.approve(started.run_id)
+    run_id = report.run_id
+    assert report.status == "finished", report.failure_reason
+    assert report.verdict is not None and report.verdict.passed and report.verdict.exit_code == 0
+    ids = _ids(services, run_id)
+    events = services.store.events.query(run_id)
+
+    def seq(e: Event) -> int:
+        return e.seq or 0
+
+    sent = [e for e in events if e.type == EventType.MEMO_SENT]
+    [gap] = [e for e in sent if e.payload["kind"] == "spec_gap"]
+    [answer] = [e for e in sent if e.payload["kind"] == "answer"]
+    assert (gap.actor_id, gap.target_id) == (ids["builder"], ids["planner"])
+    assert answer.payload["thread_id"] == gap.payload["thread_id"]
+
+    [hire1] = [e for e in events if e.type == EventType.AGENT_HIRED
+               and e.payload["name"] == INTERN_NAME]
+    assert hire1.actor_id == ids["builder"] and hire1.payload["depth"] == 2
+
+    [freeze] = [e for e in events if e.type == EventType.FREEZE_ON]
+    spent_at_freeze = sum(e.cost_usd for e in events
+                          if e.type == EventType.BUDGET_CHARGED and seq(e) < seq(freeze))
+    spent_at_hire1 = sum(e.cost_usd for e in events
+                         if e.type == EventType.BUDGET_CHARGED and seq(e) < seq(hire1))
+    assert spent_at_hire1 < settings.freeze_on_fraction * cap <= spent_at_freeze
+
+    denied = [e for e in events if e.type == EventType.TOOL_DENIED
+              and e.payload["tool"] == "hire"]
+    assert len(denied) == 1 and denied[0].actor_id == ids["builder"]
+    assert INTERN2_NAME in denied[0].payload["args"]
+    assert "hiring_freeze" in denied[0].payload["reason"]
+    assert services.store.get_agent_by_name(run_id, INTERN2_NAME) is None
+
+    # order: gap < answer < hire intern1 < freeze.on < denied intern2 < verdict
+    [verdict] = [e for e in events if e.type == EventType.TEST_VERDICT]
+    assert (seq(gap) < seq(answer) < seq(hire1) < seq(freeze) < seq(denied[0])
+            < seq(verdict))
+    assert services.store.run_spent(run_id) <= cap
+    company.close()
+
+
+def test_v2_demo_default_cap_hires_intern2_instead(settings: Settings) -> None:
+    services, company = _boot(settings, build_v2_demo_llm())
+    report = company.approve(company.start(V2_DEMO_GOAL).run_id)
+    assert report.status == "finished", report.failure_reason
+    run_id = report.run_id
+    hired = {e.payload["name"] for e in _events(services, run_id, EventType.AGENT_HIRED)}
+    assert {INTERN_NAME, INTERN2_NAME} <= hired
+    assert not _events(services, run_id, EventType.FREEZE_ON)
+    assert (Path(report.workspace) / "README.md").is_file()
     company.close()
