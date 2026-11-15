@@ -62,6 +62,12 @@ ROLE_TOOLS: dict[str, list[str]] = {
               "hire", "request_retire"],
     "tester": ["read_file", "list_files", "run_tests"],
     "hr": [],  # HR acts through deterministic policy code; its LLM only writes reports
+    # V3 content studio seats (roles/templates/content_studio.yaml): markdown deliverables,
+    # no shell or tests. Only the script writer may hire (one helper, if useful).
+    "script_writer": ["send_memo", "read_file", "write_file", "list_files", "hire",
+                      "request_retire"],
+    "video_editor": ["send_memo", "read_file", "write_file", "list_files"],
+    "social_manager": ["send_memo", "read_file", "write_file", "list_files"],
 }
 # Hired sub-agents (any role not listed above) may get any subset of their parent's tools
 # except declare_done (CEO only). V2 builder's call.
