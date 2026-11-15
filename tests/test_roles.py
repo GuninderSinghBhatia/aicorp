@@ -277,3 +277,62 @@ def test_run_without_approved_proposal_is_rejected(settings: Settings) -> None:
     co.store.add_agent(ceo_mod.tester_agent_spec(run.id, settings), actor_id="system")
     with pytest.raises(ValueError):
         run_tester(co.services, run.id)
+
+
+# ---- V2: hiring seats (can_hire / max_children) ------------------------------------------
+
+
+def _hiring_args(**builder: Any) -> dict[str, Any]:
+    args = _proposal_args()
+    args["roles"][1].update(builder)
+    return args
+
+
+def test_parse_proposal_can_hire_capped_and_normalized() -> None:
+    p = ceo_mod.parse_proposal(tool_call("propose_org", _hiring_args(can_hire=True, max_children=10)))
+    b = next(r for r in p.roles if r.name == "builder")
+    assert (b.can_hire, b.max_children) == (True, Limits(company_budget_usd=1).max_children_per_agent)
+    p = ceo_mod.parse_proposal(tool_call("propose_org", _hiring_args(can_hire=True, max_children=0)))
+    assert next(r for r in p.roles if r.name == "builder").can_hire is False
+    p = ceo_mod.parse_proposal(tool_call("propose_org", _hiring_args(can_hire=False, max_children=3)))
+    b = next(r for r in p.roles if r.name == "builder")
+    assert (b.can_hire, b.max_children) == (False, 0)
+    with pytest.raises(ValueError):  # validate_test_command still applies
+        ceo_mod.parse_proposal(tool_call("propose_org", _hiring_args() | {"test_command": "rm -rf /"}))
+
+
+def test_team_agent_specs_gate_hiring_tools(settings: Settings) -> None:
+    args = _hiring_args(can_hire=True, max_children=3)
+    args["roles"][0]["tools"] += ["hire", "request_retire"]  # planner asks for them, no can_hire
+    p = ceo_mod.parse_proposal(tool_call("propose_org", args))
+    c = ceo_mod.ceo_agent_spec("r1", settings)
+    team = {a.name: a for a in ceo_mod.team_agent_specs("r1", p, c, settings)}
+    b = team["builder"]
+    assert (b.can_hire, b.max_children) == (True, 3)
+    assert "hire" in b.tools and "request_retire" in b.tools  # given even if not proposed
+    for name in ("planner", "fixer"):
+        a = team[name]
+        assert (a.can_hire, a.max_children) == (False, 0)
+        assert "hire" not in a.tools and "request_retire" not in a.tools
+    tight = settings.model_copy(update={"limits": settings.limits.model_copy(
+        update={"max_children_per_agent": 1})})
+    assert {a.name: a.max_children for a in ceo_mod.team_agent_specs("r1", p, c, tight)}["builder"] == 1
+    flat = settings.model_copy(update={"limits": settings.limits.model_copy(update={"max_depth": 1})})
+    b = next(a for a in ceo_mod.team_agent_specs("r1", p, c, flat) if a.name == "builder")
+    assert (b.can_hire, "hire" in b.tools) == (False, False)
+
+
+def test_ceo_spec_can_hire_with_seat_count(settings: Settings) -> None:
+    c = ceo_mod.ceo_agent_spec("r1", settings)
+    seats = [r for r in ceo_mod.load_template("code_company")["roles"] if not r.get("optional")]
+    assert (c.can_hire, c.max_children) == (True, len(seats)) and len(seats) == 3
+
+
+def test_plan_messages_name_hiring_seats_and_limits() -> None:
+    t = ceo_mod.load_template("code_company")
+    t["limits"] = {"max_depth": 2, "max_agents": 9, "max_children_per_agent": 1}
+    system, human = ceo_mod.build_plan_messages("Build a todo CLI", t)
+    assert "max depth 2" in system.content and "at most 9 agents" in system.content
+    assert "at most 1 sub-agents per seat" in system.content
+    assert "Seats that may hire in this template: builder" in human.content
+    assert '"max_children": 1' in human.content  # template's 2 capped at the limit
