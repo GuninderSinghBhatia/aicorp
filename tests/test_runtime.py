@@ -500,7 +500,8 @@ def test_tester_retries_exhausted(h: Harness) -> None:
     run_id = company.start("Build a todo CLI").run_id
     rep = company.approve(run_id)
     assert rep.status == "failed" and rep.failure_reason == "tester_retries_exhausted"
-    assert len(h.events(run_id, EventType.TEST_VERDICT)) == h.services.settings.limits.max_tester_retries
+    # one attempt plus max_tester_retries retries
+    assert len(h.events(run_id, EventType.TEST_VERDICT)) == h.services.settings.limits.max_tester_retries + 1
     assert rep.verdict is not None and not rep.verdict.passed
 
 

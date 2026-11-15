@@ -16,14 +16,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import re
 import sys
 from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
 from typing import Any
 
 from aicorp.config import FAKE_MODEL, Settings
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import Event, EventType
+from aicorp.redact import redact as redact_text
 from aicorp.runtime.company import Company, RunReport
 from aicorp.services import Services, build_services
 
@@ -68,6 +71,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:  # argparse: 2 on usage errors, 0 on --help
         return exc.code if isinstance(exc.code, int) else EXIT_USAGE
     settings = Settings.from_env()
+    root_level = logging.getLogger().level
+    log_handlers = configure_logging(settings)
+    try:
+        return _dispatch(args, settings)
+    finally:
+        _remove_handlers(log_handlers)
+        logging.getLogger().setLevel(root_level)
+
+
+def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
     handlers: dict[str, Callable[[argparse.Namespace, Settings], int]] = {
         "run": _cmd_run,
         "approve": _cmd_approve,
@@ -82,6 +95,72 @@ def main(argv: Sequence[str] | None = None) -> int:
     except AicorpError as exc:
         _err(f"error: {exc}")
         return EXIT_FAILED
+
+
+# ---- logging (Part C 2.14, V1 basic) ------------------------------------------
+
+LOG_FILE_NAME = "aicorp.log"
+
+
+class JsonLogFormatter(logging.Formatter):
+    """One JSON object per line: ts, level, logger, msg, run_id (from `extra`), exc.
+    Everything textual goes through aicorp.redact.redact."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        data: dict[str, Any] = {
+            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": redact_text(record.getMessage()),
+        }
+        run_id = getattr(record, "run_id", None)
+        if run_id:
+            data["run_id"] = str(run_id)
+        if record.exc_info:
+            data["exc"] = redact_text(self.formatException(record.exc_info))
+        return json.dumps(data, default=str)
+
+
+class BriefLogFormatter(logging.Formatter):
+    """stderr: one short redacted line, no traceback (the full one is in the log file)."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = redact_text(record.getMessage()).splitlines()[0] if record.getMessage() else ""
+        return f"aicorp {record.levelname.lower()}: {msg[:300]}"
+
+
+def configure_logging(settings: Settings) -> list[logging.Handler]:
+    """Root logger -> JSON lines in <AICORP_HOME>/aicorp.log (INFO+), and WARNING+ briefly
+    to stderr. Returns the handlers so main() can remove them. CLI stdout is untouched."""
+    root = logging.getLogger()
+    added: list[logging.Handler] = []
+    try:
+        settings.home.mkdir(parents=True, exist_ok=True)
+        fh = logging.FileHandler(settings.home / LOG_FILE_NAME, encoding="utf-8")
+        fh.setLevel(logging.INFO)
+        fh.setFormatter(JsonLogFormatter())
+        added.append(fh)
+    except OSError as exc:
+        _err(f"aicorp warning: cannot open log file ({exc}); logging to stderr only")
+    sh = logging.StreamHandler(sys.stderr)
+    sh.setLevel(logging.WARNING)
+    sh.setFormatter(BriefLogFormatter())
+    added.append(sh)
+    for handler in added:
+        root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+    return added
+
+
+def _remove_handlers(handlers: list[logging.Handler]) -> None:
+    root = logging.getLogger()
+    for handler in handlers:
+        root.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---- commands ---------------------------------------------------------------
