@@ -15,7 +15,20 @@ Commands (FROZEN names and flags; S5 fills in behaviour):
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import json
+import re
+import sys
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from aicorp.config import FAKE_MODEL, Settings
+from aicorp.errors import AicorpError, NotFound
+from aicorp.models.events import Event, EventType
+from aicorp.runtime.company import Company, RunReport
+from aicorp.services import Services, build_services
+
+TERMINAL_STATUSES = ("finished", "failed", "halted")
+EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,8 +60,327 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    raise NotImplementedError(f"S5 CLI: {args.command}")
+    """Entry point. Exit codes: 0 finished (or waiting for approval), 1 failed/halted,
+    2 usage errors (bad flags, unknown run id, unknown event type)."""
+    _safe_console()
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit as exc:  # argparse: 2 on usage errors, 0 on --help
+        return exc.code if isinstance(exc.code, int) else EXIT_USAGE
+    settings = Settings.from_env()
+    handlers: dict[str, Callable[[argparse.Namespace, Settings], int]] = {
+        "run": _cmd_run,
+        "approve": _cmd_approve,
+        "kill": _cmd_kill,
+        "events": _cmd_events,
+    }
+    try:
+        return handlers[args.command](args, settings)
+    except NotFound as exc:
+        _err(f"unknown run or record: {exc}")
+        return EXIT_USAGE
+    except AicorpError as exc:
+        _err(f"error: {exc}")
+        return EXIT_FAILED
+
+
+# ---- commands ---------------------------------------------------------------
+
+
+def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
+    if args.budget is not None and args.budget <= 0:
+        _err("--budget must be a positive number of US dollars")
+        return EXIT_USAGE
+    company = Company(_services(settings, fake=args.fake, skip_planning=False))
+    report = company.start(args.goal, budget_usd=args.budget)
+    _out(f"run_id: {report.run_id}")
+    _out(f"Goal: {report.goal}")
+    if not report.awaiting_approval:
+        _out("The run ended before the org chart reached the approval gate.")
+        _print_final(report)
+        return _exit_code(report)
+
+    _print_proposal(report)
+    note = ""
+    if args.yes:
+        approved = True
+        _out("Approved with --yes.")
+    elif _stdin_is_tty():
+        approved = _ask_yes_no("Approve this org chart? [y/N] ")
+        if not approved:
+            note = "rejected at the CLI prompt"
+    else:
+        fake = " --fake" if args.fake else ""
+        _out("No terminal to ask for approval. Approve (or reject) later with:")
+        _out(f"  aicorp approve {report.run_id}{fake}")
+        _out(f"  aicorp approve {report.run_id}{fake} --reject")
+        return EXIT_OK
+
+    report = company.approve(report.run_id, approved=approved, note=note)
+    _print_final(report)
+    return _exit_code(report)
+
+
+def _cmd_approve(args: argparse.Namespace, settings: Settings) -> int:
+    # Planning already happened in `aicorp run`, so the scripted CEO skips propose_org.
+    company = Company(_services(settings, fake=args.fake, skip_planning=True))
+    current = company.report(args.run_id)
+    if not current.awaiting_approval:
+        _err(f"run {args.run_id} is not awaiting approval (status: {current.status})")
+        return EXIT_USAGE
+    report = company.approve(args.run_id, approved=not args.reject, note=args.note)
+    _out(f"run_id: {report.run_id}")
+    _out("Rejected." if args.reject else "Approved.")
+    _print_final(report)
+    return _exit_code(report)
+
+
+def _cmd_kill(args: argparse.Namespace, settings: Settings) -> int:
+    services = _offline_services(settings)
+    run = services.store.get_run(args.run_id)
+    if run.status in TERMINAL_STATUSES:
+        _out(f"Run {args.run_id} already ended (status: {run.status}); nothing to kill.")
+        return EXIT_OK
+    services.killswitch.engage(args.run_id, actor_id="owner", reason=args.reason)
+    _out(f"Kill switch engaged for run {args.run_id} (reason: {args.reason}).")
+    _out("The run stops before its next LLM or tool call.")
+    return EXIT_OK
+
+
+def _cmd_events(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        types = [EventType(t) for t in args.type] if args.type else None
+    except ValueError as exc:
+        _err(f"{exc}. Known types: {', '.join(t.value for t in EventType)}")
+        return EXIT_USAGE
+    services = _offline_services(settings)
+    store = services.store
+    store.get_run(args.run_id)  # NotFound -> exit 2
+    names = _AgentNames(services, args.run_id)
+    printer = _print_event_json if args.json else _print_event_line
+
+    if not args.follow:
+        for event in store.events.query(args.run_id, types=types):
+            printer(event, names)
+        return EXIT_OK
+
+    last_seq = 0
+
+    def finished() -> bool:
+        return store.get_run(args.run_id).status in TERMINAL_STATUSES
+
+    def show(event: Event) -> None:
+        nonlocal last_seq
+        last_seq = max(last_seq, event.seq or 0)
+        if types is None or event.type in types:
+            printer(event, names)
+
+    try:
+        for event in store.events.subscribe(args.run_id, stop=finished):
+            show(event)
+        # Drain anything appended between the last poll and the terminal status.
+        for event in store.events.query(args.run_id, after_seq=last_seq):
+            show(event)
+    except KeyboardInterrupt:
+        pass
+    return EXIT_OK
+
+
+# ---- wiring -------------------------------------------------------------------
+
+
+def _services(settings: Settings, *, fake: bool, skip_planning: bool = False) -> Services:
+    """Real components. fake=True swaps in the scripted demo LLM and prices every role on
+    the fake model, so the org chart and cost report do not claim a real model."""
+    if not fake:
+        return build_services(settings, llm=None)
+    from aicorp.demo import build_demo_llm
+
+    for role in list(settings.role_models):
+        settings.role_models[role] = FAKE_MODEL
+    return build_services(settings, llm=build_demo_llm(skip_planning=skip_planning))
+
+
+def _offline_services(settings: Settings) -> Services:
+    """For kill and events: no LLM is called, so never build a provider client."""
+    from aicorp.runtime.fake_llm import FakeLLM
+
+    return build_services(settings, llm=FakeLLM())
+
+
+class _AgentNames:
+    """agent id -> name, refreshed when an unknown id shows up (agents hired mid-follow)."""
+
+    def __init__(self, services: Services, run_id: str) -> None:
+        self._store, self._run_id = services.store, run_id
+        self._names: dict[str, str] = {}
+        self._refresh()
+
+    def _refresh(self) -> None:
+        self._names = {a.id: a.name for a in self._store.list_agents(self._run_id)}
+
+    def get(self, ident: str | None) -> str | None:
+        if ident is None or ident in ("owner", "system"):
+            return ident
+        if ident not in self._names:
+            self._refresh()
+        return self._names.get(ident)
+
+
+# ---- output -------------------------------------------------------------------
+
+
+def _out(line: str = "") -> None:
+    print(line)
+
+
+def _err(line: str) -> None:
+    print(line, file=sys.stderr)
+
+
+def _safe_console() -> None:
+    """Never crash on a character the Windows console code page cannot encode."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+def _stdin_is_tty() -> bool:
+    try:
+        return sys.stdin is not None and sys.stdin.isatty()
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _ask_yes_no(prompt: str) -> bool:
+    try:
+        answer = input(prompt)
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _exit_code(report: RunReport) -> int:
+    return EXIT_OK if report.status == "finished" else EXIT_FAILED
+
+
+def _usd(value: float) -> str:
+    return f"${value:.4f}"
+
+
+def _print_proposal(report: RunReport) -> None:
+    proposal = report.proposal
+    _out()
+    _out("Proposed org chart")
+    if proposal is None:
+        _out("  (no proposal recorded)")
+        return
+    rows = [("name", "role", "budget", "tools")]
+    rows += [(r.name, r.role, _usd(r.budget_usd), ", ".join(r.tools)) for r in proposal.roles]
+    widths = [max(len(row[i]) for row in rows) for i in range(3)]
+    for name, role, budget, tools in rows:
+        _out(f"  {name:<{widths[0]}}  {role:<{widths[1]}}  {budget:>{widths[2]}}  {tools}")
+    _out("  + ceo (reports to owner) and tester (protected, reports to owner) are added by the system")
+    _out(f"Company cap: {_usd(report.cap_usd)}")
+    _out()
+    _out("Spec")
+    _out(f"  {proposal.spec}")
+    _out()
+    _out("Acceptance criteria")
+    for i, criterion in enumerate(proposal.acceptance_criteria, 1):
+        _out(f"  {i}. {criterion}")
+    _out(f"Test command: {proposal.test_command}")
+    _out()
+
+
+def _print_final(report: RunReport) -> None:
+    _out()
+    verdict = report.verdict
+    if verdict is None:
+        _out("Verdict: none (the tester did not run)")
+    else:
+        word = "PASSED" if verdict.passed else "FAILED"
+        _out(
+            f"Verdict: {word} (exit code {verdict.exit_code}, review "
+            f"{'passed' if verdict.review_passed else 'failed'}, attempt {verdict.attempt})"
+        )
+        _out(f"  test command: {verdict.test_command}")
+        if verdict.failures:
+            _out("  failures:")
+            for failure in verdict.failures:
+                _out(f"    - {failure}")
+        else:
+            _out("  failures: none")
+    status = f"Status: {report.status}"
+    if report.failure_reason:
+        status += f" ({report.failure_reason})"
+    _out(status)
+    _out()
+    _out("Cost report")
+    agents = report.spend_by_agent
+    width = max([len(name) for name in agents] + [5])
+    for name, usd in sorted(agents.items(), key=lambda kv: (-kv[1], kv[0])):
+        _out(f"  {name:<{width}}  {_usd(usd)}")
+    pct = (report.spent_usd / report.cap_usd * 100) if report.cap_usd else 0.0
+    _out(f"  {'total':<{width}}  {_usd(report.spent_usd)} of {_usd(report.cap_usd)} cap ({pct:.1f}%)")
+    _out()
+    _out(f"Workspace: {report.workspace}")
+
+
+# ---- events -------------------------------------------------------------------
+
+_SECRET_KEY = re.compile(r"(api[_-]?key|secret|password|passwd|authorization|bearer|access[_-]?token)", re.I)
+_SECRET_VALUE = re.compile(r"\b(sk-[A-Za-z0-9_\-]{8,}|gsk_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_\-]{20,})")
+
+
+def redact(value: Any) -> Any:
+    """Mask secret-looking keys and values (payloads should never carry secrets; this is
+    the belt to that brace)."""
+    if isinstance(value, dict):
+        return {
+            k: ("***" if isinstance(k, str) and _SECRET_KEY.search(k) else redact(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    if isinstance(value, str):
+        return _SECRET_VALUE.sub("***", value)
+    return value
+
+
+def _short(value: Any, limit: int) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def summarize_payload(payload: dict[str, Any], limit: int = 120) -> str:
+    parts = [f"{k}={_short(v, 40)}" for k, v in redact(payload).items()]
+    return _short(" ".join(parts), limit) if parts else ""
+
+
+def format_event(event: Event, names: Callable[[str | None], str | None]) -> str:
+    actor = names(event.actor_id) or event.actor_id
+    target = "-"
+    if event.target_id:
+        target = names(event.target_id) or event.target_id
+    ts = event.ts.strftime("%H:%M:%S")
+    line = f"{event.seq or 0:>5}  {ts}  {event.type.value:<18}  {actor:<10}  {target:<10}"
+    summary = summarize_payload(event.payload)
+    return f"{line}  {summary}" if summary else line
+
+
+def _print_event_line(event: Event, names: _AgentNames) -> None:
+    _out(format_event(event, names.get))
+
+
+def _print_event_json(event: Event, names: _AgentNames) -> None:
+    data = event.model_dump(mode="json")
+    data["payload"] = redact(data["payload"])
+    data["actor_name"] = names.get(event.actor_id)
+    _out(json.dumps(data, default=str))
 
 
 if __name__ == "__main__":
