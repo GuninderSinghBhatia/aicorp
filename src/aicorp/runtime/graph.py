@@ -2,15 +2,215 @@
 
 Nodes: ceo_plan -> human_gate (interrupt) -> apply_org -> dispatcher <-> agent_turn (Send,
 parallel) ... -> tester_branch -> finish. The graph is fixed; agents are rows.
+
+Routing uses Command(goto=..., update=...) (verified against langgraph 1.2.22: a node may
+return Command(goto=[Send(...), ...]) to fan out; parallel Send targets run in one
+superstep on separate threads, and the static edge agent_turn -> dispatcher triggers the
+dispatcher once after all of them finish). State holds pointers only; content lives in
+the store.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
+from langchain_core.messages import BaseMessage, HumanMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+from aicorp.errors import Halted, TurnAborted
+from aicorp.models.events import EventType
+from aicorp.models.memos import Memo
+from aicorp.models.org import OWNER, SYSTEM, OrgProposal
+from aicorp.roles import ceo as ceo_role
+from aicorp.roles import tester as tester_role
+from aicorp.runtime.agent_turn import run_agent_turn
+from aicorp.runtime.dispatcher import dispatch
+from aicorp.runtime.llm import governed_call
+from aicorp.runtime.run_ops import (
+    TERMINAL,
+    agent_by_role,
+    end_run,
+    latest_event,
+    phase_for,
+    run_settings,
+    stop_reason,
+)
+from aicorp.runtime.state import AgentTurnInput, CompanyState
 from aicorp.services import Services
+
+_log = logging.getLogger(__name__)
 
 
 def build_graph(services: Services, checkpointer: Any) -> Any:
     """Return the compiled graph (CompanyState) with the given checkpointer."""
-    raise NotImplementedError("S3 Runtime")
+    store = services.store
+    settings = services.settings
+
+    def _halt(run_id: str, exc: Halted | TurnAborted, *, prefix: str = "") -> Command:
+        status, reason = stop_reason(services, run_id) or ("failed", prefix + exc.reason)
+        end_run(services, run_id, status, reason)
+        return Command(goto="finish", update={"phase": phase_for(status)})
+
+    def _fail(run_id: str, reason: str) -> Command:
+        end_run(services, run_id, "failed", reason)
+        return Command(goto="finish", update={"phase": "done"})
+
+    # ---- ceo_plan -----------------------------------------------------------------
+    def ceo_plan(state: CompanyState) -> Command:
+        run_id = state["run_id"]
+        run = store.get_run(run_id)
+        ceo = agent_by_role(services, run_id, "ceo")
+        if ceo is None:
+            return _fail(run_id, "no_ceo")
+        proposal: OrgProposal | None = None
+        try:
+            template = ceo_role.load_template(run.template)
+            base: list[BaseMessage] = list(ceo_role.build_plan_messages(run.goal, template))
+            tools = [ceo_role.propose_org_tool_schema()]
+            messages = base
+            for _attempt in range(2):  # one retry on an invalid proposal
+                resp = governed_call(services, ceo, messages, tools)
+                try:
+                    proposal = ceo_role.parse_proposal(resp.message)
+                    break
+                except ValueError as exc:
+                    messages = [
+                        *base,
+                        HumanMessage(
+                            content="Your previous reply was not a valid propose_org call: "
+                            f"{str(exc)[:500]}. Call propose_org exactly once."
+                        ),
+                    ]
+        except (Halted, TurnAborted) as exc:
+            return _halt(run_id, exc)
+        except FileNotFoundError:
+            return _fail(run_id, "unknown_template")
+        if proposal is None:
+            return _fail(run_id, "invalid_proposal")
+        store.events.emit(run_id, EventType.ORG_PROPOSED, ceo.id, payload=proposal.model_dump())
+        # No event of its own: org.proposed covers this transition (store contract).
+        store.set_run_status(run_id, "awaiting_approval", actor_id=ceo.id)
+        return Command(goto="human_gate", update={"phase": "planning"})
+
+    # ---- human_gate ---------------------------------------------------------------
+    def human_gate(state: CompanyState) -> Command:
+        run_id = state["run_id"]
+        proposed = latest_event(services, run_id, EventType.ORG_PROPOSED)
+        if proposed is None:
+            return _fail(run_id, "no_proposal")
+        # This node re-runs from the top on resume, so emit human.interrupt only once.
+        asked = store.events.query(
+            run_id, types=[EventType.HUMAN_INTERRUPT], after_seq=proposed.seq or 0
+        )
+        if not asked:
+            store.events.emit(
+                run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER,
+                payload={"kind": "org_approval", "proposal_event_id": proposed.id},
+            )
+        answer = interrupt({"proposal": proposed.payload})
+        if isinstance(answer, dict):
+            approved = bool(answer.get("approved", False))
+            note = str(answer.get("note", "") or "")
+        else:
+            approved, note = bool(answer), ""
+        store.events.emit(
+            run_id, EventType.HUMAN_REPLY, OWNER, payload={"approved": approved, "note": note}
+        )
+        if not approved:
+            store.events.emit(run_id, EventType.ORG_REJECTED, OWNER, payload={"note": note})
+            end_run(services, run_id, "failed", "rejected_by_owner", actor_id=OWNER)
+            return Command(goto="finish", update={"phase": "done"})
+        return Command(goto="apply_org")
+
+    # ---- apply_org ----------------------------------------------------------------
+    def apply_org(state: CompanyState) -> Command:
+        run_id = state["run_id"]
+        proposed = latest_event(services, run_id, EventType.ORG_PROPOSED)
+        ceo = agent_by_role(services, run_id, "ceo")
+        if proposed is None or ceo is None:
+            return _fail(run_id, "no_proposal")
+        proposal = OrgProposal.model_validate(proposed.payload)
+        run = store.approve_org(run_id, proposal, actor_id=OWNER)
+        rs = run_settings(settings, run)
+        for spec in ceo_role.team_agent_specs(run_id, proposal, ceo, rs):
+            store.add_agent(spec, actor_id=ceo.id)
+        # The tester sits outside the CEO subtree whatever the factory returns.
+        tester = ceo_role.tester_agent_spec(run_id, rs).model_copy(
+            update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
+        )
+        store.add_agent(tester, actor_id=SYSTEM)
+        criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
+        store.send_memo(
+            Memo(
+                run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                subject=f"Deliver: {run.goal[:80]}",
+                body=f"Goal: {run.goal}\n\nApproved spec:\n{proposal.spec}\n\n"
+                f"Acceptance criteria:\n{criteria}\n\nTest command: {proposal.test_command}",
+            )
+        )
+        return Command(goto="dispatcher", update={"phase": "building"})
+
+    # ---- dispatcher / agent_turn ----------------------------------------------------
+    def dispatcher(state: CompanyState) -> Command:
+        return dispatch(services, state)
+
+    def agent_turn(inp: AgentTurnInput) -> dict[str, Any]:
+        return {"turn_log": [run_agent_turn(services, inp["run_id"], inp["agent_id"])]}
+
+    # ---- tester_branch ------------------------------------------------------------
+    def tester_branch(state: CompanyState) -> Command:
+        run_id = state["run_id"]
+        try:
+            verdict = tester_role.run_tester(services, run_id)
+        except Halted as exc:
+            return _halt(run_id, exc)
+        except TurnAborted as exc:
+            return _halt(run_id, exc, prefix="tester_")
+        except Exception:  # noqa: BLE001 - surface as a failed run, not a crash
+            _log.exception("tester failed for run %s", run_id)
+            return _fail(run_id, "tester_error")
+        evt = latest_event(services, run_id, EventType.TEST_VERDICT)
+        update: dict[str, Any] = {"last_verdict_id": evt.id if evt else None}
+        if verdict.passed:
+            end_run(services, run_id, "finished", None)
+            return Command(goto="finish", update={**update, "phase": "done"})
+        if store.get_run(run_id).tester_attempts >= settings.limits.max_tester_retries:
+            end_run(services, run_id, "failed", "tester_retries_exhausted")
+            return Command(goto="finish", update={**update, "phase": "done"})
+        # The tester already memoed the CEO with the failures; back to work.
+        store.clear_done(run_id)
+        return Command(goto="dispatcher", update={**update, "phase": "building"})
+
+    # ---- finish -------------------------------------------------------------------
+    def finish(state: CompanyState) -> dict[str, Any]:
+        run_id = state["run_id"]
+        run = store.get_run(run_id)
+        if run.status not in TERMINAL:
+            run = end_run(services, run_id, "failed", "ended_without_status")
+        try:
+            services.workspaces.get(run_id).commit(f"run {run.status}", author=SYSTEM)
+        except Exception:  # noqa: BLE001 - a missing workspace must not crash finish
+            _log.warning("final workspace commit failed for run %s", run_id, exc_info=True)
+        return {"phase": phase_for(run.status)}
+
+    g = StateGraph(CompanyState)
+    g.add_node("ceo_plan", ceo_plan, destinations=("human_gate", "finish"))
+    g.add_node("human_gate", human_gate, destinations=("apply_org", "finish"))
+    g.add_node("apply_org", apply_org, destinations=("dispatcher", "finish"))
+    g.add_node("dispatcher", dispatcher, destinations=("agent_turn", "tester_branch", "finish"))
+    g.add_node("agent_turn", agent_turn)
+    g.add_node("tester_branch", tester_branch, destinations=("dispatcher", "finish"))
+    g.add_node("finish", finish)
+    g.add_edge(START, "ceo_plan")
+    g.add_edge("agent_turn", "dispatcher")
+    g.add_edge("finish", END)
+    return g.compile(checkpointer=checkpointer)
+
+
+def graph_config(services: Services, run_id: str) -> dict[str, Any]:
+    """thread_id == run_id. The recursion limit sits well above our own superstep limit
+    (each superstep is two graph steps, plus tester rounds), so ours always fires first."""
+    limit = 4 * services.settings.limits.max_supersteps + 50
+    return {"configurable": {"thread_id": run_id}, "recursion_limit": limit}

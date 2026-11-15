@@ -7,8 +7,95 @@ tools/org_tools.py (send_memo, declare_done).
 
 from __future__ import annotations
 
-from aicorp.tools.base import ToolRegistry
+import json
+from collections.abc import Iterable
+from typing import Any
+
+from pydantic import ValidationError
+
+from aicorp.errors import ToolDenied
+from aicorp.models.events import EventType
+from aicorp.models.org import AgentSpec
+from aicorp.tools.base import TOOL_NAMES, ToolContext, ToolRegistry, ToolResult, ToolSpec
+from aicorp.tools.org_tools import DECLARE_DONE, SEND_MEMO
+from aicorp.tools.shell import RUN_SHELL
+from aicorp.tools.test_runner import RUN_TESTS
+from aicorp.tools.workspace import LIST_FILES, READ_FILE, WRITE_FILE
+
+_ARGS_PREVIEW = 500
+_OUTPUT_PREVIEW = 500
+
+
+def _preview(value: Any, limit: int) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+class DefaultToolRegistry:
+    """Implements ToolRegistry.execute exactly as documented in tools/base.py."""
+
+    def __init__(self, specs: Iterable[ToolSpec]) -> None:
+        self._specs: dict[str, ToolSpec] = {s.name: s for s in specs}
+
+    def get(self, name: str) -> ToolSpec | None:
+        return self._specs.get(name)
+
+    def specs_for(self, agent: AgentSpec) -> list[ToolSpec]:
+        return [self._specs[n] for n in agent.tools if n in self._specs]
+
+    def schemas_for(self, agent: AgentSpec) -> list[dict[str, Any]]:
+        return [s.schema() for s in self.specs_for(agent)]
+
+    def _deny(self, ctx: ToolContext, name: str, args: Any, reason: str) -> ToolResult:
+        ctx.services.store.events.emit(
+            ctx.run_id, EventType.TOOL_DENIED, ctx.agent.id,
+            payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "reason": reason,
+                     "agent_name": ctx.agent.name},
+        )
+        return ToolResult(ok=False, output=f"denied: {reason}")
+
+    def execute(self, ctx: ToolContext, name: str, args: dict[str, Any]) -> ToolResult:
+        # 1. Gate first: Halted / TurnAborted propagate to the caller.
+        ctx.services.gate.check(ctx.agent)
+        # 2. Allowlist.
+        spec = self._specs.get(name)
+        if spec is None or name not in ctx.agent.tools:
+            return self._deny(ctx, name, args, f"tool {name!r} is not in your allowlist")
+        # 3. Argument validation.
+        try:
+            parsed = spec.args_model.model_validate(args if args is not None else {})
+        except ValidationError as e:
+            msg = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'args'}: {err['msg']}"
+                            for err in e.errors())
+            return self._deny(ctx, name, args, f"invalid arguments: {msg}")
+        # 4. Run.
+        try:
+            output = spec.handler(ctx, parsed)
+        except ToolDenied as e:
+            return self._deny(ctx, name, args, str(e))
+        except Exception as e:  # noqa: BLE001 - surfaced to the agent and the event log
+            err = f"{type(e).__name__}: {e}"
+            ctx.services.store.events.emit(
+                ctx.run_id, EventType.TOOL_CALL, ctx.agent.id,
+                payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "ok": False,
+                         "error": _preview(err, _OUTPUT_PREVIEW), "agent_name": ctx.agent.name},
+            )
+            return ToolResult(ok=False, output=f"error: {err}")
+        # 5. Success.
+        ctx.services.store.events.emit(
+            ctx.run_id, EventType.TOOL_CALL, ctx.agent.id,
+            payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "ok": True,
+                     "output": _preview(output, _OUTPUT_PREVIEW), "agent_name": ctx.agent.name},
+        )
+        return ToolResult(ok=True, output=output)
+
+
+ALL_TOOLS: tuple[ToolSpec, ...] = (
+    SEND_MEMO, READ_FILE, WRITE_FILE, LIST_FILES, RUN_SHELL, RUN_TESTS, DECLARE_DONE,
+)
+if {t.name for t in ALL_TOOLS} != set(TOOL_NAMES):  # pragma: no cover - import-time guard
+    raise RuntimeError("tool registry is out of sync with TOOL_NAMES")
 
 
 def build_registry() -> ToolRegistry:
-    raise NotImplementedError("S4")
+    return DefaultToolRegistry(ALL_TOOLS)

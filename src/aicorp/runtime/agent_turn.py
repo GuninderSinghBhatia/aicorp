@@ -1,0 +1,110 @@
+"""The generic worker: one bounded turn of any agent. Part C 2.5. S3 Runtime.
+
+Any AgentSpec row runs through this one function; agents differ only by data.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from langchain_core.messages import BaseMessage, ToolMessage
+
+from aicorp.errors import Halted, TurnAborted
+from aicorp.models.memos import Memo
+from aicorp.models.org import SYSTEM, AgentSpec
+from aicorp.roles import prompts as prompts_role
+from aicorp.runtime.llm import governed_call
+from aicorp.services import Services
+from aicorp.tools.base import ToolContext
+
+_log = logging.getLogger(__name__)
+
+
+def run_agent_turn(services: Services, run_id: str, agent_id: str) -> str:
+    """Run one turn and return a one-line summary for the turn log.
+
+    Never raises for agent-level problems: Halted / TurnAborted end the turn (the
+    dispatcher stops the run next superstep if needed), and any other exception is
+    reported as a "status" memo from "system" to the agent's manager.
+    """
+    store = services.store
+    agent = store.get_agent(agent_id)
+    # At the START of the turn: the memo rate limit counts memos since last_active_at.
+    store.touch_agent(agent_id)
+    steps = 0
+    try:
+        steps, outcome = _turn_loop(services, run_id, agent)
+    except TurnAborted as exc:
+        outcome = f"aborted ({exc.reason})"
+    except Halted as exc:
+        outcome = f"halted ({exc.reason})"
+    except Exception as exc:  # noqa: BLE001 - one agent's bug must not crash the run
+        _log.exception("agent %s turn failed", agent.name)
+        outcome = f"error ({type(exc).__name__})"
+        _report_failure(services, agent, exc)
+    finally:
+        _commit(services, run_id, agent)
+    return f"{agent.name}: {outcome} after {steps} step(s)"
+
+
+def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, str]:
+    store = services.store
+    inbox = store.unread_memos(agent.id)
+    for memo in inbox:
+        store.mark_read(memo.id, reader_id=agent.id)
+    run = store.get_run(run_id)
+    workspace = services.workspaces.get(run_id)
+    messages: list[BaseMessage] = list(
+        prompts_role.build_turn_messages(
+            agent,
+            run,
+            inbox,
+            workspace.list_files(),
+            services.ledger.agent_remaining(agent),
+            roster=store.list_agents(run_id),
+        )
+    )
+    tools = services.tools.schemas_for(agent)
+    ctx = ToolContext(services=services, run_id=run_id, agent=agent)
+    max_steps = services.settings.limits.max_steps_per_agent_turn
+    for step in range(1, max_steps + 1):
+        resp = governed_call(services, agent, messages, tools)
+        messages.append(resp.message)
+        if not resp.message.tool_calls:
+            return step, "replied"
+        for call in resp.message.tool_calls:
+            args: dict[str, Any] = call.get("args") or {}
+            result = services.tools.execute(ctx, call["name"], args)
+            messages.append(
+                ToolMessage(
+                    content=result.output,
+                    tool_call_id=call.get("id") or "",
+                    status="success" if result.ok else "error",
+                )
+            )
+    return max_steps, "max steps reached"
+
+
+def _report_failure(services: Services, agent: AgentSpec, exc: Exception) -> None:
+    try:
+        services.store.send_memo(
+            Memo(
+                run_id=agent.run_id,
+                kind="status",
+                from_id=SYSTEM,
+                to_id=agent.reports_to,
+                subject=f"{agent.name} failed this turn",
+                body=f"The runtime caught an error in {agent.name}'s turn: "
+                f"{type(exc).__name__}: {str(exc)[:300]}",
+            )
+        )
+    except Exception:  # noqa: BLE001
+        _log.exception("could not report failure of agent %s", agent.name)
+
+
+def _commit(services: Services, run_id: str, agent: AgentSpec) -> None:
+    try:
+        services.workspaces.get(run_id).commit(f"{agent.name}: turn", author=agent.name)
+    except Exception:  # noqa: BLE001 - a failed commit must not end the run
+        _log.exception("workspace commit after %s's turn failed", agent.name)

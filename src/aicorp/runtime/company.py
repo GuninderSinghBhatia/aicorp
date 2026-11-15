@@ -5,10 +5,20 @@ RunReport and Company method signatures are FROZEN (S5 CLI depends on them).
 
 from __future__ import annotations
 
+import sqlite3
+from typing import Any
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from aicorp.models.org import OrgProposal
-from aicorp.models.run import RunStatus, Verdict
+from aicorp.errors import AicorpError
+from aicorp.models.events import EventType
+from aicorp.models.org import SYSTEM, OrgProposal
+from aicorp.models.run import Run, RunStatus, Verdict
+from aicorp.roles import ceo as ceo_role
+from aicorp.runtime.graph import build_graph, graph_config
+from aicorp.runtime.run_ops import latest_event, run_settings
 from aicorp.services import Services
 
 
@@ -31,7 +41,19 @@ class Company:
     thread_id == run_id. Safe to construct in a fresh process and resume a run."""
 
     def __init__(self, services: Services) -> None:
-        raise NotImplementedError("S3 Runtime")
+        self.services = services
+        services.settings.ensure_dirs()
+        # Agent turns run on worker threads, so the connection must be shareable;
+        # SqliteSaver serialises its own access with a lock.
+        self._conn = sqlite3.connect(
+            str(services.settings.checkpoint_path), check_same_thread=False
+        )
+        self.checkpointer = SqliteSaver(self._conn)
+        self.graph = build_graph(services, self.checkpointer)
+
+    def close(self) -> None:
+        """Close the checkpoint connection (optional; releases the file on Windows)."""
+        self._conn.close()
 
     def start(
         self, goal: str, *, budget_usd: float | None = None, template: str = "code_company"
@@ -39,12 +61,61 @@ class Company:
         """Create the run (store.create_run emits run.started), CEO agent and workspace,
         then run the graph until human_gate interrupts (awaiting_approval=True) or the run
         ends (e.g. halted during planning)."""
-        raise NotImplementedError("S3 Runtime")
+        s = self.services
+        cap = s.settings.limits.company_budget_usd if budget_usd is None else budget_usd
+        run = s.store.create_run(Run(goal=goal, template=template, company_budget_usd=cap))
+        ceo = ceo_role.ceo_agent_spec(run.id, run_settings(s.settings, run))
+        s.store.add_agent(ceo, actor_id=SYSTEM)
+        s.workspaces.create(run.id)
+        initial: dict[str, Any] = {
+            "run_id": run.id,
+            "goal": goal,
+            "phase": "planning",
+            "superstep": 0,
+            "pending_agent_ids": [],
+            "last_verdict_id": None,
+            "idle_nudges": 0,
+            "turn_log": [],
+        }
+        self.graph.invoke(initial, graph_config(s, run.id))
+        return self.report(run.id)
 
     def approve(self, run_id: str, *, approved: bool = True, note: str = "") -> RunReport:
         """Resume human_gate with Command(resume={"approved": ..., "note": ...}) and run
         until the graph finishes. Rejected -> run failed with reason "rejected_by_owner"."""
-        raise NotImplementedError("S3 Runtime")
+        config = graph_config(self.services, run_id)
+        self.services.store.get_run(run_id)  # raises NotFound for unknown runs
+        if not self.graph.get_state(config).interrupts:
+            raise AicorpError(f"run {run_id} is not awaiting approval")
+        self.graph.invoke(Command(resume={"approved": approved, "note": note}), config)
+        return self.report(run_id)
 
     def report(self, run_id: str) -> RunReport:
-        raise NotImplementedError("S3 Runtime")
+        s = self.services
+        run = s.store.get_run(run_id)
+        proposal = run.approved_proposal
+        if proposal is None:
+            proposed = latest_event(s, run_id, EventType.ORG_PROPOSED)
+            if proposed is not None:
+                proposal = OrgProposal.model_validate(proposed.payload)
+        verdict_evt = latest_event(s, run_id, EventType.TEST_VERDICT)
+        verdict = Verdict.model_validate(verdict_evt.payload) if verdict_evt else None
+        names = {a.id: a.name for a in s.store.list_agents(run_id)}
+        spend = {names.get(aid, aid): usd for aid, usd in s.store.spend_by_agent(run_id).items()}
+        try:
+            workspace = str(s.workspaces.get(run_id).root)
+        except Exception:  # noqa: BLE001 - the report must work even without a workspace
+            workspace = str(s.settings.workspaces_dir / run_id)
+        return RunReport(
+            run_id=run.id,
+            goal=run.goal,
+            status=run.status,
+            awaiting_approval=run.status == "awaiting_approval",
+            proposal=proposal,
+            verdict=verdict,
+            spent_usd=s.ledger.company_spent(run_id),
+            cap_usd=run.company_budget_usd,
+            spend_by_agent=spend,
+            workspace=workspace,
+            failure_reason=run.failure_reason,
+        )
