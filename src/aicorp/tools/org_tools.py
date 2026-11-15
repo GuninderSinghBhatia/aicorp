@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from aicorp.errors import ToolDenied
 from aicorp.models.org import HireRequest
 from aicorp.tools.base import ToolContext, ToolSpec
 
@@ -26,13 +27,30 @@ def _declare_done(ctx: ToolContext, args: DeclareDoneArgs) -> str:
 
 def _hire(ctx: ToolContext, args: HireRequest) -> str:
     """services.hiring.hire(caller, args); HireDenied propagates (-> tool.denied)."""
-    raise NotImplementedError("V2 S1 Hiring")
+    hiring = ctx.services.hiring
+    if hiring is None:
+        raise ToolDenied("hiring is not available in this company")
+    a = hiring.hire(ctx.services.store.get_agent(ctx.agent.id), args)
+    return f"hired {a.name} ({a.role}, budget ${a.budget_usd:.2f})"
 
 
 def _request_retire(ctx: ToolContext, args: RequestRetireArgs) -> str:
     """Only for the caller's own non-protected direct reports; HR (services.hiring.retire)
     performs it with actor "hr"."""
-    raise NotImplementedError("V2 S1 Hiring")
+    hiring = ctx.services.hiring
+    if hiring is None:
+        raise ToolDenied("hiring is not available in this company")
+    store = ctx.services.store
+    caller = store.get_agent(ctx.agent.id)
+    target = store.get_agent_by_name(ctx.run_id, args.agent)
+    if target is None or target.parent_id != caller.id:
+        raise ToolDenied(f"{args.agent!r} is not one of your direct reports")
+    if target.protected:
+        raise ToolDenied(f"{target.name} is protected and cannot be retired")
+    if target.status == "retired":
+        raise ToolDenied(f"{target.name} is already retired")
+    hiring.retire(target.id, actor_id="hr", reason=f"requested by {caller.name}: {args.reason}")
+    return f"retired {target.name}; its summary memo was sent to you"
 
 
 DECLARE_DONE = ToolSpec(
