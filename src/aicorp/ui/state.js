@@ -265,6 +265,7 @@ export function foldAll(events) {
 function activityOf(agent, state) {
   if (agent.status === "retired") return "retired";
   if (ENDED.has(state.status)) return "idle";
+  if (state.pending !== null || state.killed) return "idle"; // waiting on the owner, or stopping
   if (agent.status === "idle") return "idle";
   if (agent.blocked_seq > agent.last_active_seq) return "blocked";
   if (agent.last_active_seq > 0 && state.last_seq - agent.last_active_seq <= ACTIVITY_WINDOW) return "working";

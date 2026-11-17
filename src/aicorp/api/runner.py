@@ -99,6 +99,9 @@ class ThreadRunController:
                 with self._lock:
                     self._active.pop(run_id, None)
                     self._action_services.pop(run_id, None)
+                # A kill that arrived while this action ran but after its last gate check
+                # (e.g. the graph had just reached an interrupt) must still end the run.
+                self._halt_if_killed(run_id)
 
         thread = threading.Thread(target=target, name=f"aicorp-{action}-{run_id}",
                                   daemon=True)
@@ -217,7 +220,27 @@ class ThreadRunController:
             except Exception:  # noqa: BLE001 - the DB flag is already set
                 _log.exception("in-memory kill for run %s failed", run_id,
                                extra={"run_id": run_id})
+        else:
+            # No action is running: the run is parked at an interrupt (org approval or a
+            # meeting seat) and no gate check will ever come, so end it as halted now.
+            self._halt_if_killed(run_id)
         _log.info("api kill run %s: %s", run_id, reason, extra={"run_id": run_id})
+
+    def _halt_if_killed(self, run_id: str) -> None:
+        """Killed + non-terminal + no action running -> end the run as halted (emits
+        run.failed with status halted, reason killswitch). Idempotent; never raises."""
+        try:
+            with self._lock:
+                if run_id in self._active:
+                    return  # the running action halts at its next gate check
+            run = self.services.store.get_run(run_id)
+            if not run.killed or run.status in TERMINAL_STATUSES:
+                return
+            from aicorp.runtime.run_ops import end_run
+
+            end_run(self.services, run_id, "halted", "killswitch", actor_id="owner")
+        except Exception:  # noqa: BLE001 - kill already engaged; log and move on
+            _log.exception("could not halt killed run %s", run_id, extra={"run_id": run_id})
 
     # ---- reads --------------------------------------------------------------------
 

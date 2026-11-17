@@ -527,3 +527,17 @@ def test_module_has_no_llm_imports() -> None:
     source = Path(replay.__file__).read_text(encoding="utf-8")
     for forbidden in ("LangChainLLM", "FakeLLM", "build_services", "langgraph"):
         assert forbidden not in source
+
+
+def test_agents_are_idle_while_the_owner_is_asked() -> None:
+    """Rule 2b: while a human.interrupt is pending (approval or a meeting seat) nobody is
+    "working" — the company waits on the owner (seen in the V4 browser demo)."""
+    events = _events("todo_meeting")
+    seat = next(e for e in events
+                if e.type == "human.interrupt" and e.payload.get("kind") == "meeting")
+    snap = snapshot(events, at_seq=seat.seq)
+    assert snap.pending is not None and snap.pending.kind == "meeting"
+    assert {a.activity for a in snap.agents.values()} == {"idle"}
+    # Without the pending seat (one event earlier) the meeting speakers were working.
+    before = snapshot(events, at_seq=seat.seq - 1)
+    assert "working" in {a.activity for a in before.agents.values()}

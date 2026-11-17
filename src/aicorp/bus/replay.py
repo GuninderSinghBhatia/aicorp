@@ -373,6 +373,8 @@ def _activity(agent: AgentView, snap: CompanySnapshot) -> Activity:
         return "retired"
     if snap.status in _TERMINAL:
         return "idle"
+    if snap.pending is not None or snap.killed:  # waiting on the owner, or stopping
+        return "idle"
     if agent.status == "idle":
         return "idle"
     if agent.blocked_seq > agent.last_active_seq:

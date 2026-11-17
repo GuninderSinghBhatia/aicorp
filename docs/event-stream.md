@@ -117,6 +117,7 @@ Artifacts: artifact.written: artifacts[path] = artifact_id.
 
 Derived agent activity (computed when the snapshot is read, never stored):
 1. status "retired" -> "retired"; 2. run status is finished/failed/halted -> "idle";
+2b. pending is set (the company waits on the owner) or killed -> "idle";
 3. status "idle" -> "idle"; 4. blocked_seq > last_active_seq -> "blocked";
 5. last_active_seq > 0 and last_seq - last_active_seq <= ACTIVITY_WINDOW (20) -> "working";
 6. otherwise "idle".

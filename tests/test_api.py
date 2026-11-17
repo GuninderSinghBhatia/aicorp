@@ -230,10 +230,28 @@ def test_kill_halts_the_run(api: tuple[TestClient, ThreadRunController]) -> None
     client.post(f"/api/runs/{run_id}/kill", json={})
     assert _types(client, run_id).count("killswitch.engaged") == 1
 
-    _approve(client, ctl, run_id)
+    # Parked at the approval gate with no action running: the kill ends it right away.
     assert _status(client, run_id) == "halted"
+    failed = [e for e in client.get(f"/api/runs/{run_id}/events").json()
+              if e["type"] == "run.failed"]
+    assert failed and failed[-1]["payload"] == {"status": "halted", "reason": "killswitch"}
+    assert client.post(f"/api/runs/{run_id}/approve", json={}).status_code == 409
     msgs = _sse(client, f"/api/runs/{run_id}/stream")
     assert msgs[-1] == {"event": "end", "data": {"status": "halted"}}
+
+
+def test_kill_at_a_meeting_seat_halts_the_run(
+        settings: Settings, api: tuple[TestClient, ThreadRunController]) -> None:
+    """A run waiting on the owner's meeting seat makes no LLM call, so no gate check would
+    ever stop it: kill must end it as halted itself (found in the V4 browser demo)."""
+    client, ctl = api
+    settings.meeting_triggers = ["after_planning"]
+    run_id = _start(client, ctl)
+    _approve(client, ctl, run_id)
+    assert _status(client, run_id) == "running"
+    assert client.post(f"/api/runs/{run_id}/kill", json={}).status_code == 200
+    assert _status(client, run_id) == "halted"
+    assert client.post(f"/api/runs/{run_id}/say", json={"skip": True}).status_code == 409
 
 
 def test_kill_while_an_action_runs(api: tuple[TestClient, ThreadRunController]) -> None:
