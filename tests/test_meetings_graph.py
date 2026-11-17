@@ -51,6 +51,14 @@ def _events(s: Services, run_id: str, *types: EventType) -> list[Event]:
     return s.store.events.query(run_id, types=list(types) or None)
 
 
+def _team_artifacts(s: Services, run_id: str) -> list[Event]:
+    """artifact.written by the team: the independent tester writes its acceptance tests
+    right after approval, which is not team work."""
+    tester = {a.id for a in s.store.list_agents(run_id) if a.role == "tester"}
+    return [e for e in _events(s, run_id, EventType.ARTIFACT_WRITTEN)
+            if e.actor_id not in tester]
+
+
 def _assert_no_duplicates(s: Services, run_id: str) -> None:
     started = Counter(e.payload["trigger"] for e in _events(s, run_id, EventType.MEETING_STARTED))
     assert all(n == 1 for n in started.values()), started
@@ -85,7 +93,7 @@ def test_owner_speaks_rounds_advance_decision_reaches_ceo(settings: Settings) ->
     assert [t["speaker"] for t in p1["transcript"]] == ["ceo", "planner", "builder", "fixer"]
     assert r1.status == "running"
     # Nobody did any work yet: the meeting comes before the first superstep.
-    assert not _events(services, run_id, EventType.ARTIFACT_WRITTEN)
+    assert not _team_artifacts(services, run_id)
 
     # Answer from a brand-new Company (as `aicorp say` in another process would).
     company2 = Company(build_services(settings, llm=llm))
@@ -116,8 +124,8 @@ def test_owner_speaks_rounds_advance_decision_reaches_ceo(settings: Settings) ->
                                                    for m in msgs))
     assert first_ceo_turn
     # Event order: decision before any team work, which comes before the verdict.
-    order = [e.type for e in _events(services, run_id)]
-    assert order.index(EventType.MEETING_DECISION) < order.index(EventType.ARTIFACT_WRITTEN)
+    [decision] = _events(services, run_id, EventType.MEETING_DECISION)
+    assert decision.seq < _team_artifacts(services, run_id)[0].seq
     assert len(_events(services, run_id, EventType.HUMAN_INTERRUPT)) == 3  # org + 2 seats
     _assert_no_duplicates(services, run_id)
 
@@ -166,7 +174,7 @@ def test_kill_during_meeting_wait_halts_on_resume(settings: Settings) -> None:
     assert after.pending is None
     assert len(llm.calls) == calls  # no LLM call after the kill
     assert not _events(services, run_id, EventType.MEETING_DECISION)
-    assert not _events(services, run_id, EventType.ARTIFACT_WRITTEN)
+    assert not _team_artifacts(services, run_id)
     with pytest.raises(AicorpError):
         company.respond(run_id, {"skip": True})
     _assert_no_duplicates(services, run_id)

@@ -208,16 +208,21 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     # ---- tester_prepare (V3) ------------------------------------------------------
     def tester_prepare(state: CompanyState) -> Command:
         """The independent tester writes acceptance tests from the frozen spec before the
-        team builds (visible subset in the workspace, hidden subset outside it)."""
+        team builds (visible subset in the workspace, hidden subset outside it).
+        V3 fix: every failure still leaves a test.prepared event (payload error=<reason>,
+        no files), so it is in the event log and a code verdict later fails for lack of an
+        acceptance suite instead of passing silently."""
         run_id = state["run_id"]
         try:
             tester_role.prepare_tests(services, run_id)
         except NotImplementedError:  # Phase 0 stub until V3 S2 merges
-            pass
+            tester_role.record_prepare_failure(services, run_id, "not_implemented")
         except (Halted, TurnAborted) as exc:
+            tester_role.record_prepare_failure(services, run_id, f"tester_{exc.reason}")
             return _halt(run_id, exc, prefix="tester_")
-        except Exception:  # noqa: BLE001 - a broken preparation must not kill the run
+        except Exception as exc:  # noqa: BLE001 - a broken preparation must not kill the run
             _log.exception("tester_prepare failed for run %s", run_id, extra={"run_id": run_id})
+            tester_role.record_prepare_failure(services, run_id, _runtime_error(exc))
         return Command(goto="dispatcher")
 
     # ---- dispatcher / agent_turn ----------------------------------------------------

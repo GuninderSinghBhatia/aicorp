@@ -15,12 +15,31 @@ V3 code domain:
   the verdict says only "hidden acceptance tests failed: N".
 V3 content domain (template `domain: content`): no command checks; the tester scores the
 deliverable 0-5 per approved rubric item (Verdict kind "rubric").
+
+V3 fix phase (verdict integrity):
+- Every check runs so team files cannot replace the tools or hook pytest: build and lint
+  use `python -I` (no cwd on sys.path, so a workspace compileall.py / ruff.py is never
+  imported); pytest checks use tools/test_runner's isolated runs (bootstrap, plugin
+  autoload off, --noconftest, JUnit cross-check). A pytest check passes only when the
+  exit code, the pytest summary AND the JUnit report agree.
+- Code domain: no acceptance suite (visible and hidden both empty, or no test.prepared
+  at all) fails the verdict.
+- The domain is frozen at approval: prepare_tests (run right after org.approved, before
+  any agent turn) records it in test.prepared; run_tester reads it from there and never
+  re-reads the template. No test.prepared means "code" (fail closed).
+- run_tester stops the run's sandbox (SandboxManager.close) before its checks, so team
+  background processes cannot change the workspace while it is tested, and checks the
+  kill switch before every command (Halted).
+- test.prepared and the test.verdict payload carry `hidden_isolated`: True only when the
+  hidden tests run in a DockerSandbox. In subprocess mode the hidden dir is a plain host
+  path that any team command could read.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import shutil
@@ -30,15 +49,20 @@ from typing import TYPE_CHECKING, Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field, ValidationError
 
-from aicorp.errors import NotFound, TurnAborted
+from aicorp.errors import Halted, NotFound, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
-from aicorp.models.org import AgentSpec, OrgProposal
+from aicorp.models.org import SYSTEM, AgentSpec, OrgProposal
 from aicorp.models.run import Artifact, Verdict
 from aicorp.redact import redact
 from aicorp.runtime.llm import governed_call
 from aicorp.tools.shell import ShellResult
-from aicorp.tools.test_runner import TestRunResult, _quote, run_tests
+from aicorp.tools.test_runner import (
+    SAFE_PYTHON,
+    IsolatedTestRunResult,
+    _quote,
+    run_tests,
+)
 from aicorp.workspace.sandbox import Sandbox, sandbox_for
 
 if TYPE_CHECKING:
@@ -66,8 +90,13 @@ BUILD_CHECK, LINT_CHECK, TEAM_CHECK = "build", "lint", "team_tests"
 VISIBLE_CHECK, HIDDEN_CHECK = "acceptance_visible", "acceptance_hidden"
 # Syntax errors, invalid comparisons, statement misuse, undefined names. --isolated ignores
 # workspace ruff config and --no-respect-gitignore stops a .gitignore from hiding files.
-LINT_COMMAND = ("python -m ruff check --isolated --no-cache --no-respect-gitignore "
+# `python -I`: the cwd is not on sys.path, so a workspace ruff.py / compileall.py is never
+# imported instead of the real tool.
+LINT_COMMAND = (f"{SAFE_PYTHON} -m ruff check --isolated --no-cache --no-respect-gitignore "
                 "--select E9,F63,F7,F82 .")
+# Tester-written suites are self-contained: importlib mode leaves sys.path alone, so files
+# the team adds next to them cannot shadow modules.
+ACCEPTANCE_IMPORT_MODE = "importlib"
 DOCKER_PYCACHE = "/tmp/aicorp-pycache"
 
 # Rubric tester.
@@ -146,9 +175,31 @@ def run_domain(services: Services, run_id: str) -> str:
 
     try:
         template = templates_store.resolve_template(services, services.store.get_run(run_id).template)
-    except Exception:  # noqa: BLE001 - an unreadable template means the default domain
+    except Exception:
         return "code"
     return "content" if str(template.get("domain", "")).strip().lower() == "content" else "code"
+
+
+def frozen_domain(services: Services, run_id: str) -> str:
+    """The domain recorded at approval time (test.prepared), never re-read from the
+    template. No test.prepared event means "code" (fail closed: a code verdict without an
+    acceptance suite cannot pass)."""
+    prepared = _prepared_payload(services, run_id)
+    if prepared is None:
+        return "code"
+    domain = str(prepared.get("domain") or "").strip().lower()
+    if domain in ("code", "content"):
+        return domain
+    return "content" if prepared.get("kind") == "rubric" else "code"
+
+
+def _hidden_isolated(services: Services, run_id: str) -> bool:
+    """True only when this run's commands run in a DockerSandbox (the hidden dir is then
+    mounted into the tester's own container only). Never raises."""
+    try:
+        return getattr(sandbox_for(services, run_id), "kind", "") == "docker"
+    except Exception:
+        return False
 
 
 def _files_digest(services: Services, run_id: str) -> str:
@@ -161,7 +212,7 @@ def _files_digest(services: Services, run_id: str) -> str:
             continue
         try:
             body = ws.read_text(path, max_chars=min(FILE_CHARS, FILES_TOTAL_CHARS - used))
-        except Exception as e:  # noqa: BLE001 - unreadable files are just noted
+        except Exception as e:
             body = f"(unreadable: {e})"
         used += len(body)
         parts.append(f"--- {path}\n{body}")
@@ -285,11 +336,15 @@ def prepare_tests(services: Services, run_id: str) -> None:
         return
     services.gate.check(tester)
 
-    if run_domain(services, run_id) == "content":
+    # Frozen here, right after org.approved and before any agent turn; run_tester reads it.
+    domain = run_domain(services, run_id)
+    frozen: dict[str, Any] = {"domain": domain, "template": store.get_run(run_id).template}
+    if domain == "content":
         store.events.emit(run_id, EventType.TEST_PREPARED, tester.id, payload={
             "kind": "rubric", "visible": [], "hidden_count": 0,
-            "rubric_size": len(proposal.rubric)})
+            "rubric_size": len(proposal.rubric), **frozen, "hidden_isolated": False})
         return
+    frozen["hidden_isolated"] = _hidden_isolated(services, run_id)
 
     side = tester.model_copy(update={"name": f"{tester.name}@prepare",
                                      "role": f"{tester.role}@prepare"})
@@ -301,7 +356,8 @@ def prepare_tests(services: Services, run_id: str) -> None:
         # on (the verdict later fails on that budget). The kill switch (Halted) propagates.
         store.events.emit(run_id, EventType.TEST_PREPARED, tester.id, payload={
             "kind": "code", "visible": [], "hidden_count": 0, "rejected": 0,
-            "visible_sha256": {}, "skipped": exc.reason})
+            "visible_sha256": {}, "skipped": exc.reason, "error": f"tester_{exc.reason}",
+            **frozen})
         return
 
     files: dict[str, str] = {}
@@ -341,9 +397,33 @@ def prepare_tests(services: Services, run_id: str) -> None:
     if visible_paths:
         ws.commit("tester: visible acceptance tests", author=tester.name)
 
-    store.events.emit(run_id, EventType.TEST_PREPARED, tester.id, payload={
+    payload: dict[str, Any] = {
         "kind": "code", "visible": visible_paths, "hidden_count": len(hidden),
-        "rejected": rejected, "visible_sha256": shas})
+        "rejected": rejected, "visible_sha256": shas, **frozen}
+    if not files:
+        payload["error"] = "no_tool_call" if args is None else "no_valid_test_files"
+    store.events.emit(run_id, EventType.TEST_PREPARED, tester.id, payload=payload)
+
+
+def record_prepare_failure(services: Services, run_id: str, reason: str) -> None:
+    """tester_prepare failed before prepare_tests emitted anything: emit test.prepared with
+    no files and payload error=<reason>, so the failure is in the event log (and a code
+    verdict later fails for lack of an acceptance suite). Does nothing once test.prepared
+    exists; never raises."""
+    try:
+        if _prepared_payload(services, run_id) is not None:
+            return
+        tester = _find_role(services, run_id, "tester")
+        domain = run_domain(services, run_id)
+        services.store.events.emit(
+            run_id, EventType.TEST_PREPARED, tester.id if tester else SYSTEM, payload={
+                "kind": "rubric" if domain == "content" else "code", "visible": [],
+                "hidden_count": 0, "rejected": 0, "visible_sha256": {}, "error": reason,
+                "domain": domain, "template": services.store.get_run(run_id).template,
+                "hidden_isolated": False})
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "could not record the test.prepared failure for run %s", run_id, exc_info=True)
 
 
 # ---- run_tester: code domain ------------------------------------------------------------------
@@ -375,28 +455,36 @@ def _visible_tampered(services: Services, run_id: str, prepared: dict[str, Any])
         try:
             path = ws.resolve(rel)
             ok = path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == shas.get(rel)
-        except Exception:  # noqa: BLE001 - unresolvable counts as tampered
+        except Exception:
             ok = False
         if not ok:
             bad.append(rel)
     return bad
 
 
-def _hidden_failure(res: TestRunResult) -> str:
+def _hidden_failure(res: IsolatedTestRunResult) -> str:
     """Only a count: hidden test names, contents and output never leave the tester."""
-    n = res.failed + res.errors
-    if res.summary_found and n > 0:
+    n = res.junit_failures + res.junit_errors if res.junit_found else res.failed + res.errors
+    if n > 0:
         return f"hidden acceptance tests failed: {n}"
     return f"hidden acceptance tests failed: suite did not pass (exit code {res.exit_code})"
 
 
-def _pytest_failure(label: str, res: TestRunResult) -> str | None:
+def _pytest_failure(label: str, res: IsolatedTestRunResult) -> str | None:
+    """None when the run passed: exit 0, a pytest summary with a pass, AND a JUnit report
+    that agrees (tests > 0, no failures or errors)."""
     if res.exit_code != 0:
         return f"{label} exited with code {res.exit_code}{_status(res)}"
     if not res.summary_found:
         return f"{label} exited 0 but printed no pytest summary line"
     if res.passed == 0:
         return f"{label} exited 0 but no test passed"
+    if not res.junit_found:
+        return f"{label} exited 0 but wrote no JUnit report (result not trusted)"
+    if not res.junit_ok:
+        return (f"{label}: exit code 0 disagrees with the JUnit report "
+                f"({res.junit_tests} tests, {res.junit_failures} failures, "
+                f"{res.junit_errors} errors)")
     return None
 
 
@@ -412,14 +500,23 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
     def stop() -> bool:
         return services.killswitch.is_engaged(run_id)
 
+    def not_killed() -> None:
+        # A killed run starts no new command (and so no new container).
+        if stop():
+            raise Halted("killswitch")
+
     def sh(cmd: str) -> ShellResult:
+        not_killed()
         return sandbox.run(cmd, timeout_s=settings.shell_timeout_s,
                            output_cap=settings.shell_output_cap_chars, should_stop=stop)
 
-    def tests(command: str, target: str = "", **kw: Any) -> TestRunResult:
-        return run_tests(ws, command, target, timeout_s=settings.shell_timeout_s,
-                         output_cap=settings.shell_output_cap_chars, should_stop=stop,
-                         sandbox=sandbox, **kw)
+    def tests(command: str, target: str = "", **kw: Any) -> IsolatedTestRunResult:
+        not_killed()
+        res = run_tests(ws, command, target, timeout_s=settings.shell_timeout_s,
+                        output_cap=settings.shell_output_cap_chars, should_stop=stop,
+                        sandbox=sandbox, isolated=True, **kw)
+        assert isinstance(res, IsolatedTestRunResult)
+        return res
 
     checks: dict[str, int] = {}
     failures: list[str] = []
@@ -428,7 +525,7 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
 
     # 1. build: every Python file compiles.
     pyc = _pycache_prefix(settings, run_id, sandbox)
-    build = sh(f"python -X pycache_prefix={_quote(pyc)} -m compileall -q .")
+    build = sh(f"{SAFE_PYTHON} -X pycache_prefix={_quote(pyc)} -m compileall -q .")
     checks[BUILD_CHECK] = build.exit_code
     if build.exit_code != 0:
         failures.append(f"build check failed: compileall exited with code "
@@ -459,7 +556,7 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
         if tampered:
             failures.append("visible acceptance tests were modified or deleted by the team: "
                             + ", ".join(tampered))
-        vis = tests(ACCEPTANCE_COMMAND, ACCEPTANCE_DIR)
+        vis = tests(ACCEPTANCE_COMMAND, ACCEPTANCE_DIR, import_mode=ACCEPTANCE_IMPORT_MODE)
         checks[VISIBLE_CHECK] = vis.exit_code
         if (why := _pytest_failure("visible acceptance tests", vis)) is not None:
             failures.append(f"{why} ({vis.counts_line()})")
@@ -475,12 +572,19 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
             hidden_line = "missing"
         else:
             hid = tests(ACCEPTANCE_COMMAND, ro_mounts={HIDDEN_MOUNT: hdir},
-                        mounted_target=HIDDEN_MOUNT)
+                        mounted_target=HIDDEN_MOUNT, import_mode=ACCEPTANCE_IMPORT_MODE)
             checks[HIDDEN_CHECK] = hid.exit_code
             hidden_line = (f"exit code {hid.exit_code}; {hid.passed} passed, "
                            f"{hid.failed + hid.errors} failed")
-            if not hid.ok:
+            if _pytest_failure("hidden", hid) is not None:
                 failures.append(_hidden_failure(hid))
+
+    # 6. a code verdict needs the tester's own acceptance suite.
+    if not prepared.get("visible") and int(prepared.get("hidden_count") or 0) == 0:
+        why = ((prepared.get("error") or prepared.get("skipped") or "no test files")
+               if prepared else "no test.prepared event")
+        failures.append(f"no acceptance tests were prepared ({why}): a code verdict cannot "
+                        "pass without the tester's acceptance suite")
 
     deterministic_ok = not failures
     team_tail = _tail(team.output, OUTPUT_TAIL_CHARS)
@@ -656,18 +760,30 @@ def run_tester(services: Services, run_id: str) -> Verdict:
     tester, proposal = _tester_and_proposal(services, run_id)
     services.gate.check(tester)
 
-    rubric = run_domain(services, run_id) == "content"
+    domain = frozen_domain(services, run_id)  # frozen at approval, never re-read
+    rubric = domain == "content"
     attempt = store.increment_tester_attempts(run_id)
     store.events.emit(run_id, EventType.TEST_STARTED, tester.id, payload={
         "attempt": attempt, "kind": "rubric" if rubric else "code",
-        "test_command": None if rubric else proposal.test_command})
+        "test_command": None if rubric else proposal.test_command, "domain": domain})
+
+    # Quiescent workspace: stop the team's sandbox (docker: the run container and every
+    # background process in it) before reading or testing anything. The next command
+    # gets a fresh sandbox lazily (SandboxManager.for_run).
+    mgr = getattr(services, "sandboxes", None)
+    if mgr is not None and callable(getattr(mgr, "close", None)):
+        mgr.close(run_id)
 
     if rubric:
         verdict = _run_rubric(services, run_id, tester, proposal, attempt)
+        isolated = False
     else:
         verdict = _run_code(services, run_id, tester, proposal, attempt)
-    store.events.emit(run_id, EventType.TEST_VERDICT, tester.id,
-                      payload=verdict.model_dump(mode="json"))
+        isolated = _hidden_isolated(services, run_id)
+    # Extra keys beside the frozen Verdict fields (readers use Verdict.model_validate,
+    # which ignores them): the frozen domain and whether the hidden tests were isolated.
+    store.events.emit(run_id, EventType.TEST_VERDICT, tester.id, payload={
+        **verdict.model_dump(mode="json"), "domain": domain, "hidden_isolated": isolated})
 
     status = "PASSED" if verdict.passed else "FAILED"
     if verdict.kind == "rubric":

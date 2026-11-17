@@ -159,9 +159,11 @@ def test_prepare_with_nothing_written_continues(settings: Settings) -> None:
     n = len(co.services.llm.calls)  # type: ignore[attr-defined]
     prepare_tests(co.services, co.run.id)
     assert len(co.services.llm.calls) == n and len(co.events(EventType.TEST_PREPARED)) == 1  # type: ignore[attr-defined]
-    # And the tester still produces a verdict with only build/lint/team checks.
+    # The tester still produces a verdict with only build/lint/team checks, and it FAILS:
+    # a code verdict cannot pass without the tester's own acceptance suite (fail closed).
     v = run_tester(co.services, co.run.id)
-    assert v.passed and set(v.checks) == {"build", "lint", "team_tests"}
+    assert set(v.checks) == {"build", "lint", "team_tests"}
+    assert not v.passed and any("no acceptance tests were prepared" in f for f in v.failures)
 
 
 def test_builder_cannot_read_hidden_tests(settings: Settings) -> None:
@@ -323,6 +325,10 @@ def test_all_tester_commands_go_through_the_sandbox_hidden_read_only(settings: S
 
 def test_lint_skipped_with_note_when_ruff_missing(settings: Settings) -> None:
     co = _co(settings)
+    hidden, visible = _split(co)
+    co.services.llm.add("tester@prepare", _write_tests(  # type: ignore[attr-defined]
+        {hidden: GOOD_ACC.replace("acc_add", "acc_hidden"), visible: GOOD_ACC}))
+    prepare_tests(co.services, co.run.id)
 
     def fake(cmd: str) -> ShellResult | None:
         if "ruff" in cmd:
@@ -400,6 +406,7 @@ def _content_co(settings: Settings, *tester: Any, rubric: list[str] | None = Non
     p: OrgProposal = proposal().model_copy(update={"rubric": RUBRIC if rubric is None else rubric})
     co.store.approve_org(co.run.id, p, actor_id="owner")
     co.ws.write_text("plan.md", "# Scripts\n1. a\n2. b\n3. c\n")
+    prepare_tests(co.services, co.run.id)  # freezes domain "content" (no LLM call)
     return co
 
 
@@ -412,7 +419,8 @@ def test_content_prepare_writes_nothing(settings: Settings) -> None:
     co = _content_co(settings)
     prepare_tests(co.services, co.run.id)
     p = _prepared(co)
-    assert p == {"kind": "rubric", "visible": [], "hidden_count": 0, "rubric_size": 3}
+    assert p == {"kind": "rubric", "visible": [], "hidden_count": 0, "rubric_size": 3,
+                 "domain": "content", "template": "content_test", "hidden_isolated": False}
     assert not co.services.llm.calls  # type: ignore[attr-defined]
 
 
