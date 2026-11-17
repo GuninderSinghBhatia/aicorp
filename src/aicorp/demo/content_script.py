@@ -17,6 +17,7 @@ names follow the FROZEN list in aicorp.tools.base.
 
 from __future__ import annotations
 
+from aicorp.demo.meeting_voices import add_meeting_voices
 from aicorp.demo.v2_script import InboxMemo, Responder, Step
 from aicorp.runtime.fake_llm import FakeLLM, ScriptItem, tool_call
 
@@ -296,4 +297,4 @@ def build_content_demo_llm(*, skip_planning: bool = False, turns: int = 40) -> F
     for name, brain in brains.items():
         scripts[name] = ([*ceo] if name == "ceo" else []) + [brain] * turns
     scripts["tester"] = [tool_call(SUBMIT_SCORES_TOOL_NAME, scores_args())]
-    return FakeLLM(scripts)
+    return add_meeting_voices(FakeLLM(scripts), ["ceo", *SEATS])

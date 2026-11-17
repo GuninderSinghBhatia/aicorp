@@ -10,6 +10,7 @@ Tool argument names follow the FROZEN list in aicorp.tools.base.
 
 from __future__ import annotations
 
+from aicorp.demo.meeting_voices import add_meeting_voices
 from aicorp.runtime.fake_llm import FakeLLM, ScriptItem, text, tool_call
 
 DEMO_GOAL = "Build a CLI todo app in Python with add, list, done"
@@ -334,4 +335,5 @@ def build_demo_llm(*, skip_planning: bool = False) -> FakeLLM:
     tester: list[ScriptItem] = [
         tool_call("submit_review", {"passed": True, "failures": []}),
     ]
-    return FakeLLM({"ceo": ceo, "planner": planner, "builder": builder, "tester": tester})
+    llm = FakeLLM({"ceo": ceo, "planner": planner, "builder": builder, "tester": tester})
+    return add_meeting_voices(llm, ["ceo", "planner", "builder"])

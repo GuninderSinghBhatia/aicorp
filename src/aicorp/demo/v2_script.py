@@ -60,6 +60,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
+from aicorp.demo.meeting_voices import add_meeting_voices
 from aicorp.models.budget import Usage
 from aicorp.models.org import AgentSpec
 from aicorp.runtime.fake_llm import FakeLLM, ScriptItem, text, tool_call
@@ -672,4 +673,5 @@ def build_v2_demo_llm(*, skip_planning: bool = False, turns: int = 60,
         for name, brain in brains.items()
     }
     scripts["tester"] = [tool_call("submit_review", {"passed": True, "failures": []})]
-    return V2DemoLLM(scripts, review_usage=review_usage)
+    llm = V2DemoLLM(scripts, review_usage=review_usage)
+    return add_meeting_voices(llm, list(brains))  # type: ignore[return-value]
