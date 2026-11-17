@@ -1,7 +1,21 @@
 """Per-run workspace. Part C 2.11. Interface FROZEN (Phase 0); S4 implements the bodies.
 
-workspaces/<run_id>/ is a git repo shared by all agents of the run. V1 runs commands with
-subprocess (not a security boundary; Docker arrives in V3).
+workspaces/<run_id>/ is the git work tree shared by all agents of the run; commands run in
+the run's Sandbox (workspace/sandbox.py).
+
+Host git safety (V3 fix): agent code (the container, run_shell) can write anything under
+the workspace, and the HOST runs git there after every turn. So:
+- the git dir lives OUTSIDE the workspace, at <home>/git/<run_id> (never mounted into a
+  container); every call is `git --git-dir <that> --work-tree <workspace>`, so a .git
+  planted in the workspace is ignored (and never added: git skips `.git` entries);
+- every call overrides code-running config on the command line: core.hooksPath (an empty
+  directory), core.fsmonitor=false, submodule.recurse=false;
+- system and global config are off (GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL = an empty
+  file, GIT_ATTR_NOSYSTEM, HOME = a private empty dir), so filter / diff drivers named
+  by a planted .gitattributes have no command to run;
+- the environment is minimal (PATH and OS essentials only): no API keys or tokens.
+A workspace created before this fix (.git inside it) is migrated on create()/get(): the
+repo moves to <home>/git/<run_id> and its config and hooks are rebuilt from scratch.
 """
 
 from __future__ import annotations
@@ -9,7 +23,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -27,6 +43,12 @@ _COMMIT_LOCKS: dict[str, threading.Lock] = {}
 _COMMIT_LOCKS_GUARD = threading.Lock()
 _INDEX_LOCK_RETRY_DELAY_S = 0.5
 
+# The only host variables a git subprocess sees (OS essentials; never keys or tokens).
+_GIT_ENV_KEYS = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
+                 "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL")
+_SAFE_DIR: Path | None = None
+_SAFE_DIR_GUARD = threading.Lock()
+
 
 def _commit_lock(root: Path) -> threading.Lock:
     key = os.path.normcase(str(root.resolve()))
@@ -37,10 +59,48 @@ def _commit_lock(root: Path) -> threading.Lock:
         return lock
 
 
-def _git(root: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+def _safe_dir() -> Path:
+    """A private per-process directory (outside every workspace) holding an empty hooks
+    dir and an empty global config; it is also git's HOME."""
+    global _SAFE_DIR
+    with _SAFE_DIR_GUARD:
+        if _SAFE_DIR is None or not (_SAFE_DIR / "hooks").is_dir():
+            d = Path(tempfile.mkdtemp(prefix="aicorp-git-"))
+            (d / "hooks").mkdir()
+            (d / "empty.gitconfig").write_text("", encoding="utf-8")
+            _SAFE_DIR = d
+        return _SAFE_DIR
+
+
+def git_env() -> dict[str, str]:
+    """The environment of every host git call: OS essentials only, no system/global
+    config, no prompts."""
+    safe = _safe_dir()
+    env = {k: v for k in _GIT_ENV_KEYS if (v := os.environ.get(k)) is not None}
+    env.update({
+        "HOME": str(safe),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(safe / "empty.gitconfig"),
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    })
+    return env
+
+
+def git_argv(root: Path, git_dir: Path, *args: str) -> list[str]:
+    """`git --git-dir <git_dir> --work-tree <root>` with code-running config disabled."""
+    hooks = (_safe_dir() / "hooks").as_posix()
+    return ["git", "--git-dir", str(git_dir), "--work-tree", str(root),
+            "-c", f"core.hooksPath={hooks}",
+            "-c", "core.fsmonitor=false",
+            "-c", "submodule.recurse=false",
+            *args]
+
+
+def _git(root: Path, git_dir: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, env=env, check=False
+        git_argv(root, git_dir, *args), cwd=root, capture_output=True, text=True,
+        env=git_env(), check=False,
     )
     if proc.returncode != 0:
         detail = (proc.stderr.strip() or proc.stdout.strip())[-500:]
@@ -49,9 +109,12 @@ def _git(root: Path, *args: str) -> str:
 
 
 class Workspace:
-    def __init__(self, run_id: str, root: Path) -> None:
+    def __init__(self, run_id: str, root: Path, git_dir: Path | None = None) -> None:
         self.run_id = run_id
         self.root = root
+        # WorkspaceManager always passes the external git dir; None (direct construction,
+        # e.g. a scratch workspace that never commits) means the in-tree .git.
+        self.git_dir = git_dir if git_dir is not None else root / ".git"
 
     def resolve(self, rel_path: str) -> Path:
         """Absolute path inside root. Raises aicorp.errors.ToolDenied on traversal
@@ -128,20 +191,20 @@ class Workspace:
                 return self._commit_unlocked(message, author=author)
 
     def _commit_unlocked(self, message: str, *, author: str) -> str | None:
-        _git(self.root, "add", "-A")
+        _git(self.root, self.git_dir, "add", "-A")
         # Only what was staged: agents run in parallel, so a file written after `add -A`
         # shows in `status` but is not staged (the next commit picks it up).
-        if not _git(self.root, "diff", "--cached", "--name-only").strip():
+        if not _git(self.root, self.git_dir, "diff", "--cached", "--name-only").strip():
             return None
         slug = re.sub(r"[^A-Za-z0-9_.-]", "-", author) or "agent"
         _git(
-            self.root,
+            self.root, self.git_dir,
             "-c", f"user.name={author}",
             "-c", f"user.email={slug}@aicorp.local",
             "-c", "commit.gpgsign=false",
             "commit", "-q", "-m", message,
         )
-        return _git(self.root, "rev-parse", "HEAD").strip()
+        return _git(self.root, self.git_dir, "rev-parse", "HEAD").strip()
 
 
 class WorkspaceManager:
@@ -153,21 +216,49 @@ class WorkspaceManager:
             raise ValueError(f"invalid run id for a workspace: {run_id!r}")
         return self.settings.workspaces_dir / run_id
 
+    def _git_dir(self, run_id: str) -> Path:
+        return self.settings.home / "git" / run_id
+
     def create(self, run_id: str) -> Workspace:
-        """mkdir workspaces/<run_id>, git init (idempotent). Returns the Workspace."""
+        """mkdir workspaces/<run_id>, git init with the git dir at <home>/git/<run_id>
+        (idempotent; migrates a legacy in-tree .git). Returns the Workspace."""
         root = self._root(run_id)
         root.mkdir(parents=True, exist_ok=True)
-        if not (root / ".git").exists():
-            _git(root, "init", "-q")
-            # Local identity so commits work on any machine (no global git config needed).
-            _git(root, "config", "user.name", "aicorp")
-            _git(root, "config", "user.email", "aicorp@aicorp.local")
-            _git(root, "config", "commit.gpgsign", "false")
-        return Workspace(run_id, root)
+        git_dir = self._git_dir(run_id)
+        with _commit_lock(root):
+            self._migrate_legacy(root, git_dir)
+            if not git_dir.exists():
+                git_dir.parent.mkdir(parents=True, exist_ok=True)
+                self._init(root, git_dir)
+        return Workspace(run_id, root, git_dir)
 
     def get(self, run_id: str) -> Workspace:
         """Existing workspace (raises aicorp.errors.NotFound if missing)."""
         root = self._root(run_id)
         if not root.is_dir():
             raise NotFound(f"workspace for run {run_id}")
-        return Workspace(run_id, root)
+        git_dir = self._git_dir(run_id)
+        with _commit_lock(root):
+            self._migrate_legacy(root, git_dir)
+        return Workspace(run_id, root, git_dir)
+
+    @staticmethod
+    def _init(root: Path, git_dir: Path) -> None:
+        """git init (also rebuilds a missing config) plus a local identity, so commits
+        work on any machine without global config."""
+        _git(root, git_dir, "init", "-q")
+        _git(root, git_dir, "config", "user.name", "aicorp")
+        _git(root, git_dir, "config", "user.email", "aicorp@aicorp.local")
+        _git(root, git_dir, "config", "commit.gpgsign", "false")
+
+    def _migrate_legacy(self, root: Path, git_dir: Path) -> None:
+        """A pre-fix workspace has its repo at <root>/.git, which agent code could edit:
+        move it out and rebuild its config and hooks from scratch (history is kept)."""
+        legacy = root / ".git"
+        if git_dir.exists() or legacy.is_symlink() or not legacy.is_dir():
+            return
+        git_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(legacy), str(git_dir))
+        (git_dir / "config").unlink(missing_ok=True)
+        shutil.rmtree(git_dir / "hooks", ignore_errors=True)
+        self._init(root, git_dir)

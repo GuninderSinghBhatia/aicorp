@@ -6,8 +6,9 @@ Every agent and tester command goes through a Sandbox:
 - SubprocessSandbox: the V1 runner (allowlisted env, kill-aware, output cap). Dev fallback;
   NOT a security boundary.
 - DockerSandbox (S4): one container per run, --network none, CPU/memory limits, only the
-  run's workspace mounted read-write at /workspace (plus explicitly requested read-only
-  mounts, e.g. the tester's hidden tests). Killing the run kills the container, which also
+  run's workspace mounted read-write at /workspace. A command with explicitly requested
+  read-only mounts (e.g. the tester's hidden tests) runs in its own container where the
+  workspace is read-only too (see Sandbox.run). Killing the run kills the container, which also
   ends background processes.
 
 DockerSandbox details (S4):
@@ -22,11 +23,13 @@ DockerSandbox details (S4):
   started, so the whole run container is `docker kill`ed (background processes die with
   it) and recreated lazily by the next run(). The kill switch therefore ends everything.
 - ro_mounts: a running container cannot gain mounts, so a command with ro_mounts runs in a
-  short-lived `docker run --rm` container with the same limits, the workspace and each
-  mount as `-v <host>:/mnt/<name>:ro`. On timeout only that container is killed; on the
-  kill switch the run container is killed too.
-- Lifecycle changes are logged (logger `aicorp.sandbox`); there is no sandbox event type
-  and the sandbox has no bus handle yet (see docs/change-requests.md).
+  short-lived `docker run --rm` container with the same limits, the workspace mounted
+  READ-ONLY (`-v <ws>:/workspace:ro`) and each mount as `-v <host>:/mnt/<name>:ro`. On
+  timeout only that container is killed; on the kill switch the run container is killed
+  too.
+- Lifecycle changes are logged (logger `aicorp.sandbox`) and, when SandboxManager has a
+  store, emitted as events: sandbox.started, sandbox.killed, sandbox.closed (docker), and
+  sandbox.started / sandbox.closed with kind "subprocess" for the dev fallback.
 """
 
 from __future__ import annotations
@@ -65,7 +68,15 @@ class Sandbox(Protocol):
         """Run `cmd` inside the run's workspace (cwd = workspace-relative subdir, "" = root).
         ro_mounts: name -> host directory made available READ-ONLY to this command at
         self.mount_path(name). Output is redacted and capped; timeout / should_stop kill the
-        command (exit_code -1)."""
+        command (exit_code -1).
+
+        Isolation contract for commands WITH ro_mounts (docker mode; V3 fix): the workspace
+        is mounted READ-ONLY (nothing the command runs, e.g. team code imported by a hidden
+        test, can create or change files in it, so it cannot copy a ro_mount out), the root
+        filesystem is read-only, and /tmp is a writable tmpfs with HOME=/tmp. Callers must
+        write scratch files (pytest caches, reports, ini files) under /tmp, not the
+        workspace. Commands WITHOUT ro_mounts are unchanged: the workspace is read-write.
+        SubprocessSandbox (dev fallback, not a security boundary) does not enforce this."""
         ...
 
     def mount_path(self, name: str) -> str:
@@ -286,7 +297,9 @@ class DockerSandbox:
 
     def oneshot_argv(self, name: str, cmd: str, ro_mounts: dict[str, Path],
                      cwd: str = "") -> list[str]:
-        mounts = ["-v", f"{host_path(self.root)}:/workspace"]
+        # Workspace READ-ONLY here: this container also sees the ro_mounts (hidden tests),
+        # so team code it imports must not be able to copy them into the workspace.
+        mounts = ["-v", f"{host_path(self.root)}:/workspace:ro"]
         for mname, hpath in ro_mounts.items():
             if not _MOUNT_NAME.match(mname):
                 raise AicorpError(f"invalid ro_mount name {mname!r}")

@@ -9,6 +9,18 @@ agent_turn per superstep, fanned out in parallel with Send. That covers:
   active; until then its memos wait. Retired agents never take turns;
 - protected agents (tester, HR) never take turns here: the tester runs in tester_branch
   and HR acts through hr_check.
+
+V3 fix (before-delivery meeting): once done is declared the tester normally runs next, but
+when a before_delivery meeting has closed its decision must be acted on first:
+1. decision memo unread -> the CEO (only) takes a turn to read it (skipped if the gate
+   would abort the CEO's turn, so this cannot loop);
+2. if, after reading it, the CEO assigned work (sent a memo) and did not declare done
+   again, delivery is put ON HOLD once per run: done_declared is cleared and the CEO gets
+   a system status memo (its memo.sent event records the change) saying to declare done
+   again when the work is finished; the team then works as usual;
+3. otherwise (or once the hold was used) the tester runs.
+Every step is bounded: the meeting fires once per run, the hold happens at most once, and
+max_supersteps / the stall nudges still apply.
 """
 
 from __future__ import annotations
@@ -16,6 +28,7 @@ from __future__ import annotations
 from langgraph.types import Command, Send
 
 from aicorp.errors import Halted, TurnAborted
+from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM
 from aicorp.runtime.run_ops import agent_by_role, end_run, phase_for, stop_reason
@@ -26,6 +39,11 @@ NUDGE_SUBJECT = "Status check: nobody has work"
 NUDGE_BODY = (
     "No agent has unread memos and the deliverable has not been declared done. "
     "Assign the next task with send_memo, or call declare_done if the work is complete."
+)
+HOLD_SUBJECT = "Delivery on hold: finish the follow-up work first"
+HOLD_BODY = (
+    "After the before-delivery meeting you assigned more work, so the delivery is on hold "
+    "and the tester has not started. When that work is finished, call declare_done again."
 )
 
 
@@ -49,7 +67,12 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
 
     if store.get_run(run_id).done_declared:
-        return Command(goto="tester_branch", update={"superstep": superstep, "phase": "testing"})
+        step = _before_delivery_step(services, run_id)
+        if step is None:
+            return Command(goto="tester_branch",
+                           update={"superstep": superstep, "phase": "testing"})
+        if step != "hold":  # the CEO reads the meeting's decision first
+            return _fan_out(run_id, [step], superstep, 0)
 
     ready = _ready_agents(services, run_id)
     nudges = state.get("idle_nudges", 0)
@@ -68,6 +91,39 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         ready = [ceo.id]
 
     return _fan_out(run_id, ready, superstep, nudges)
+
+
+def _before_delivery_step(services: Services, run_id: str) -> str | None:
+    """With done declared: None -> the tester runs; an agent id -> that CEO reads the
+    before_delivery decision first; "hold" -> done was withdrawn (see module docstring)."""
+    store = services.store
+    meeting_ids = {e.id for e in store.events.query(run_id, types=[EventType.MEETING_STARTED])
+                   if e.payload.get("trigger") == "before_delivery"}
+    if not meeting_ids:
+        return None
+    decision = next((m for m in store.list_memos(run_id)
+                     if m.kind == "decision" and m.thread_id in meeting_ids), None)
+    if decision is None:
+        return None
+    ceo_id = decision.to_id
+    if decision.read_at is None:
+        return ceo_id if ceo_id in _ready_agents(services, run_id) else None
+    if any(m.from_id == SYSTEM and m.thread_id == decision.thread_id
+           and m.subject == HOLD_SUBJECT for m in store.list_memos(run_id)):
+        return None  # the hold was used once already
+    read = [e for e in store.events.query(run_id, types=[EventType.MEMO_READ])
+            if e.target_id == decision.id]
+    after = (read[0].seq or 0) if read else 0
+    later = store.events.query(run_id, types=[EventType.MEMO_SENT, EventType.RUN_DONE_DECLARED],
+                               after_seq=after)
+    assigned = any(e.type == EventType.MEMO_SENT and e.actor_id == ceo_id for e in later)
+    redeclared = any(e.type == EventType.RUN_DONE_DECLARED for e in later)
+    if not assigned or redeclared:
+        return None
+    store.clear_done(run_id)
+    store.send_memo(Memo(run_id=run_id, kind="status", from_id=SYSTEM, to_id=ceo_id,
+                         subject=HOLD_SUBJECT, body=HOLD_BODY, thread_id=decision.thread_id))
+    return "hold"
 
 
 def _ready_agents(services: Services, run_id: str) -> list[str]:

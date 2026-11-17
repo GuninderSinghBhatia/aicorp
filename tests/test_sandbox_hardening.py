@@ -240,7 +240,7 @@ def test_commit_retries_once_on_index_lock(settings: Settings,
                                            monkeypatch: pytest.MonkeyPatch) -> None:
     co = Company(settings)
     co.ws.write_text("a.txt", "a")
-    lock = co.ws.root / ".git" / "index.lock"
+    lock = co.ws.git_dir / "index.lock"
     lock.write_text("")
     monkeypatch.setattr(ws_manager, "_INDEX_LOCK_RETRY_DELAY_S", 0.3)
     threading.Timer(0.1, lock.unlink).start()
