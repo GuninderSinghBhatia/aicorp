@@ -442,6 +442,43 @@ def test_with_activity_returns_a_copy() -> None:
 # ---- other literal rules ------------------------------------------------------------
 
 
+def test_shortener_builder_budget_after_allocation() -> None:
+    events = _events("shortener")
+    alloc = next(e for e in events if e.type == "budget.allocated")
+    before = _by_name(snapshot(events, at_seq=alloc.seq - 1))["builder"]
+    assert before.budget_usd == pytest.approx(0.15)
+    end = _by_name(snapshot(events))["builder"]
+    assert end.id == alloc.target_id
+    assert abs(end.budget_usd - 0.12) < EPS
+
+
+def test_budget_allocated_rule() -> None:
+    log = _company()
+    log.add("budget.allocated", "system", B, name="b", old=0.2, new=0.05, reason="carve")
+    log.add("budget.allocated", "system", "stranger", old=1.0, new=2.0, reason="x")
+    snap = log.snap()
+    assert snap.agents[B].budget_usd == 0.05
+    assert snap.agents[A].budget_usd == 0.5
+    assert set(snap.agents) == {A, B}
+
+
+def test_agent_reparented_rule() -> None:
+    log = _company()
+    c = "agentC"
+    log.add("agent.hired", B, c, name="c", role="intern", team="engineering",
+            parent_id=B, reports_to=B, budget_usd=0.05, protected=False)
+    log.add("agent.retired", A, B, reason="done")
+    log.add("agent.reparented", "system", c, name="c", old_parent_id=B, new_parent_id=A,
+            reports_to=A, reason="manager retired")
+    log.add("agent.reparented", "system", "stranger", new_parent_id=A, reports_to=A)
+    snap = log.snap()
+    assert snap.agents[c].parent_id == A and snap.agents[c].reports_to == A
+    assert set(snap.agents) == {A, B, c}
+    log.add("agent.reparented", "system", c, new_parent_id=None, reports_to="owner")
+    snap = log.snap()
+    assert snap.agents[c].parent_id is None and snap.agents[c].reports_to == "owner"
+
+
 def test_memo_rules() -> None:
     log = _company()
     log.add("memo.sent", A, B, memo_id="m1", kind="task", subject="s", body="b",
@@ -478,7 +515,7 @@ def test_unhandled_types_only_bump_counters() -> None:
     log = _company()
     before = log.snap()
     log.add("hr.report", "hr", "owner", superstep=1)
-    log.add("budget.allocated", "system", B, budget_usd=9.0)
+    log.add("budget.warning", "system", B, fraction=0.8)
     after = log.snap()
     assert after.event_count == before.event_count + 2
     assert after.last_seq == before.last_seq + 2

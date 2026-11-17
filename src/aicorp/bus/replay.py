@@ -215,6 +215,22 @@ def _agent_status(status: Literal["active", "idle", "retired"]) -> _Handler:
     return handler
 
 
+def _budget_allocated(snap: CompanySnapshot, event: Event, seq: int,
+                      p: dict[str, Any]) -> None:
+    agent = snap.agents.get(event.target_id or "")
+    if agent is not None:
+        agent.budget_usd = _num(p.get("new"))
+
+
+def _agent_reparented(snap: CompanySnapshot, event: Event, seq: int,
+                      p: dict[str, Any]) -> None:
+    agent = snap.agents.get(event.target_id or "")
+    if agent is not None:
+        parent = p.get("new_parent_id")
+        agent.parent_id = None if parent is None else str(parent)
+        agent.reports_to = _text(p, "reports_to")
+
+
 def _budget_charged(snap: CompanySnapshot, event: Event, seq: int,
                     p: dict[str, Any]) -> None:
     usd = _num(p.get("usd"))
@@ -325,6 +341,8 @@ _HANDLERS: dict[EventType, _Handler] = {
     EventType.AGENT_REACTIVATED: _agent_status("active"),
     EventType.AGENT_RETIRED: _agent_status("retired"),
     EventType.BUDGET_CHARGED: _budget_charged,
+    EventType.BUDGET_ALLOCATED: _budget_allocated,
+    EventType.AGENT_REPARENTED: _agent_reparented,
     EventType.LLM_CALL: _active,
     EventType.TOOL_CALL: _active,
     EventType.TOOL_DENIED: _tool_denied,
