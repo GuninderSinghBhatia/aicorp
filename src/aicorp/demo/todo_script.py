@@ -247,6 +247,44 @@ def test_cli_end_to_end(tmp_path):
     assert run("list") == "1. [x] ship it\n"
 '''
 
+# The independent tester's acceptance suite, written from the frozen spec right after
+# approval (tester@prepare). Two files, so the visible and the hidden subset each get one.
+ACCEPTANCE_TESTS = {
+    "test_todo_store.py": r"""import json
+
+import todo
+
+
+def test_add_and_load(tmp_path):
+    path = tmp_path / "t.json"
+    assert todo.add(path, "a")["id"] == 1
+    assert todo.add(path, "b")["id"] == 2
+    assert [t["text"] for t in todo.load(path)] == ["a", "b"]
+
+
+def test_mark_done_persists(tmp_path):
+    path = tmp_path / "t.json"
+    todo.add(path, "x")
+    todo.mark_done(path, 1)
+    assert json.loads(path.read_text(encoding="utf-8"))[0]["done"] is True
+""",
+    "test_todo_cli.py": r"""import todo
+
+
+def test_cli_add_done_list(tmp_path, capsys):
+    path = str(tmp_path / "t.json")
+    assert todo.main(["--file", path, "add", "ship", "it"]) == 0
+    assert todo.main(["--file", path, "done", "1"]) == 0
+    capsys.readouterr()
+    assert todo.main(["--file", path, "list"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["1. [x] ship it"]
+
+
+def test_cli_unknown_id_exits_1(tmp_path):
+    assert todo.main(["--file", str(tmp_path / "t.json"), "done", "9"]) == 1
+""",
+}
+
 ROLE_PROMPTS = {
     "planner": "You are the planner. Turn the CEO's brief into SPEC.md, then hand a task "
     "memo to the builder.",
@@ -335,5 +373,7 @@ def build_demo_llm(*, skip_planning: bool = False) -> FakeLLM:
     tester: list[ScriptItem] = [
         tool_call("submit_review", {"passed": True, "failures": []}),
     ]
-    llm = FakeLLM({"ceo": ceo, "planner": planner, "builder": builder, "tester": tester})
+    llm = FakeLLM({"ceo": ceo, "planner": planner, "builder": builder, "tester": tester,
+                   "tester@prepare": [tool_call("write_acceptance_tests",
+                                                {"files": dict(ACCEPTANCE_TESTS)})]})
     return add_meeting_voices(llm, ["ceo", "planner", "builder"])

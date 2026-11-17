@@ -278,6 +278,38 @@ def test_short_url_and_encoding():
     assert encode(0) == "000000" and encode(61) == "00000Z" and encode(62) == "000010"
 '''
 
+# The independent tester's acceptance suite (tester@prepare), written from the frozen spec.
+# Two files, so the visible and the hidden subset each get one.
+ACCEPTANCE_TESTS = {
+    "test_shortener_codes.py": r"""import shortener
+
+
+def test_round_trip():
+    s = shortener.URLShortener()
+    code = s.shorten("https://example.com/x")
+    assert s.resolve(code) == "https://example.com/x"
+
+
+def test_duplicate_url_same_code():
+    s = shortener.URLShortener()
+    assert s.shorten("https://example.com/") == s.shorten("https://example.com/")
+""",
+    "test_shortener_errors.py": r"""import pytest
+
+import shortener
+
+
+def test_invalid_url_rejected():
+    with pytest.raises(shortener.InvalidURL):
+        shortener.URLShortener().shorten("not a url")
+
+
+def test_unknown_code_rejected():
+    with pytest.raises(shortener.UnknownCode):
+        shortener.URLShortener().resolve("zzzzzz")
+""",
+}
+
 ROLE_PROMPTS = {
     "planner": "You are the planner and the author of SPEC.md. Turn the CEO's brief into "
     "SPEC.md, hand the builder a task memo, and answer spec_gap memos in their thread.",
@@ -673,5 +705,7 @@ def build_v2_demo_llm(*, skip_planning: bool = False, turns: int = 60,
         for name, brain in brains.items()
     }
     scripts["tester"] = [tool_call("submit_review", {"passed": True, "failures": []})]
+    scripts["tester@prepare"] = [tool_call("write_acceptance_tests",
+                                           {"files": dict(ACCEPTANCE_TESTS)})]
     llm = V2DemoLLM(scripts, review_usage=review_usage)
     return add_meeting_voices(llm, list(brains))  # type: ignore[return-value]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from typing import Any
 
 import pytest
@@ -190,7 +192,19 @@ def _tester_co(settings: Settings, *items: Any, files: dict[str, str] | None = N
     co = Company(settings, FakeLLM({"tester": list(items)}))
     for path, content in (files or {"tests/test_ok.py": PASSING_TEST}).items():
         co.ws.write_text(path, content)
+    _record_acceptance_suite(co)
     return co
+
+
+def _record_acceptance_suite(co: Company) -> None:
+    """A code verdict needs the tester's acceptance suite (V3 fix): record a passing visible
+    one the way prepare_tests would, without an extra LLM call."""
+    rel = "acceptance_tests/test_acceptance_ok.py"
+    co.ws.write_text(rel, PASSING_TEST)
+    sha = hashlib.sha256((co.ws.root / rel).read_bytes()).hexdigest()
+    co.store.events.emit(co.run.id, EventType.TEST_PREPARED, co.tester.id, payload={
+        "kind": "code", "visible": [rel], "hidden_count": 0, "rejected": 0,
+        "visible_sha256": {rel: sha}, "domain": "code"})
 
 
 def _verdict_event(co: Company) -> Verdict:

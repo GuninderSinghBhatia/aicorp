@@ -15,16 +15,41 @@ Team code must not be able to fake a green run, so pytest always gets:
                           commands start in the workspace root)
 and a run only counts as passed when exit_code == 0 AND the pytest summary line is
 present AND it reports at least one passed test (TestRunResult.ok).
+
+V3 fix (verdict integrity): `run_tests(..., isolated=True)` is what the tester and the eval
+hidden suites use. Team files must not be able to replace pytest or hook it:
+- `python -m pytest` puts the cwd FIRST on sys.path, so a workspace pytest.py would run
+  instead of pytest. An isolated run is `python -I -B -X utf8 <bootstrap> <pytest args>`
+  (-I: no cwd / script dir on sys.path, PYTHON* env and user site ignored; -B: no .pyc
+  writes; -X utf8 because -I also ignores PYTHONIOENCODING). The bootstrap lives in the
+  tools dir next to the empty ini (the read-only "pytest_ini" mount in a sandbox): it drops
+  every PYTEST_* variable (PYTEST_ADDOPTS, PYTEST_PLUGINS), disables plugin autoload,
+  imports the REAL pytest and only then APPENDS the workspace (cwd) to sys.path, so team
+  code is importable but cannot shadow the stdlib or installed packages. Plus
+  --disable-plugin-autoload and the --noconftest / -c ini / --rootdir flags above.
+- A JUnit XML report is a second, independent signal (IsolatedTestRunResult.verdict_ok:
+  exit 0 + pytest summary AND JUnit tests > 0, failures + errors == 0, not all skipped).
+  Subprocess sandbox: the report goes to a private host temp dir, read after the run.
+  Any other sandbox (docker: the workspace may be mounted read-only, /tmp is a private
+  tmpfs): the report goes to /tmp/aicorp-junit-<nonce>.xml and a SEPARATE clean
+  interpreter (python -I + the summariser from the tools dir) prints one line
+  `AICORP-JUNIT <nonce> tests=.. failures=.. errors=.. skipped=..` after pytest exits.
+  Residual risk: team code imported by the tests runs inside the pytest process and could
+  still rewrite the report; the cross-check defeats faked exit codes and summary lines,
+  not a determined in-process attacker (full isolation = DockerSandbox + V5 hardening).
 """
 
 from __future__ import annotations
 
 import os
 import re
+import secrets
 import shlex
+import shutil
 import subprocess
 import tempfile
 import threading
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,15 +125,148 @@ def parse_pytest_summary(output: str) -> dict[str, int] | None:
     return counts
 
 
+@dataclass(frozen=True)
+class IsolatedTestRunResult(TestRunResult):
+    """TestRunResult plus the JUnit XML counts (run_tests(..., isolated=True)). The exit
+    code and the JUnit report must agree: use .verdict_ok."""
+
+    __test__ = False
+
+    junit_found: bool = False
+    junit_tests: int = 0
+    junit_failures: int = 0
+    junit_errors: int = 0
+    junit_skipped: int = 0
+
+    @property
+    def junit_ok(self) -> bool:
+        return (self.junit_found and self.junit_tests > 0 and self.junit_failures == 0
+                and self.junit_errors == 0 and self.junit_tests > self.junit_skipped)
+
+    @property
+    def disagree(self) -> bool:
+        """Exit code and JUnit report tell different stories (a sign of tampering)."""
+        return (self.exit_code == 0) != self.junit_ok
+
+    @property
+    def verdict_ok(self) -> bool:
+        """exit 0 + a pytest summary with >= 1 pass AND JUnit tests > 0, no failures or
+        errors. When exit code and JUnit disagree, this is False."""
+        return self.ok and self.junit_ok and not self.disagree
+
+    def counts_line(self) -> str:
+        junit = (f"junit: {self.junit_tests} tests, {self.junit_failures} failures, "
+                 f"{self.junit_errors} errors" if self.junit_found else "junit: no report")
+        return f"{super().counts_line()}; {junit}"
+
+
+JunitCounts = tuple[int, int, int, int]  # tests, failures, errors, skipped
+
+
+def parse_junit_counts(path: Path) -> JunitCounts | None:
+    """(tests, failures, errors, skipped) summed over every <testsuite> in a JUnit XML
+    file, or None when it is missing or not JUnit XML."""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    if not suites:
+        return None
+    try:
+        t, f, e, s = (sum(int(x.get(k, "0")) for x in suites)
+                      for k in ("tests", "failures", "errors", "skipped"))
+    except ValueError:
+        return None
+    return t, f, e, s
+
+
+JUNIT_MARK = "AICORP-JUNIT"
+
+
+def parse_junit_summary_line(output: str, nonce: str) -> JunitCounts | None:
+    """Counts from the LAST summariser line carrying this run's nonce, else None."""
+    pat = re.compile(rf"^{JUNIT_MARK} {re.escape(nonce)} tests=(\d+) failures=(\d+) "
+                     r"errors=(\d+) skipped=(\d+)[ \t]*$", re.MULTILINE)
+    found = pat.findall(output)
+    if not found:
+        return None
+    t, f, e, s = (int(g) for g in found[-1])
+    return t, f, e, s
+
+
+BOOTSTRAP_NAME = "aicorp_pytest.py"
+JUNIT_SUMMARY_NAME = "aicorp_junit.py"
+SAFE_PYTHON = "python -I -B -X utf8"
+
+_BOOTSTRAP_SRC = '''"""aicorp tester bootstrap (generated). Runs the REAL pytest; the workspace (cwd)
+is APPENDED to sys.path only after pytest is imported, so team modules cannot shadow
+pytest, its plugins or the stdlib."""
+import os
+import sys
+
+for _k in [k for k in os.environ if k.upper().startswith("PYTEST_")]:
+    del os.environ[_k]
+os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+import pytest  # noqa: E402
+
+sys.path.append(os.getcwd())
+sys.exit(int(pytest.main(sys.argv[1:])))
+'''
+
+_SUMMARY_SRC = '''"""aicorp JUnit summariser (generated). Runs in a clean interpreter after pytest."""
+import sys
+import xml.etree.ElementTree as ET
+
+path, nonce = sys.argv[1], sys.argv[2]
+try:
+    root = ET.parse(path).getroot()
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    if not suites:
+        raise ValueError("no testsuite")
+    n = [sum(int(s.get(k, "0")) for s in suites)
+         for k in ("tests", "failures", "errors", "skipped")]
+except Exception:
+    print("\\nAICORP-JUNIT " + nonce + " missing")
+else:
+    print("\\nAICORP-JUNIT %s tests=%d failures=%d errors=%d skipped=%d" % (nonce, *n))
+'''
+
+_TOOL_FILES = {"pytest.ini": "[pytest]\n", BOOTSTRAP_NAME: _BOOTSTRAP_SRC,
+               JUNIT_SUMMARY_NAME: _SUMMARY_SRC}
+
+
 def isolated_ini() -> Path:
-    """An empty pytest.ini in a private temp dir (outside every workspace), created once."""
+    """An empty pytest.ini in a private temp dir (outside every workspace), created once.
+    The same dir holds the isolated-run bootstrap and the JUnit summariser; each call
+    rewrites any of the three files whose content changed (cheap tamper repair: in
+    subprocess mode team commands can write anywhere on the host)."""
     global _INI_PATH
     with _INI_LOCK:
         if _INI_PATH is None or not _INI_PATH.is_file():
-            ini = Path(tempfile.mkdtemp(prefix="aicorp-pytest-")) / "pytest.ini"
-            ini.write_text("[pytest]\n", encoding="utf-8")
-            _INI_PATH = ini
+            _INI_PATH = Path(tempfile.mkdtemp(prefix="aicorp-pytest-")) / "pytest.ini"
+        for name, content in _TOOL_FILES.items():
+            f = _INI_PATH.parent / name
+            try:
+                same = f.read_text(encoding="utf-8") == content
+            except OSError:
+                same = False
+            if not same:
+                f.write_text(content, encoding="utf-8", newline="\n")
         return _INI_PATH
+
+
+_PYTEST_PREFIX = re.compile(
+    r"^\s*(?:(?:python3?|py)\s+-m\s+pytest|pytest|py\.test)(?=\s|$)")
+
+
+def isolate_pytest_command(test_command: str, bootstrap: str) -> str:
+    """Replace a leading `python -m pytest` / `pytest` with the safe interpreter and the
+    bootstrap. Other commands come back unchanged (they still need a JUnit report)."""
+    m = _PYTEST_PREFIX.match(test_command)
+    if m is None:
+        return test_command.strip()
+    return f"{SAFE_PYTHON} {_quote(bootstrap)}{test_command[m.end():]}".strip()
 
 
 def _quote(arg: str) -> str:
@@ -140,6 +298,7 @@ def build_test_command(
     ini: str | None = None,
     rootdir: str | None = None,
     mounted_target: str = "",
+    extra_flags: list[str] | None = None,
 ) -> str:
     """test_command + the isolation flags + the validated target.
 
@@ -152,6 +311,7 @@ def build_test_command(
         flags += ["-p", "no:cacheprovider"]
     flags += ["-c", _quote(ini or str(isolated_ini())),
               "--rootdir", _quote(rootdir or str(Path(ws.root).resolve()))]
+    flags += list(extra_flags or [])
     cmd = f"{cmd} {' '.join(flags)}"
     tgt = validate_target(ws, target)
     if tgt:
@@ -194,13 +354,30 @@ def run_tests(
     sandbox: Any = None,
     ro_mounts: dict[str, Path] | None = None,
     mounted_target: str = "",
+    isolated: bool = False,
+    import_mode: str | None = None,
 ) -> TestRunResult:
     """V3: pass `sandbox` (workspace.sandbox.Sandbox) to run inside the run's sandbox;
-    None keeps the plain subprocess runner (unit tests, eval hidden suites).
+    None keeps the plain subprocess runner (unit tests).
 
     With a sandbox, the empty pytest ini travels as the read-only mount "pytest_ini" (plus
     the caller's ro_mounts), and mounted_target names one of the caller's ro_mounts whose
-    directory is run as an extra test target, by path sandbox.mount_path(name)."""
+    directory is run as an extra test target, by path sandbox.mount_path(name).
+
+    isolated=True (the tester, eval hidden suites; see the module docstring): safe
+    interpreter + bootstrap, plugin autoload off, a JUnit report cross-check; returns an
+    IsolatedTestRunResult (use .verdict_ok). Without a sandbox it runs in a
+    SubprocessSandbox of the workspace. import_mode (e.g. "importlib") is passed to
+    pytest as --import-mode for suites whose files must not touch sys.path."""
+    if isolated:
+        if sandbox is None:
+            from aicorp.workspace.sandbox import SubprocessSandbox
+
+            sandbox = SubprocessSandbox(Path(ws.root))
+        return _run_isolated(ws, test_command, target, sandbox=sandbox, timeout_s=timeout_s,
+                             output_cap=output_cap, should_stop=should_stop,
+                             ro_mounts=ro_mounts, mounted_target=mounted_target,
+                             import_mode=import_mode)
     if sandbox is not None:
         ini = isolated_ini()
         mounts = {**(ro_mounts or {}), INI_MOUNT: ini.parent}
@@ -231,6 +408,70 @@ def run_tests(
         errors=c.get("errors", 0),
         skipped=c.get("skipped", 0),
         summary_found=counts is not None,
+    )
+
+
+_IMPORT_MODES = ("prepend", "append", "importlib")
+
+
+def _run_isolated(ws: Workspace, test_command: str, target: str, *, sandbox: Any,
+                  timeout_s: float, output_cap: int,
+                  should_stop: Callable[[], bool] | None,
+                  ro_mounts: dict[str, Path] | None, mounted_target: str,
+                  import_mode: str | None) -> IsolatedTestRunResult:
+    ini = isolated_ini()
+    tools = ini.parent
+    mounts = {**(ro_mounts or {}), INI_MOUNT: tools}
+    tools_path = sandbox_mount_path(sandbox, INI_MOUNT, tools)
+    extra = ""
+    if mounted_target:
+        if mounted_target not in mounts or mounted_target == INI_MOUNT:
+            raise ValueError(f"mounted_target {mounted_target!r} is not a caller ro_mount")
+        extra = sandbox_mount_path(sandbox, mounted_target, mounts[mounted_target])
+    nonce = secrets.token_hex(12)
+    on_host = getattr(sandbox, "kind", "") == "subprocess"
+    report_dir: Path | None = None
+    if on_host:
+        report_dir = Path(tempfile.mkdtemp(prefix="aicorp-junit-"))
+        junit = str(report_dir / f"{nonce}.xml")
+    else:
+        junit = f"/tmp/aicorp-junit-{nonce}.xml"
+    flags = ["--disable-plugin-autoload", f"--junitxml={_quote(junit)}"]
+    if import_mode:
+        if import_mode not in _IMPORT_MODES:
+            raise ValueError(f"invalid import_mode {import_mode!r}")
+        flags.append(f"--import-mode={import_mode}")
+    base = isolate_pytest_command(test_command, join_mount(tools_path, BOOTSTRAP_NAME))
+    cmd = build_test_command(ws, base, target, ini=join_mount(tools_path, ini.name),
+                             rootdir=".", mounted_target=extra, extra_flags=flags)
+    if not on_host:
+        # POSIX sh inside the container: keep pytest's exit code, then summarise the
+        # report in a clean interpreter that never imports team code.
+        summary = join_mount(tools_path, JUNIT_SUMMARY_NAME)
+        cmd = (f"{cmd}; aicorp_rc=$?; {SAFE_PYTHON} {_quote(summary)} {_quote(junit)} "
+               f"{nonce}; exit $aicorp_rc")
+    try:
+        res = sandbox.run(cmd, timeout_s=timeout_s, output_cap=output_cap,
+                          should_stop=should_stop, ro_mounts=mounts)
+        if report_dir is not None:
+            jc = parse_junit_counts(report_dir / f"{nonce}.xml")
+        else:
+            jc = parse_junit_summary_line(res.output, nonce)
+    finally:
+        if report_dir is not None:
+            shutil.rmtree(report_dir, ignore_errors=True)
+    output = re.sub(rf"\n?^{JUNIT_MARK} {nonce} .*$", "", res.output, flags=re.MULTILINE)
+    stopped = res.timed_out or res.killed
+    counts = parse_pytest_summary(output) if not stopped else None
+    c = counts or {}
+    j = (jc if jc is not None and not stopped else None)
+    return IsolatedTestRunResult(
+        exit_code=res.exit_code, output=output, timed_out=res.timed_out, killed=res.killed,
+        passed=c.get("passed", 0), failed=c.get("failed", 0), errors=c.get("errors", 0),
+        skipped=c.get("skipped", 0), summary_found=counts is not None,
+        junit_found=j is not None,
+        junit_tests=j[0] if j else 0, junit_failures=j[1] if j else 0,
+        junit_errors=j[2] if j else 0, junit_skipped=j[3] if j else 0,
     )
 
 
