@@ -7,22 +7,207 @@ aicorp.api.voice.router (stream S3) and serves src/aicorp/ui as static files at 
 
 from __future__ import annotations
 
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from fastapi import FastAPI, Header, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from aicorp.api.contracts import Busy, WrongState
+from aicorp.api.schemas import (
+    ActionAccepted,
+    ApproveRequest,
+    KillRequest,
+    RunSummary,
+    SayRequest,
+    StartRunRequest,
+)
+from aicorp.errors import AicorpError, NotFound
+from aicorp.models.events import Event
 
 if TYPE_CHECKING:
-    from fastapi import FastAPI
-
     from aicorp.api.contracts import RunController
+    from aicorp.bus.contracts import Store
     from aicorp.config import Settings
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 SSE_PING_S = 15.0
 
+TERMINAL_STATUSES = ("finished", "failed", "halted")
 
-def create_app(settings: "Settings", *, fake: bool = False, demo: str | None = None,
-               controller: "RunController | None" = None,
-               poll_interval_s: float = 0.25) -> "FastAPI":
+
+def sse_frame(event: str, data: str, event_id: int | None = None) -> str:
+    """One SSE message (docs/event-stream.md 1): optional id, event name, one data line."""
+    head = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{head}event: {event}\ndata: {data}\n\n"
+
+
+def event_json(event: Event) -> dict[str, Any]:
+    return event.model_dump(mode="json")
+
+
+def _resume_seq(after_seq: int, last_event_id: str | None) -> int:
+    """Last-Event-ID (sent by a reconnecting EventSource) wins over after_seq."""
+    if last_event_id:
+        try:
+            return max(0, int(last_event_id.strip()))
+        except ValueError:
+            pass
+    return max(0, after_seq)
+
+
+async def event_stream(store: Store, run_id: str, after_seq: int,
+                       poll_interval_s: float,
+                       busy: Callable[[str], bool] | None = None) -> AsyncIterator[str]:
+    """Yield SSE frames for the run's events after after_seq, in seq order; ping while idle;
+    `end` once the run is over and its terminal event (run.finished / run.failed) has been
+    sent. A few events (e.g. the final hr.report) follow the terminal event while the
+    action finishes, so the stream keeps draining until busy(run_id) is False and a poll
+    comes back empty. DB reads run in a worker thread so the event loop never blocks."""
+    last = after_seq
+    last_sent = time.monotonic()
+    while True:
+        batch = await asyncio.to_thread(store.events.query, run_id, after_seq=last)
+        for event in batch:
+            last = event.seq or last
+            yield sse_frame(str(event.type), json.dumps(event_json(event)), last)
+        if batch:
+            last_sent = time.monotonic()
+            continue  # drain everything already written before deciding to end
+        run = await asyncio.to_thread(store.get_run, run_id)
+        if run.status in TERMINAL_STATUSES and not (busy is not None and busy(run_id)):
+            # The action is over, so nothing else is coming; one last drain closes the race
+            # between the empty poll above and the action's final writes.
+            rest = await asyncio.to_thread(store.events.query, run_id, after_seq=last)
+            if not rest:
+                yield sse_frame("end", json.dumps({"status": run.status}))
+                return
+            continue
+        if time.monotonic() - last_sent >= SSE_PING_S:
+            yield sse_frame("ping", "{}")
+            last_sent = time.monotonic()
+        await asyncio.sleep(poll_interval_s)
+
+
+def create_app(settings: Settings, *, fake: bool = False, demo: str | None = None,
+               controller: RunController | None = None,
+               poll_interval_s: float = 0.25) -> FastAPI:
     """controller=None builds the default api.runner.ThreadRunController(settings, fake=,
     demo=). poll_interval_s: how often the SSE stream polls the event log."""
-    raise NotImplementedError
+    from aicorp.api import voice
+    from aicorp.cli import offline_services
+
+    if controller is None:
+        from aicorp.api.runner import ThreadRunController
+
+        controller = ThreadRunController(settings, fake=fake, demo=demo)
+    ctl: RunController = controller
+    # Reads (events, org, memos, stream) never need an LLM client.
+    store = getattr(ctl, "services", None)
+    store = store.store if store is not None else offline_services(settings).store
+
+    app = FastAPI(title="AI Corporation", version="4")
+    app.state.controller = ctl
+    app.state.store = store
+    app.state.settings = settings
+
+    @app.exception_handler(NotFound)
+    async def _not_found(_: Request, exc: NotFound) -> JSONResponse:
+        return JSONResponse({"detail": str(exc) or "not found"}, status_code=404)
+
+    @app.exception_handler(Busy)
+    async def _busy(_: Request, exc: Busy) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(WrongState)
+    async def _wrong_state(_: Request, exc: WrongState) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(AicorpError)
+    async def _aicorp_error(_: Request, exc: AicorpError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=500)
+
+    def _known(run_id: str) -> None:
+        store.get_run(run_id)  # NotFound -> 404
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, "fake": fake, "demo": (demo or "todo") if fake else None}
+
+    @app.get("/api/runs", response_model=list[RunSummary])
+    def list_runs() -> list[RunSummary]:
+        return ctl.summaries()
+
+    @app.post("/api/runs", status_code=202, response_model=ActionAccepted)
+    def start_run(req: StartRunRequest) -> ActionAccepted:
+        return ActionAccepted(run_id=ctl.start(req), action="start")
+
+    @app.get("/api/runs/{run_id}", response_model=RunSummary)
+    def get_run(run_id: str) -> RunSummary:
+        return ctl.summary(run_id)
+
+    @app.get("/api/runs/{run_id}/events")
+    def get_events(run_id: str, after_seq: int = Query(0, ge=0),
+                   limit: int = Query(5000, ge=1, le=50000)) -> list[dict[str, Any]]:
+        _known(run_id)
+        return [event_json(e) for e in store.events.query(run_id, after_seq=after_seq,
+                                                          limit=limit)]
+
+    @app.get("/api/runs/{run_id}/stream")
+    def stream(run_id: str, after_seq: int = Query(0, ge=0),
+               last_event_id: str | None = Header(None)) -> StreamingResponse:
+        _known(run_id)
+        start = _resume_seq(after_seq, last_event_id)
+        return StreamingResponse(
+            event_stream(store, run_id, start, poll_interval_s, busy=ctl.busy),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/runs/{run_id}/org")
+    def get_org(run_id: str) -> list[dict[str, Any]]:
+        _known(run_id)
+        return [a.model_dump(mode="json") for a in store.list_agents(run_id)]
+
+    @app.get("/api/runs/{run_id}/memos")
+    def get_memos(run_id: str) -> list[dict[str, Any]]:
+        _known(run_id)
+        return [m.model_dump(mode="json") for m in store.list_memos(run_id)]
+
+    @app.get("/api/runs/{run_id}/snapshot")
+    def get_snapshot(run_id: str, at_seq: int | None = Query(None, ge=0)) -> Any:
+        from aicorp.bus import replay
+
+        _known(run_id)
+        try:
+            snap = replay.snapshot(store.events.query(run_id), at_seq=at_seq)
+        except NotImplementedError:
+            return JSONResponse({"detail": "snapshot is not implemented yet"},
+                                status_code=501)
+        return snap.model_dump(mode="json")
+
+    @app.post("/api/runs/{run_id}/approve", status_code=202, response_model=ActionAccepted)
+    def approve(run_id: str, req: ApproveRequest | None = None) -> ActionAccepted:
+        ctl.approve(run_id, req or ApproveRequest())
+        return ActionAccepted(run_id=run_id, action="approve")
+
+    @app.post("/api/runs/{run_id}/say", status_code=202, response_model=ActionAccepted)
+    def say(run_id: str, req: SayRequest) -> ActionAccepted:
+        ctl.say(run_id, req)
+        return ActionAccepted(run_id=run_id, action="say")
+
+    @app.post("/api/runs/{run_id}/kill", status_code=200, response_model=ActionAccepted)
+    def kill(run_id: str, req: KillRequest | None = None) -> ActionAccepted:
+        ctl.kill(run_id, (req or KillRequest()).reason)
+        return ActionAccepted(run_id=run_id, action="kill")
+
+    app.include_router(voice.router)
+    # Static UI last, so it never shadows an /api route.
+    if UI_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
+    return app
