@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.0] V3 meetings, tester hardening, second domain (2026-11-17)
+
+### Added
+- Meetings: agenda, participants, round-robin, max_rounds, a human seat via `interrupt()` after each round (`aicorp say "<words>" | --skip`), `meeting.decision` event and decision memo to the CEO; triggers after planning, after the first working build and before delivery (`AICORP_MEETINGS`).
+- Tester: acceptance tests written from the frozen spec right after approval, a hidden subset kept outside every workspace, build and lint checks, LLM review only after deterministic checks, retry limit; rubric tester for non-code output (rubric shown at approval).
+- Content studio template (script writer, video editor, social manager) and `--template auto`: the CEO selects the template from the prompt (`org.template_selected`).
+- Sandbox: every command goes through `Sandbox`; Docker per run with no network and CPU/memory limits (`AICORP_SANDBOX=docker|subprocess|auto`), subprocess runner kept as the dev fallback.
+- `aicorp run --fake --demo content`: the same engine designs a content company.
+
+### Fixed (from the V3 review)
+- Team code could fake a green verdict: the tester and eval hidden suites now run pytest via `python -I` and a bootstrap that imports the real pytest first, with plugin autoload off and a JUnit report that must agree with the exit code; build and lint also use `python -I`.
+- A code verdict passed with no acceptance suite; it now fails closed, and a failed preparation is recorded as `test.prepared` with an error.
+- The tester re-read the template at verdict time; the domain is now frozen in `test.prepared` at approval.
+- Team background processes could change the workspace during testing: the tester stops the run's sandbox first and checks the kill switch before each command.
+- Eval hidden tests ran on the host; they now run in the run's sandbox from a read-only mount.
+- Host git ran inside an agent-writable `.git`: the git dir now lives at `<home>/git/<run_id>` with hooks, fsmonitor, submodules and system/global config disabled and a minimal environment.
+- Containers that mount the hidden tests now mount the workspace read-only, so team code cannot copy them out.
+- A before-delivery meeting decision was ignored: the CEO reads it before the tester runs, and follow-up work puts delivery on hold once.
+
 ## [0.2.0] V2 living org (2026-11-16)
 
 ### Added

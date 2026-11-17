@@ -85,3 +85,13 @@ builder's calls: choices the docs left open.
 - builder's call: the tester takes its prompt from the run's template (`content_studio`'s rubric scorer for content runs). The CEO keeps the code_company base prompt, because it exists before `--template auto` picks a template; the domain still reaches it through the planning messages.
 - builder's call: a workspace commit includes only what `git add -A` staged. Agents write in parallel, so a file written after `add` waits for the next commit instead of failing this one.
 - builder's call: `SubprocessSandbox.mount_path` stays as is; `test_runner.sandbox_mount_path` falls back to the host dir for subprocess sandboxes (dev only).
+
+## V3, Phase 4 (review fixes)
+
+- builder's call: a code verdict with no tester-written acceptance suite fails (fail closed). The scripted demo companies script `tester@prepare` with a two-file suite, so both the visible and the hidden subset get one file.
+- builder's call: the run's domain is frozen in the `test.prepared` event; no `test.prepared` means "code".
+- builder's call: isolated pytest runs use a generated bootstrap (`python -I`, real pytest imported before the workspace is appended to sys.path) and a JUnit cross-check. Residual risk: team code imported by the tests runs in the pytest process and could still rewrite the report; Docker plus V5 hardening is the real boundary.
+- builder's call: the host git dir lives at `<home>/git/<run_id>` (never mounted); legacy in-tree `.git` dirs are migrated on open.
+- builder's call: after a before-delivery meeting where the CEO assigns more work, delivery is put on hold once per run (bounded), then the tester runs.
+- builder's call: `test.verdict` and `test.prepared` carry `hidden_isolated` (true only under Docker); in subprocess mode the hidden dir is a plain host path.
+

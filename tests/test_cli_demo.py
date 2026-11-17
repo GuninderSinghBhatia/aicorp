@@ -64,7 +64,11 @@ def test_scripts_use_frozen_tool_args_and_end_turns_with_text() -> None:
     main = _main_scripts(llm)
     assert set(main) == {"ceo", "planner", "builder", "tester"}
     # V3: meeting speech is scripted under side identities, never in the main scripts
-    assert set(llm.scripts) - set(main) == {"ceo@meeting", "planner@meeting", "builder@meeting"}
+    # and the tester's acceptance suite under tester@prepare (V3 fix: a code verdict needs one)
+    assert set(llm.scripts) - set(main) == {"ceo@meeting", "planner@meeting", "builder@meeting",
+                                            "tester@prepare"}
+    prep = _calls(llm.scripts["tester@prepare"][0])[0]
+    assert prep["name"] == "write_acceptance_tests" and len(prep["args"]["files"]) == 2
     for name, items in main.items():
         for item in items:
             for call in _calls(item):
