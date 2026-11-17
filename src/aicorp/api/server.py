@@ -17,5 +17,30 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
 
+def server_url(host: str, port: int) -> str:
+    shown = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    if ":" in shown and not shown.startswith("["):
+        shown = f"[{shown}]"  # IPv6 literal
+    return f"http://{shown}:{port}/"
+
+
 def cli_serve(args: argparse.Namespace, settings: Settings) -> int:
-    raise NotImplementedError
+    import uvicorn
+
+    from aicorp.api.app import create_app
+
+    host = getattr(args, "host", None) or DEFAULT_HOST
+    port = int(getattr(args, "port", None) or DEFAULT_PORT)
+    fake = bool(getattr(args, "fake", False))
+    demo = getattr(args, "demo", None) if fake else None
+    app = create_app(settings, fake=fake, demo=demo)
+    mode = f" (fake LLM, demo: {demo or 'todo'})" if fake else ""
+    print(f"AI Corporation office: {server_url(host, port)}{mode}", flush=True)
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"warning: listening on {host}; V4 has no authentication.", flush=True)
+    print("Press Ctrl+C to stop.", flush=True)
+    try:
+        uvicorn.run(app, host=host, port=port, log_level="warning")
+    except KeyboardInterrupt:
+        pass
+    return 0
