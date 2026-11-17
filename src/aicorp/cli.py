@@ -37,6 +37,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
+from aicorp.api.schemas import MAX_BUDGET_USD
 from aicorp.config import FAKE_MODEL, Settings
 from aicorp.demo import DEMOS
 from aicorp.errors import AicorpError, NotFound
@@ -241,8 +242,9 @@ def _remove_handlers(handlers: list[logging.Handler]) -> None:
 
 
 def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
-    if args.budget is not None and args.budget <= 0:
-        _err("--budget must be a positive number of US dollars")
+    if args.budget is not None and not (0 < args.budget <= MAX_BUDGET_USD):
+        # Also rejects inf / nan, which would switch the company cap off.
+        _err(f"--budget must be a positive number of US dollars, at most {MAX_BUDGET_USD:g}")
         return EXIT_USAGE
     company = Company(_services(settings, fake=args.fake, skip_planning=False,
                                 demo=args.demo))

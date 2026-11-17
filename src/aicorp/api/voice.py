@@ -2,8 +2,9 @@
 GET /api/voice/config -> schemas.VoiceConfig.
 
 Builder's call (V4 Phase 0): speech runs in the browser (Web Speech API: SpeechRecognition
-for the owner's push-to-talk, speechSynthesis for agents' meeting lines). The server never
-receives audio and needs no speech API key; recognised text is sent with
+for the owner's push-to-talk, speechSynthesis for agents' meeting lines). The aicorp server
+never receives audio and needs no speech API key (but the browser's recogniser may not be
+local: Chrome and Edge send microphone audio to the vendor's cloud speech service); recognised text is sent with
 POST /api/runs/{id}/say {"text": ..., "source": "voice"}.
 
 Config comes from the environment: AICORP_VOICE_STT / AICORP_VOICE_TTS ("browser" or

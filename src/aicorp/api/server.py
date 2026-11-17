@@ -33,7 +33,9 @@ def cli_serve(args: argparse.Namespace, settings: Settings) -> int:
     port = int(getattr(args, "port", None) or DEFAULT_PORT)
     fake = bool(getattr(args, "fake", False))
     demo = getattr(args, "demo", None) if fake else None
-    app = create_app(settings, fake=fake, demo=demo)
+    # A non-wildcard --host is also a name the server answers to (Host allowlist).
+    extra = [] if host in ("0.0.0.0", "::", "") else [host]
+    app = create_app(settings, fake=fake, demo=demo, allowed_hosts=extra)
     mode = f" (fake LLM, demo: {demo or 'todo'})" if fake else ""
     print(f"AI Corporation office: {server_url(host, port)}{mode}", flush=True)
     if host not in ("127.0.0.1", "localhost", "::1"):

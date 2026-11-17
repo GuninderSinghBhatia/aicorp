@@ -39,10 +39,13 @@ export function initialState() {
   };
 }
 
-const str = (v, d = "") => (v === undefined || v === null ? d : v);
-const opt = (v) => (v === undefined ? null : v);
-const list = (v) => (Array.isArray(v) ? v.slice() : []);
+// Wrong type = missing (docs/event-stream.md "Edge cases"; same rules as bus/replay.py).
+const str = (v, d = "") => (typeof v === "string" ? v : d);
+const opt = (v) => (typeof v === "string" ? v : null); // nullable string fields
+const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0.0);
+const int = (v) => (Number.isInteger(v) ? v : 0);
+const anyJson = (v) => (v === undefined ? null : v); // owner_input: any JSON value
 
 function setAgent(s, id, patch) {
   s.agents = { ...s.agents, [id]: { ...s.agents[id], ...patch } };
@@ -130,7 +133,7 @@ export function reduce(state, event) {
           team: str(p.team),
           parent_id: opt(p.parent_id),
           reports_to: str(p.reports_to),
-          protected: Boolean(p.protected),
+          protected: p.protected === true,
           budget_usd: num(p.budget_usd),
           spent_usd: 0.0,
           status: "active",
@@ -222,7 +225,7 @@ export function reduce(state, event) {
           trigger: str(p.trigger),
           agenda: str(p.agenda),
           participant_names: list(p.participant_names),
-          max_rounds: typeof p.max_rounds === "number" ? p.max_rounds : 0,
+          max_rounds: int(p.max_rounds),
           transcript: [],
           decision: null,
           owner_input: null,
@@ -232,14 +235,14 @@ export function reduce(state, event) {
       break;
     case "meeting.message":
       updateMeeting(s, p.meeting_id, (m) => {
-        m.transcript = [...m.transcript, { seq, round: typeof p.round === "number" ? p.round : 0, speaker: str(p.speaker), text: str(p.text) }];
+        m.transcript = [...m.transcript, { seq, round: int(p.round), speaker: str(p.speaker), text: str(p.text) }];
         return m;
       });
       break;
     case "meeting.decision":
       updateMeeting(s, p.meeting_id, (m) => {
         m.decision = opt(p.decision);
-        m.owner_input = opt(p.owner_input);
+        m.owner_input = anyJson(p.owner_input);
         m.open = false;
         return m;
       });

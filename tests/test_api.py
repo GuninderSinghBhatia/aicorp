@@ -27,7 +27,7 @@ def api(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[T
     settings.sandbox = "subprocess"
     ctl = ThreadRunController(settings, fake=True, demo="todo")
     app = create_app(settings, fake=True, demo="todo", controller=ctl, poll_interval_s=0.02)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, ctl
 
 
@@ -54,7 +54,7 @@ def _status(client: TestClient, run_id: str) -> str:
 
 
 def _approve(client: TestClient, ctl: ThreadRunController, run_id: str) -> None:
-    r = client.post(f"/api/runs/{run_id}/approve", json={})
+    r = client.post(f"/api/runs/{run_id}/approve", json={"approved": True})
     assert r.status_code == 202, r.text
     assert r.json() == {"run_id": run_id, "action": "approve"}
     assert ctl.wait_idle(run_id, WAIT_S)
@@ -93,7 +93,7 @@ def test_unknown_run_is_404(api: tuple[TestClient, ThreadRunController]) -> None
     for method, path in [("get", ""), ("get", "/events"), ("get", "/stream"), ("get", "/org"),
                          ("get", "/memos"), ("get", "/snapshot"), ("post", "/approve"),
                          ("post", "/say"), ("post", "/kill")]:
-        kw = {"json": {}} if method == "post" else {}
+        kw = {"json": {"approved": True}} if method == "post" else {}
         r = getattr(client, method)(f"/api/runs/NOPE{path}", **kw)
         assert r.status_code == 404, (path, r.status_code, r.text)
         assert "detail" in r.json()
@@ -145,8 +145,8 @@ def test_start_approve_finish_with_409s(api: tuple[TestClient, ThreadRunControll
     assert client.post(f"/api/runs/{run_id}/say", json={"text": "hi"}).status_code == 409
 
     # Double approve: the second one hits the running action (Busy -> 409).
-    r1 = client.post(f"/api/runs/{run_id}/approve", json={})
-    r2 = client.post(f"/api/runs/{run_id}/approve", json={})
+    r1 = client.post(f"/api/runs/{run_id}/approve", json={"approved": True})
+    r2 = client.post(f"/api/runs/{run_id}/approve", json={"approved": True})
     assert r1.status_code == 202
     assert r2.status_code == 409
     assert ctl.wait_idle(run_id, WAIT_S)
@@ -156,7 +156,7 @@ def test_start_approve_finish_with_409s(api: tuple[TestClient, ThreadRunControll
     assert "org.approved" in types and "test.verdict" in types
     assert types.count("run.finished") == 1
     # Not awaiting approval any more.
-    assert client.post(f"/api/runs/{run_id}/approve", json={}).status_code == 409
+    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 409
 
     org = client.get(f"/api/runs/{run_id}/org").json()
     assert {"ceo", "tester"} <= {a["name"] for a in org}
@@ -207,7 +207,7 @@ def test_live_stream_follows_a_running_run(api: tuple[TestClient, ThreadRunContr
     """Connect while the run is still working: events arrive live and the stream ends."""
     client, ctl = api
     run_id = _start(client, ctl)
-    assert client.post(f"/api/runs/{run_id}/approve", json={}).status_code == 202
+    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 202
     msgs = _sse(client, f"/api/runs/{run_id}/stream")
     assert ctl.wait_idle(run_id, WAIT_S)
     assert msgs[-1] == {"event": "end", "data": {"status": "finished"}}
@@ -235,7 +235,7 @@ def test_kill_halts_the_run(api: tuple[TestClient, ThreadRunController]) -> None
     failed = [e for e in client.get(f"/api/runs/{run_id}/events").json()
               if e["type"] == "run.failed"]
     assert failed and failed[-1]["payload"] == {"status": "halted", "reason": "killswitch"}
-    assert client.post(f"/api/runs/{run_id}/approve", json={}).status_code == 409
+    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 409
     msgs = _sse(client, f"/api/runs/{run_id}/stream")
     assert msgs[-1] == {"event": "end", "data": {"status": "halted"}}
 
@@ -258,7 +258,7 @@ def test_kill_while_an_action_runs(api: tuple[TestClient, ThreadRunController]) 
     """kill never waits for the action lock: the running approve stops at its next gate."""
     client, ctl = api
     run_id = _start(client, ctl)
-    assert client.post(f"/api/runs/{run_id}/approve", json={}).status_code == 202
+    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 202
     t0 = time.monotonic()
     assert client.post(f"/api/runs/{run_id}/kill", json={}).status_code == 200
     assert time.monotonic() - t0 < 5.0
@@ -282,7 +282,7 @@ def test_meeting_say_then_skip_meetings(settings: Settings,
                   if e["type"] == "human.interrupt"]
     assert interrupts[-1]["payload"]["kind"] == "meeting"
     # Approving now is the wrong state.
-    assert client.post(f"/api/runs/{run_id}/approve", json={}).status_code == 409
+    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 409
 
     r = client.post(f"/api/runs/{run_id}/say",
                     json={"text": "Keep it to one file please", "source": "voice"})
@@ -346,3 +346,78 @@ def test_start_crash_before_the_run_exists_is_500(
     r = client.post("/api/runs", json={"goal": "anything"})
     assert r.status_code == 500 and "could not be started" in r.json()["detail"]
     assert client.get("/api/runs").json() == []
+
+
+# ---- V4 review: the local no-auth server only trusts the owner ------------------------
+
+
+def test_foreign_host_is_refused(api: tuple[TestClient, ThreadRunController]) -> None:
+    """DNS rebinding: a hostile page re-resolved to 127.0.0.1 still sends its own Host."""
+    client, _ = api
+    r = client.get("/api/runs", headers={"host": "evil.example:8765"})
+    assert r.status_code == 400
+    assert client.get("/api/runs", headers={"host": "localhost:8765"}).status_code == 200
+    assert client.get("/api/runs", headers={"host": "[::1]:8765"}).status_code == 200
+
+
+def test_cross_origin_and_non_json_posts_are_refused(
+        api: tuple[TestClient, ThreadRunController]) -> None:
+    client, ctl = api
+    run_id = _start(client, ctl)
+    url = f"/api/runs/{run_id}"
+    # A cross-site "simple" form post (no preflight in a browser): refused.
+    r = client.post(f"{url}/approve", content=b"",
+                    headers={"origin": "http://evil.example",
+                             "content-type": "application/x-www-form-urlencoded"})
+    assert r.status_code == 403
+    r = client.post(f"{url}/kill", content=b"", headers={"content-type": "text/plain"})
+    assert r.status_code == 415
+    r = client.post(f"{url}/kill", json={}, headers={"origin": "http://evil.example"})
+    assert r.status_code == 403
+    # An empty JSON body never approves.
+    assert client.post(f"{url}/approve", json={}).status_code == 422
+    assert _status(client, run_id) == "awaiting_approval"
+    assert "killswitch.engaged" not in _types(client, run_id)
+    # The owner's own tab (same origin) still works.
+    r = client.post(f"{url}/approve", json={"approved": True},
+                    headers={"origin": "http://127.0.0.1:8765"})
+    assert r.status_code == 202
+
+
+@pytest.mark.parametrize("budget", [1e309, -1, 0, 1000.5])
+def test_budget_must_be_finite_and_bounded(api: tuple[TestClient, ThreadRunController],
+                                           budget: float) -> None:
+    """inf would switch the company cap and the 80% hiring freeze off."""
+    client, _ = api
+    body = '{"goal": "x", "budget_usd": %s}' % ("1e309" if budget == 1e309 else budget)
+    r = client.post("/api/runs", content=body.encode(),
+                    headers={"content-type": "application/json"})
+    assert r.status_code == 422
+
+
+def test_kill_mid_action_halts_with_no_llm_call_after_it(
+        monkeypatch: pytest.MonkeyPatch, api: tuple[TestClient, ThreadRunController]) -> None:
+    """Every fake LLM call is slowed down, so the kill always lands while approve runs."""
+    from aicorp.runtime import fake_llm
+
+    real_call = fake_llm.FakeLLM.call
+
+    def slow_call(self: Any, *a: Any, **kw: Any) -> Any:
+        time.sleep(0.15)
+        return real_call(self, *a, **kw)
+
+    monkeypatch.setattr(fake_llm.FakeLLM, "call", slow_call)
+    client, ctl = api
+    run_id = _start(client, ctl)
+    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 202
+    time.sleep(0.5)
+    assert ctl.busy(run_id)
+    assert client.post(f"/api/runs/{run_id}/kill", json={}).status_code == 200
+    assert ctl.wait_idle(run_id, WAIT_S)
+    assert _status(client, run_id) == "halted"
+    events = client.get(f"/api/runs/{run_id}/events").json()
+    kill_seq = next(e["seq"] for e in events if e["type"] == "killswitch.engaged")
+    # An LLM call already in flight may finish; none STARTS after the kill (the gate).
+    late = [e for e in events if e["type"] == "llm.call" and e["seq"] > kill_seq]
+    assert len(late) <= 1
+    assert [e["type"] for e in events].count("run.failed") == 1

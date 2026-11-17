@@ -9,16 +9,20 @@ from pydantic import BaseModel, Field
 
 from aicorp.models.run import RunStatus
 
+MAX_BUDGET_USD = 1000.0  # per-run cap the API and CLI accept
+
 
 class StartRunRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
-    budget_usd: float | None = Field(default=None, gt=0)
+    # Finite and bounded: inf / NaN would switch the company cap and the HR freeze off.
+    budget_usd: float | None = Field(default=None, gt=0, le=MAX_BUDGET_USD,
+                                     allow_inf_nan=False)
     # None: "auto" for the content demo, else "code_company" (same defaults as the CLI).
     template: str | None = None
 
 
 class ApproveRequest(BaseModel):
-    approved: bool = True
+    approved: bool  # required: an empty body never approves (V4 review)
     note: str = Field(default="", max_length=2000)
 
 

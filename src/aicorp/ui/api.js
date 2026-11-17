@@ -2,6 +2,8 @@
 // Run STATE never comes from here: only the run list, the event backlog for replay,
 // actions (start/approve/say/kill) and the voice config.
 
+export const EVENTS_PAGE = 5000;
+
 export class ApiError extends Error {
   constructor(status, detail) {
     super(typeof detail === "string" ? detail : JSON.stringify(detail));
@@ -33,7 +35,16 @@ export const api = {
   runs: () => call("GET", "/api/runs"),
   startRun: (goal, budgetUsd) =>
     call("POST", "/api/runs", { goal, budget_usd: budgetUsd > 0 ? budgetUsd : null }),
-  events: (id) => call("GET", `${run(id)}/events?after_seq=0&limit=5000`),
+  // Every event of the run, paged by after_seq (a long real run has more than one page).
+  events: async (id) => {
+    const all = [];
+    for (let after = 0; ; ) {
+      const page = await call("GET", `${run(id)}/events?after_seq=${after}&limit=${EVENTS_PAGE}`);
+      all.push(...page);
+      if (page.length < EVENTS_PAGE) return all;
+      after = page[page.length - 1].seq;
+    }
+  },
   approve: (id, approved, note) => call("POST", `${run(id)}/approve`, { approved, note }),
   say: (id, body) => call("POST", `${run(id)}/say`, body),
   kill: (id, reason) => call("POST", `${run(id)}/kill`, { reason }),

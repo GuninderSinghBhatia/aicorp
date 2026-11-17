@@ -43,7 +43,7 @@ plus `event: ping` / `data: {}` every 15 s while idle, and a final
 
 | type | actor | target | payload keys used |
 |---|---|---|---|
-| run.started | system | - | goal, template, budget_usd |
+| run.started | owner | - | goal, template, budget_usd |
 | org.template_selected | ceo | - | template |
 | org.proposed | ceo | - | the OrgProposal (roles, spec, acceptance_criteria, test_command, rubric) |
 | human.interrupt | system | owner | kind ("org_approval" or "meeting"), meeting_id, round, trigger, proposal_event_id |
@@ -73,6 +73,12 @@ Every other event type only bumps `last_seq` / `event_count`.
 Edge cases (decided by the Lead after S4's change request; both implementations follow them):
 - A missing payload key folds to the CompanySnapshot default: "" for strings, 0 for numbers,
   [] for lists, null for parent_id / thread_id / decision / owner_input.
+- A value of the WRONG type counts as missing (V4 review): string fields take only JSON
+  strings; parent_id / new_parent_id / thread_id / decision / reason only strings, else
+  null; numbers only finite JSON numbers (never booleans); round / max_rounds only whole
+  numbers; artifact_refs / participant_names keep only their string items; protected is
+  true only for JSON true; owner_input is any JSON value. agent.hired with a missing or
+  EMPTY target_id is ignored.
 - org.rejected is not folded; human.reply only clears `pending`. A rejected run therefore
   stays "awaiting_approval" until its run.failed arrives.
 - memo.read acts on the FIRST memo with that id. meeting.message / meeting.decision for an

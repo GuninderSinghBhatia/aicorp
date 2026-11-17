@@ -31,6 +31,15 @@ TERMINAL_STATUSES = ("finished", "failed", "halted")
 START_WAIT_S = 30.0  # how long start() waits for the run row (run.started) to exist
 
 
+def owner_prompt_waiting(services: Services, run_id: str) -> bool:
+    """True when the run is parked on the owner: its latest human.interrupt (org approval
+    or a meeting seat) has no human.reply after it. Read from the event log, so it also
+    holds for runs driven by another process (e.g. the CLI)."""
+    events = services.store.events.query(
+        run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
+    return bool(events) and events[-1].type == EventType.HUMAN_INTERRUPT
+
+
 def meeting_seat_waiting(services: Services, run_id: str) -> bool:
     """True when the run's latest owner prompt is an unanswered meeting seat (read from the
     event log: the last human.interrupt/human.reply is a human.interrupt of kind meeting)."""
@@ -165,6 +174,10 @@ class ThreadRunController:
         try:
             self.services.store.get_run(run_id)
         except NotFound as exc:
+            if thread.is_alive():
+                # Still building services: the run will appear; the client knows its id and
+                # follows it on the stream instead of losing a run that goes on to spend.
+                return run_id
             raise AicorpError(f"run {run_id} could not be started (see the server log)") from exc
         _log.info("api start run %s (template %s)", run_id, template,
                   extra={"run_id": run_id})
@@ -235,6 +248,9 @@ class ThreadRunController:
                     return  # the running action halts at its next gate check
             run = self.services.store.get_run(run_id)
             if not run.killed or run.status in TERMINAL_STATUSES:
+                return
+            if not owner_prompt_waiting(self.services, run_id):
+                # Mid-work in another process (e.g. the CLI): its next gate check halts it.
                 return
             from aicorp.runtime.run_ops import end_run
 

@@ -105,3 +105,16 @@ builder's calls: choices the docs left open.
 - builder's call: API actions run in background threads, one at a time per run; kill never waits for that lock. `Company.start` takes an optional `run_id` so the API can answer before planning finishes.
 - builder's call: `aicorp serve` binds to 127.0.0.1 by default; V4 has no auth (V5).
 - builder's call: `--fake --demo shortener` runs without meetings: the one-run V2 demo is calibrated for a $0.50 cap and three meetings' speech pushed it past the cap before the tester ran (a V3 regression found while recording the V4 fixtures).
+
+## V4, Phase 2-4 (integration, review fixes)
+
+- builder's call: the live stream polls the event log (every 0.25 s per SSE client, off the event loop) instead of the in-process pub/sub Part C 2.3 sketches: one code path for runs driven by this server, by the CLI or by another process, and no fan-out state to keep consistent. Revisit if many viewers watch one run (V6).
+- builder's call: the stream sends `end` only when the run is terminal, no API action of this server is running for it, and no new event arrived for 1 s (a run driven by another process writes its last events after the terminal one).
+- builder's call: `aicorp serve` trusts only the owner's tab and local tools (no auth until V5): a Host allowlist (127.0.0.1, localhost, ::1 and an explicit --host) against DNS rebinding; state-changing requests must be JSON and, when they carry an Origin, come from an allowed host (no cross-site form or fetch posts); approve needs an explicit {"approved": ...} body.
+- builder's call: a run budget must be a finite number, at most $1000 (API and CLI); inf / NaN would switch the company cap and the HR freeze off.
+- builder's call: kill from the API ends a killed run as halted right away only when it is parked on an unanswered owner prompt (approval gate or meeting seat), read from the event log; a run mid-work (here or in another process) halts at its next gate check.
+- builder's call: while the company waits on the owner (a pending interrupt) or the run is killed, every agent shows as idle (activity rule 2b).
+- builder's call: wrongly typed payload values fold as if missing; both reducers follow one written rule and a malformed-events fixture checks parity.
+- builder's call: voice wording: no audio reaches the aicorp server, but Chrome and Edge's built-in recogniser sends microphone audio to the browser vendor's cloud. Push-to-talk listens only while a meeting seat waits for the owner and never takes Space from buttons or links.
+- builder's call: every pytest run inside a run (team run_tests, tester, eval hidden suites) gets a private --basetemp, so concurrent pytest processes cannot prune each other's temp dirs (the intermittent "stalled" runs).
+

@@ -1,0 +1,357 @@
+[
+ {
+  "seq": 1,
+  "id": "01EDGE00000000000000EV0001",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "run.started",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "goal": 123,
+   "template": null,
+   "budget_usd": "2.0"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 2,
+  "id": "01EDGE00000000000000EV0002",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "",
+  "payload": {
+   "name": "ghost",
+   "role": "x",
+   "team": "t"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 3,
+  "id": "01EDGE00000000000000EV0003",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "A1",
+  "payload": {
+   "name": "ceo",
+   "role": "ceo",
+   "team": [
+    "leadership"
+   ],
+   "parent_id": 5,
+   "reports_to": "owner",
+   "protected": "yes",
+   "budget_usd": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 4,
+  "id": "01EDGE00000000000000EV0004",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "A2",
+  "payload": {
+   "name": "dev",
+   "role": "builder",
+   "team": "eng",
+   "parent_id": "A1",
+   "reports_to": "A1",
+   "protected": true,
+   "budget_usd": 0.5
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 5,
+  "id": "01EDGE00000000000000EV0005",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "budget.charged",
+  "actor_id": "A1",
+  "target_id": null,
+  "payload": {
+   "usd": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 6,
+  "id": "01EDGE00000000000000EV0006",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "budget.charged",
+  "actor_id": "A2",
+  "target_id": null,
+  "payload": {
+   "usd": 0.25
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 7,
+  "id": "01EDGE00000000000000EV0007",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "budget.charged",
+  "actor_id": "A2",
+  "target_id": null,
+  "payload": {
+   "usd": "0.5"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 8,
+  "id": "01EDGE00000000000000EV0008",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "budget.allocated",
+  "actor_id": "A1",
+  "target_id": "A2",
+  "payload": {
+   "new": "0.1"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 9,
+  "id": "01EDGE00000000000000EV0009",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "agent.reparented",
+  "actor_id": "A1",
+  "target_id": "A2",
+  "payload": {
+   "new_parent_id": 9,
+   "reports_to": null
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 10,
+  "id": "01EDGE00000000000000EV0010",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "memo.sent",
+  "actor_id": "A1",
+  "target_id": "A2",
+  "payload": {
+   "memo_id": "M1",
+   "kind": 3,
+   "subject": null,
+   "body": "hi",
+   "artifact_refs": [
+    1,
+    "art1",
+    null
+   ],
+   "thread_id": 5
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 11,
+  "id": "01EDGE00000000000000EV0011",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "memo.read",
+  "actor_id": "A2",
+  "target_id": "M1",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 12,
+  "id": "01EDGE00000000000000EV0012",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "meeting.started",
+  "actor_id": "A1",
+  "target_id": null,
+  "payload": {
+   "trigger": "kickoff",
+   "agenda": 7,
+   "participant_names": [
+    "ceo",
+    2,
+    "dev"
+   ],
+   "max_rounds": 2.5
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 13,
+  "id": "01EDGE00000000000000EV0013",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "meeting.message",
+  "actor_id": "A1",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01EDGE00000000000000EV0012",
+   "round": 2.5,
+   "speaker": "ceo",
+   "text": null
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 14,
+  "id": "01EDGE00000000000000EV0014",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "meeting.message",
+  "actor_id": "A1",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01EDGE00000000000000EV0012",
+   "round": 2.0,
+   "speaker": "ceo",
+   "text": "ok"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 15,
+  "id": "01EDGE00000000000000EV0015",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "meeting.decision",
+  "actor_id": "A1",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01EDGE00000000000000EV0012",
+   "decision": 42,
+   "owner_input": {
+    "say": "x",
+    "n": [
+     1,
+     2
+    ]
+   }
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 16,
+  "id": "01EDGE00000000000000EV0016",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "artifact.written",
+  "actor_id": "A2",
+  "target_id": null,
+  "payload": {
+   "path": null,
+   "artifact_id": "X1"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 17,
+  "id": "01EDGE00000000000000EV0017",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": null
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "seq": 18,
+  "id": "01EDGE00000000000000EV0018",
+  "ts": "2026-11-17T10:00:00Z",
+  "company_id": "default",
+  "run_id": "01EDGE0000000000000000RUN0",
+  "type": "run.failed",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "status": "weird",
+   "reason": 7
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ }
+]

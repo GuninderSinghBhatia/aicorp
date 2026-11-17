@@ -35,8 +35,9 @@ function toast(text, kind = "info") {
   toast.timer = setTimeout(() => (t.hidden = true), 5000);
 }
 
-async function act(fn, okText) {
-  if (route.mode !== "live" || busyAction) return false;
+async function act(fn, okText, { force = false } = {}) {
+  // force: the kill switch never waits behind another request (V4 review).
+  if (route.mode !== "live" || (busyAction && !force)) return false;
   busyAction = true;
   try {
     await fn();
@@ -390,7 +391,10 @@ async function initVoice() {
       return;
     }
     voice = mod.createVoice(cfg, {
+      // Only while a meeting seat waits for the owner (no stray recordings, no 409s).
+      canListen: () => seatOpenNow(),
       onTranscript(text, isFinal) {
+        if (!seatOpenNow()) return;
         $("say-text").value = text;
         if (isFinal && text.trim()) sendSay({ text: text.trim(), source: "voice" });
       },
@@ -439,6 +443,11 @@ function speakNew() {
 
 // ---------------------------------------------------------------- live mode
 
+function seatOpenNow() {
+  const v = snap;
+  return route.mode === "live" && v.pending !== null && v.pending.kind === "meeting" && !isEnded(v.status);
+}
+
 async function sendSay(body) {
   const later = $("skip-later").checked;
   const ok = await act(() => api.say(route.runId, { ...body, skip_meetings: later }));
@@ -484,7 +493,7 @@ function initLive() {
   $("kill-no").addEventListener("click", () => ($("kill-confirm").hidden = true));
   $("kill-yes").addEventListener("click", async () => {
     $("kill-confirm").hidden = true;
-    await act(() => api.kill(route.runId, "killed from the office UI"), "Kill switch engaged. Agents stop at their next step.");
+    await act(() => api.kill(route.runId, "killed from the office UI"), "Kill switch engaged. Agents stop at their next step.", { force: true });
   });
 
   $("approve-btn").addEventListener("click", () => decide(true));

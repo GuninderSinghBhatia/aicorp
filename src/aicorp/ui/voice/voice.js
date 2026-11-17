@@ -1,7 +1,9 @@
 // Browser voice for meetings. FROZEN exports (Phase 0); stream S3 implements.
 // Speech to text for the owner (push to talk) and text to speech for agents' meeting lines,
-// both with the Web Speech API. No audio leaves the browser; recognised text goes to the
-// API as POST /api/runs/{id}/say {"text", "source": "voice"} (the caller does that).
+// both with the Web Speech API. No audio reaches the aicorp server: recognised text goes to
+// the API as POST /api/runs/{id}/say {"text", "source": "voice"} (the caller does that).
+// NOTE: the browser's own recogniser may not be local — Chrome and Edge stream microphone
+// audio to the vendor's cloud speech service. Text to speech stays in the browser.
 // Every function must degrade gracefully when the browser lacks an API (return false /
 // no-op), so the office UI works without voice.
 //
@@ -109,10 +111,14 @@ function safeCall(fn, ...args) {
 }
 
 function isTypingTarget(target) {
+  // Text fields, and controls Space activates (buttons, links, summaries, role=button):
+  // push-to-talk must never take Space away from them (V4 review).
   if (!target) return false;
   if (target.isContentEditable) return true;
   const tag = String(target.tagName || "").toUpperCase();
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  if (["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A", "SUMMARY"].includes(tag)) return true;
+  const role = typeof target.getAttribute === "function" ? target.getAttribute("role") : null;
+  return ["button", "link", "checkbox", "switch", "tab", "menuitem"].includes(String(role || ""));
 }
 
 function keyMatches(event, key) {
@@ -124,7 +130,8 @@ function keyMatches(event, key) {
 /**
  * Create the voice controller.
  * config: VoiceConfig JSON from GET /api/voice/config.
- * handlers: {onTranscript(text, isFinal), onListening(bool), onError(message)}.
+ * handlers: {onTranscript(text, isFinal), onListening(bool), onError(message),
+ *            canListen() -> bool (optional: false refuses to start listening)}.
  * Returns {
  *   startListening(): bool,      // push-to-talk pressed
  *   stopListening(): void,       // released; the final transcript arrives via onTranscript
@@ -165,6 +172,17 @@ export function createVoice(config, handlers) {
   }
 
   function startListening() {
+    // Optional handlers.canListen(): the caller says whether listening makes sense now
+    // (the office UI: only while a meeting seat waits for the owner).
+    if (typeof h.canListen === "function") {
+      let allowed = true;
+      try {
+        allowed = h.canListen() !== false;
+      } catch {
+        allowed = false; // a broken guard never opens the microphone
+      }
+      if (!allowed) return false;
+    }
     if (sttOff) {
       emitError("Voice input is turned off.");
       return false;
@@ -383,12 +401,22 @@ export function createVoice(config, handlers) {
         if (typeof event.preventDefault === "function") event.preventDefault();
         if (!pointerHeld) stopListening();
       });
-      on(keyTarget, "blur", () => {
-        // Window lost focus while the key was down: the keyup never comes.
+      const releaseKey = () => {
+        // The page lost focus while the key was down: the keyup never comes.
         if (!keyHeld) return;
         keyHeld = false;
         if (!pointerHeld) stopListening();
-      });
+      };
+      on(keyTarget, "blur", releaseKey);
+      // `blur` is not delivered to document: also listen on the window and for hidden tabs.
+      const win = globalThis.window || null;
+      if (win && win !== keyTarget) on(win, "blur", releaseKey);
+      const doc = globalThis.document || null;
+      if (doc) {
+        on(doc, "visibilitychange", () => {
+          if (doc.visibilityState === "hidden") releaseKey();
+        });
+      }
     }
 
     let bound = true;

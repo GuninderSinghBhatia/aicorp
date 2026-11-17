@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { createVoice, voiceFor, voiceSupport } from "../../src/aicorp/ui/voice/voice.js";
 
 const GLOBALS = ["SpeechRecognition", "webkitSpeechRecognition", "speechSynthesis",
-  "SpeechSynthesisUtterance", "PointerEvent", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"];
+  "SpeechSynthesisUtterance", "PointerEvent", "fetch", "XMLHttpRequest", "WebSocket", "EventSource",
+  "window", "document"];
 let saved;
 
 // ---- fakes ----
@@ -398,4 +399,57 @@ test("missing config/handlers and throwing handlers are tolerated", () => {
   } finally {
     console.error = origError;
   }
+});
+
+
+// ---- V4 review fixes ----
+
+test("Space on a focused button or link is left alone (it activates the control)", () => {
+  installAll();
+  const v = createVoice(CONFIG, recorder().handlers);
+  const win = new FakeTarget("WINDOW");
+  v.bindPushToTalk(null, win);
+  for (const target of [new FakeTarget("BUTTON"), new FakeTarget("A"),
+    { tagName: "DIV", getAttribute: (n) => (n === "role" ? "button" : null) }]) {
+    const ev = win.dispatch("keydown", { code: "Space", key: " ", target });
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.equal(FakeRecognition.instances.length, 0);
+});
+
+test("canListen() === false refuses to open the microphone", () => {
+  installAll();
+  let open = false;
+  const { handlers } = recorder();
+  const v = createVoice(CONFIG, { ...handlers, canListen: () => open });
+  assert.equal(v.startListening(), false);
+  assert.equal(FakeRecognition.instances.length, 0);
+  open = true;
+  assert.equal(v.startListening(), true);
+  assert.equal(FakeRecognition.instances.length, 1);
+  const v2 = createVoice(CONFIG, { ...handlers, canListen: () => { throw new Error("x"); } });
+  assert.equal(v2.startListening(), false, "a throwing guard never opens the mic");
+});
+
+test("bound to document: window blur and a hidden tab release a held key", () => {
+  installAll();
+  const win = new FakeTarget("WINDOW");
+  const doc = new FakeTarget("DOCUMENT");
+  doc.visibilityState = "visible";
+  globalThis.window = win;
+  globalThis.document = doc;
+  const v = createVoice(CONFIG, recorder().handlers);
+  const unbind = v.bindPushToTalk(null, doc);
+  doc.dispatch("keydown", { code: "Space", key: " " });
+  assert.equal(FakeRecognition.instances.length, 1);
+  win.dispatch("blur"); // blur never reaches document; the window gets it
+  assert.ok(FakeRecognition.instances[0].stopped, "window blur released the key");
+  FakeRecognition.instances[0].end();
+  doc.dispatch("keydown", { code: "Space", key: " " });
+  doc.visibilityState = "hidden";
+  doc.dispatch("visibilitychange");
+  assert.ok(FakeRecognition.instances[1].stopped, "hidden tab released the key");
+  unbind();
+  assert.equal(win.count(), 0);
+  assert.equal(doc.count(), 0);
 });

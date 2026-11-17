@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Literal
@@ -112,22 +113,37 @@ _Handler = Callable[[CompanySnapshot, Event, int, dict[str, Any]], None]
 
 
 def _text(payload: dict[str, Any], key: str) -> str:
+    """A string field: the value if it is a JSON string, else "" (wrong type = missing)."""
     value = payload.get(key)
-    return "" if value is None else str(value)
+    return value if isinstance(value, str) else ""
+
+
+def _opt_text(value: Any) -> str | None:
+    """A nullable string field: the value if it is a JSON string, else None."""
+    return value if isinstance(value, str) else None
 
 
 def _num(value: Any) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
+    """A finite JSON number (never a boolean), else 0."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return 0.0
+    return float(value) if math.isfinite(value) else 0.0
 
 
 def _int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
+    """A whole JSON number (never a boolean), else 0."""
+    if isinstance(value, bool):
         return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return 0
+
+
+def _texts(value: Any) -> list[str]:
+    """A list field: its string items (anything else is dropped)."""
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
 def _run_started(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
@@ -184,8 +200,7 @@ def _run_finished(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, An
 
 def _run_failed(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
     snap.status = "halted" if p.get("status") == "halted" else "failed"
-    reason = p.get("reason")
-    snap.failure_reason = None if reason is None else str(reason)
+    snap.failure_reason = _opt_text(p.get("reason"))
     snap.pending = None
 
 
@@ -195,13 +210,13 @@ def _test_verdict(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, An
 
 def _agent_hired(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
     agent_id = event.target_id
-    if agent_id is None:
+    if not agent_id:  # missing or empty target: ignored
         return
-    parent = p.get("parent_id")
+    parent = _opt_text(p.get("parent_id"))
     snap.agents[agent_id] = AgentView(
         id=agent_id, name=_text(p, "name"), role=_text(p, "role"), team=_text(p, "team"),
         parent_id=None if parent is None else str(parent),
-        reports_to=_text(p, "reports_to"), protected=bool(p.get("protected", False)),
+        reports_to=_text(p, "reports_to"), protected=p.get("protected") is True,
         budget_usd=_num(p.get("budget_usd")), spent_usd=0.0, status="active", unread=0,
         last_active_seq=0, blocked_seq=0,
     )
@@ -226,8 +241,7 @@ def _agent_reparented(snap: CompanySnapshot, event: Event, seq: int,
                       p: dict[str, Any]) -> None:
     agent = snap.agents.get(event.target_id or "")
     if agent is not None:
-        parent = p.get("new_parent_id")
-        agent.parent_id = None if parent is None else str(parent)
+        agent.parent_id = _opt_text(p.get("new_parent_id"))
         agent.reports_to = _text(p, "reports_to")
 
 
@@ -263,12 +277,12 @@ def _budget_exceeded(snap: CompanySnapshot, event: Event, seq: int,
 
 def _memo_sent(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
     to_id = event.target_id or ""
-    thread = p.get("thread_id")
+    thread = _opt_text(p.get("thread_id"))
     snap.memos.append(MemoView(
         id=_text(p, "memo_id"), seq=seq, kind=_text(p, "kind"), from_id=event.actor_id,
         to_id=to_id, subject=_text(p, "subject"), body=_text(p, "body"),
-        artifact_refs=[str(r) for r in (p.get("artifact_refs") or [])],
-        thread_id=None if thread is None else str(thread), read=False,
+        artifact_refs=_texts(p.get("artifact_refs")),
+        thread_id=thread, read=False,
     ))
     agent = snap.agents.get(to_id)
     if agent is not None:
@@ -289,7 +303,7 @@ def _meeting_started(snap: CompanySnapshot, event: Event, seq: int,
                      p: dict[str, Any]) -> None:
     snap.meetings.append(MeetingView(
         id=event.id, seq=seq, trigger=_text(p, "trigger"), agenda=_text(p, "agenda"),
-        participant_names=[str(n) for n in (p.get("participant_names") or [])],
+        participant_names=_texts(p.get("participant_names")),
         max_rounds=_int(p.get("max_rounds")), transcript=[], decision=None,
         owner_input=None, open=True,
     ))
@@ -312,8 +326,7 @@ def _meeting_decision(snap: CompanySnapshot, event: Event, seq: int,
                       p: dict[str, Any]) -> None:
     meeting = _find_meeting(snap, p.get("meeting_id"))
     if meeting is not None:
-        decision = p.get("decision")
-        meeting.decision = None if decision is None else str(decision)
+        meeting.decision = _opt_text(p.get("decision"))
         meeting.owner_input = copy.deepcopy(p.get("owner_input"))
         meeting.open = False
 

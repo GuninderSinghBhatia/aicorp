@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -37,6 +39,7 @@ if TYPE_CHECKING:
 
 UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 SSE_PING_S = 15.0
+SSE_END_QUIET_S = 1.0  # no new events for this long after the terminal event -> end
 
 TERMINAL_STATUSES = ("finished", "failed", "halted")
 
@@ -71,16 +74,22 @@ async def event_stream(store: Store, run_id: str, after_seq: int,
     comes back empty. DB reads run in a worker thread so the event loop never blocks."""
     last = after_seq
     last_sent = time.monotonic()
+    last_event_at = 0.0  # a stream opened on an already-ended run may end right away
     while True:
         batch = await asyncio.to_thread(store.events.query, run_id, after_seq=last)
         for event in batch:
             last = event.seq or last
             yield sse_frame(str(event.type), json.dumps(event_json(event)), last)
         if batch:
-            last_sent = time.monotonic()
+            last_sent = last_event_at = time.monotonic()
             continue  # drain everything already written before deciding to end
         run = await asyncio.to_thread(store.get_run, run_id)
-        if run.status in TERMINAL_STATUSES and not (busy is not None and busy(run_id)):
+        quiet = time.monotonic() - last_event_at >= SSE_END_QUIET_S
+        # busy() only knows this server's actions; the quiet period also covers a run
+        # driven by another process, whose last events (final hr.report, a late
+        # budget.charged) follow the terminal event.
+        if (run.status in TERMINAL_STATUSES and quiet
+                and not (busy is not None and busy(run_id))):
             # The action is over, so nothing else is coming; one last drain closes the race
             # between the empty poll above and the action's final writes.
             rest = await asyncio.to_thread(store.events.query, run_id, after_seq=last)
@@ -94,11 +103,50 @@ async def event_stream(store: Store, run_id: str, after_seq: int,
         await asyncio.sleep(poll_interval_s)
 
 
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _hostname(value: str) -> str:
+    """'127.0.0.1:8765' / '[::1]:8765' / 'localhost' -> bare lower-case host name."""
+    try:
+        return (urlsplit(f"//{value.strip()}").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def request_problem(method: str, headers: dict[str, str], allowed: frozenset[str]
+                    ) -> tuple[int, str] | None:
+    """The V4 server has no auth (V5), so it only trusts the owner's own browser tab and
+    local tools. (status, reason) when a request must be refused, else None:
+    - Host must be an allowed name (defeats DNS rebinding: a hostile page whose domain
+      re-resolves to 127.0.0.1 still sends its own Host);
+    - state-changing requests: an Origin header, when present, must be http(s) on an
+      allowed host (defeats cross-site form/fetch posts), and the body must be JSON (a
+      cross-site JSON post needs a CORS preflight, which this server never grants)."""
+    if _hostname(headers.get("host", "")) not in allowed:
+        return 400, "host not allowed"
+    if method.upper() not in _UNSAFE:
+        return None
+    origin = headers.get("origin")
+    if origin is not None:
+        parts = urlsplit(origin)
+        if parts.scheme not in ("http", "https") or (parts.hostname or "").lower() not in allowed:
+            return 403, "cross-origin request refused"
+    ctype = headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype != "application/json":
+        return 415, "send a JSON body (Content-Type: application/json)"
+    return None
+
+
 def create_app(settings: Settings, *, fake: bool = False, demo: str | None = None,
                controller: RunController | None = None,
-               poll_interval_s: float = 0.25) -> FastAPI:
+               poll_interval_s: float = 0.25,
+               allowed_hosts: Iterable[str] | None = None) -> FastAPI:
     """controller=None builds the default api.runner.ThreadRunController(settings, fake=,
-    demo=). poll_interval_s: how often the SSE stream polls the event log."""
+    demo=). poll_interval_s: how often the SSE stream polls the event log.
+    allowed_hosts: host names the server answers to (default: 127.0.0.1, localhost, ::1;
+    `aicorp serve --host X` adds X). See request_problem."""
     from aicorp.api import voice
     from aicorp.cli import offline_services
 
@@ -111,10 +159,27 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     store = getattr(ctl, "services", None)
     store = store.store if store is not None else offline_services(settings).store
 
+    allowed = frozenset(LOCAL_HOSTS | {h.strip("[]").lower() for h in (allowed_hosts or ())})
     app = FastAPI(title="AI Corporation", version="4")
+
+    @app.middleware("http")
+    async def _guard(request: Request, call_next: Callable[[Request], Any]) -> Any:
+        problem = request_problem(request.method, dict(request.headers), allowed)
+        if problem is not None:
+            return JSONResponse({"detail": problem[1]}, status_code=problem[0])
+        return await call_next(request)
+
     app.state.controller = ctl
     app.state.store = store
     app.state.settings = settings
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Without echoing the rejected input back: it may be inf/NaN (not valid JSON) and
+        # never needs repeating to the client.
+        detail = [{k: v for k, v in err.items() if k in ("type", "loc", "msg")}
+                  for err in exc.errors()]
+        return JSONResponse({"detail": detail}, status_code=422)
 
     @app.exception_handler(NotFound)
     async def _not_found(_: Request, exc: NotFound) -> JSONResponse:
@@ -192,8 +257,9 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         return snap.model_dump(mode="json")
 
     @app.post("/api/runs/{run_id}/approve", status_code=202, response_model=ActionAccepted)
-    def approve(run_id: str, req: ApproveRequest | None = None) -> ActionAccepted:
-        ctl.approve(run_id, req or ApproveRequest())
+    def approve(run_id: str, req: ApproveRequest) -> ActionAccepted:
+        # An explicit body ({"approved": true|false}): never approve on an empty request.
+        ctl.approve(run_id, req)
         return ActionAccepted(run_id=run_id, action="approve")
 
     @app.post("/api/runs/{run_id}/say", status_code=202, response_model=ActionAccepted)
