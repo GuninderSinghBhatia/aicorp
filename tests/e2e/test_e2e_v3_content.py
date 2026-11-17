@@ -109,3 +109,36 @@ def test_same_engine_code_prompt_gets_the_code_team(settings: Settings) -> None:
     assert started.proposal is not None
     assert {r.role for r in started.proposal.roles} == {"planner", "builder", "fixer"}
     assert not CONTENT_SEATS & {a.name for a in services.store.list_agents(started.run_id)}
+
+
+def test_content_run_uses_content_tester_prompt_and_saves_as_content_template(
+        settings: Settings) -> None:
+    """V3 integration: the tester gets content_studio's prompt, and a template saved from
+    the run keeps domain=content and the approved rubric (so a later run is content too)."""
+    import yaml
+
+    from aicorp.roles import ceo as ceo_role
+    from aicorp.roles import templates_store
+
+    services, started, report = _run(settings, build_content_demo_llm(), CONTENT_DEMO_GOAL)
+    assert report.status == "finished", report.failure_reason
+    tester = next(a for a in services.store.list_agents(started.run_id) if a.role == "tester")
+    content_tester = ceo_role.load_template("content_studio")["tester"]["system_prompt"]
+    assert tester.system_prompt == content_tester.strip()
+
+    doc = yaml.safe_load(templates_store.template_from_run(services, started.run_id, "studio2"))
+    assert doc["domain"] == "content"
+    assert doc["rubric"] == RUBRIC
+    assert ceo_role.template_domain(doc) == "content"
+    assert doc["tester"]["system_prompt"].strip() == content_tester.strip()
+
+
+def test_select_template_bills_the_given_runs_ceo(settings: Settings) -> None:
+    """With run_id, selection uses that run's CEO even if another run has the same goal."""
+    services, started, _ = _run(settings, build_content_demo_llm(), CONTENT_DEMO_GOAL)
+    [selected] = _events(services, started.run_id, EventType.ORG_TEMPLATE_SELECTED)
+    ceo_id = next(a.id for a in services.store.list_agents(started.run_id) if a.role == "ceo")
+    assert selected.actor_id == ceo_id
+    calls = [e for e in _events(services, started.run_id, EventType.LLM_CALL)
+             if e.actor_id == ceo_id]
+    assert calls, "the selection call was charged to this run's CEO"

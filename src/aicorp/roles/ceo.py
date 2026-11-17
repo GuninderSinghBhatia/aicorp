@@ -146,10 +146,16 @@ def ceo_agent_spec(run_id: str, settings: Settings) -> AgentSpec:
     )
 
 
-def tester_agent_spec(run_id: str, settings: Settings) -> AgentSpec:
+def tester_agent_spec(run_id: str, settings: Settings,
+                      template: dict[str, Any] | None = None) -> AgentSpec:
     """Tester: protected=True, parent None, reports_to "owner", depth 0 (outside the CEO
-    subtree), ROLE_TOOLS["tester"] (read-only + run_tests), strong model."""
-    t = load_template(DEFAULT_TEMPLATE)["tester"]
+    subtree), ROLE_TOOLS["tester"] (read-only + run_tests), strong model.
+
+    V3: the prompt, name, team and budget share come from the run's template's `tester`
+    section (e.g. content_studio's rubric scorer) when it has one, else code_company's."""
+    t = (template or {}).get("tester")
+    if not isinstance(t, dict) or not str(t.get("system_prompt") or "").strip():
+        t = load_template(DEFAULT_TEMPLATE)["tester"]
     return AgentSpec(
         run_id=run_id,
         name=t.get("name", "tester"),
@@ -394,7 +400,7 @@ def _selecting_ceo(services: Any, goal: str) -> AgentSpec | None:
     return None
 
 
-def select_template(services: Any, goal: str) -> tuple[str, str]:
+def select_template(services: Any, goal: str, run_id: str | None = None) -> tuple[str, str]:
     """V3 (stream S3). For --template auto: one governed_call as the CEO under the side
     identity "ceo@select" with a private choose_template tool over the available templates
     (built-in YAML + saved). Returns (template_name, reason). Falls back to code_company.
@@ -411,7 +417,10 @@ def select_template(services: Any, goal: str) -> tuple[str, str]:
     names = [c["name"] for c in choices]
     if fallback not in names:
         names.append(fallback)
-    ceo = _selecting_ceo(services, goal)
+    if run_id is not None:  # V3 integration: bill the selection to this run's CEO
+        ceo = next((a for a in services.store.list_agents(run_id) if a.role == "ceo"), None)
+    else:
+        ceo = _selecting_ceo(services, goal)
     if ceo is None:
         return fallback, "default: no planning run found for template selection"
     side = ceo.model_copy(update={"name": SELECT_IDENTITY, "role": SELECT_IDENTITY})

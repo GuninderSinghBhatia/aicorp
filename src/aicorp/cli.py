@@ -1,11 +1,11 @@
 """`aicorp` command line. S5 CLI implements. Part D V1 item 9.
 
 Commands (FROZEN names and flags; S5 fills in behaviour):
-  aicorp run "<goal>" [--budget USD] [--yes] [--fake [--demo todo|shortener]]
+  aicorp run "<goal>" [--budget USD] [--yes] [--fake [--demo todo|shortener|content]]
       Start a run, print the proposed org chart + spec, then ask to approve (or approve
       immediately with --yes). Without --yes and with no TTY, print the run id and the
       `aicorp approve <run_id>` command and exit. At the end print verdict + cost report.
-  aicorp approve <run_id> [--reject] [--note TEXT] [--fake [--demo todo|shortener]]
+  aicorp approve <run_id> [--reject] [--note TEXT] [--fake [--demo todo|shortener|content]]
   aicorp kill <run_id> [--reason TEXT]
   aicorp events <run_id> [--follow] [--type TYPE ...] [--json]
 V2 (FROZEN; bodies live in aicorp.roles.templates_store and aicorp.evals.runner):
@@ -19,7 +19,11 @@ V2 (FROZEN; bodies live in aicorp.roles.templates_store and aicorp.evals.runner)
 
 --fake uses a scripted demo company (aicorp.demo) instead of a real model; --demo picks
 which one (todo: the V1 todo CLI; shortener: the V2 URL shortener with a spec gap, a hire
-and, with --budget 0.5, the HR hiring freeze). --demo is ignored without --fake.
+and, with --budget 0.5, the HR hiring freeze; content: the V3 content studio, where the CEO
+picks the content_studio template). --demo is ignored without --fake.
+V3:
+  aicorp say <run_id> ["words"] [--skip] [--skip-meetings] [--fake [--demo NAME]]
+      speak (or skip) in the strategy meeting a run is waiting on
 """
 
 from __future__ import annotations
@@ -78,7 +82,9 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--type", action="append", default=None)
     ev.add_argument("--json", action="store_true")
     # ---- V2 ----
-    run.add_argument("--template", default="code_company", help="built-in or saved template")
+    run.add_argument("--template", default=None,
+                     help="built-in or saved template, or 'auto' to let the CEO choose "
+                          "(default: code_company; auto with --fake --demo content)")
     org = sub.add_parser("org", help="show a run's org tree with budgets and spend")
     org.add_argument("run_id")
     st = sub.add_parser("save-template", help="save a finished run's org chart as a template")
@@ -100,6 +106,10 @@ def build_parser() -> argparse.ArgumentParser:
     say.add_argument("--skip", action="store_true")
     say.add_argument("--skip-meetings", action="store_true",
                      help="also skip any later meeting seats in this run")
+    say.add_argument("--fake", action="store_true",
+                     help="the run uses the scripted demo LLM (as passed to run/approve)")
+    say.add_argument("--demo", choices=DEMOS, default="todo",
+                     help="the scripted demo the run was started with (--fake only)")
     return p
 
 
@@ -219,7 +229,9 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     company = Company(_services(settings, fake=args.fake, skip_planning=False,
                                 demo=args.demo))
-    report = company.start(args.goal, budget_usd=args.budget, template=args.template)
+    template = args.template or ("auto" if args.fake and args.demo == "content"
+                                 else "code_company")
+    report = company.start(args.goal, budget_usd=args.budget, template=template)
     _out(f"run_id: {report.run_id}")
     _out(f"Goal: {report.goal}")
     if not report.awaiting_approval:
@@ -229,23 +241,27 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
 
     _print_proposal(report)
     note = ""
+    answer: bool | None = None
     if args.yes:
-        approved = True
+        answer = True
         _out("Approved with --yes.")
     elif _stdin_is_tty():
-        approved = _ask_yes_no("Approve this org chart? [y/N] ")
-        if not approved:
+        # None: stdin closed (EOF), e.g. NUL on Windows reports as a TTY. Not a rejection.
+        answer = _ask_yes_no("Approve this org chart? [y/N] ")
+        if answer is False:
             note = "rejected at the CLI prompt"
+    if answer is not None:
+        approved = answer
     else:
-        fake = (" --fake" + (f" --demo {args.demo}" if args.demo != "todo" else "")
-                if args.fake else "")
+        fake = _fake_flags(args)
         _out("No terminal to ask for approval. Approve (or reject) later with:")
         _out(f"  aicorp approve {report.run_id}{fake}")
         _out(f"  aicorp approve {report.run_id}{fake} --reject")
         return EXIT_OK
 
     report = company.approve(report.run_id, approved=approved, note=note)
-    report = _meeting_loop(company, report, skip=args.yes or args.skip_meetings)
+    report = _meeting_loop(company, report, skip=args.yes or args.skip_meetings,
+                           flags=_fake_flags(args))
     if report.pending is not None:
         return EXIT_OK
     _print_final(report)
@@ -263,7 +279,8 @@ def _cmd_approve(args: argparse.Namespace, settings: Settings) -> int:
     report = company.approve(args.run_id, approved=not args.reject, note=args.note)
     _out(f"run_id: {report.run_id}")
     _out("Rejected." if args.reject else "Approved.")
-    report = _meeting_loop(company, report, skip=args.skip_meetings)
+    report = _meeting_loop(company, report, skip=args.skip_meetings,
+                           flags=_fake_flags(args))
     if report.pending is not None:
         return EXIT_OK
     _print_final(report)
@@ -331,10 +348,13 @@ def _services(settings: Settings, *, fake: bool, skip_planning: bool = False,
     do not claim a real model. `demo` is ignored without fake."""
     if not fake:
         return build_services(settings, llm=None)
-    from aicorp.demo import build_demo_llm, build_v2_demo_llm
+    from aicorp.demo import build_content_demo_llm, build_demo_llm, build_v2_demo_llm
 
     for role in list(settings.role_models):
         settings.role_models[role] = FAKE_MODEL
+    if demo == "content":
+        return build_services(settings,
+                              llm=build_content_demo_llm(skip_planning=skip_planning))
     if demo == "shortener":
         return build_services(settings, llm=build_v2_demo_llm(skip_planning=skip_planning))
     return build_services(settings, llm=build_demo_llm(skip_planning=skip_planning))
@@ -393,11 +413,13 @@ def _stdin_is_tty() -> bool:
         return False
 
 
-def _ask_yes_no(prompt: str) -> bool:
+def _ask_yes_no(prompt: str) -> bool | None:
+    """True/False from the owner's answer; None when stdin is closed (no one to ask)."""
     try:
         answer = input(prompt)
     except EOFError:
-        return False
+        _out("")
+        return None
     return answer.strip().lower() in ("y", "yes")
 
 
@@ -600,7 +622,15 @@ def _print_meeting(pending: dict[str, Any]) -> None:
         _out(f"  [{line.get('round', '?')}] {line.get('speaker', '?')}: {line.get('text', '')}")
 
 
-def _meeting_loop(company: Company, report: RunReport, *, skip: bool) -> RunReport:
+def _fake_flags(args: argparse.Namespace) -> str:
+    """' --fake [--demo X]' to repeat in printed follow-up commands, or ''."""
+    if not getattr(args, "fake", False):
+        return ""
+    return " --fake" + (f" --demo {args.demo}" if args.demo != "todo" else "")
+
+
+def _meeting_loop(company: Company, report: RunReport, *, skip: bool,
+                  flags: str = "") -> RunReport:
     """Answer meeting seats until the run ends or needs the owner. skip=True skips every
     seat; a TTY asks; otherwise print the `aicorp say` commands and return (pending set)."""
     while report.pending is not None and report.pending.get("kind") == "meeting":
@@ -612,19 +642,23 @@ def _meeting_loop(company: Company, report: RunReport, *, skip: bool) -> RunRepo
         if _stdin_is_tty():
             try:
                 text = input("Your turn (empty = skip): ").strip()
-            except EOFError:
-                text = ""
-            report = company.respond(report.run_id, {"say": text} if text else {"skip": True})
-            continue
+            except EOFError:  # stdin closed: no one is there, so leave the seat open
+                _out("")
+            else:
+                report = company.respond(report.run_id,
+                                         {"say": text} if text else {"skip": True})
+                continue
         _out("The meeting is waiting for you. Answer with:")
-        _out(f'  aicorp say {report.run_id} "your words"')
-        _out(f"  aicorp say {report.run_id} --skip")
+        _out(f'  aicorp say {report.run_id} "your words"{flags}')
+        _out(f"  aicorp say {report.run_id} --skip{flags}")
         return report
     return report
 
 
 def _cmd_say(args: argparse.Namespace, settings: Settings) -> int:
-    company = Company(_services(settings, fake=False))
+    # Planning already happened, so a scripted CEO skips propose_org (as in approve).
+    company = Company(_services(settings, fake=args.fake, skip_planning=True,
+                                demo=args.demo))
     current = company.report(args.run_id)
     if current.pending is None or current.pending.get("kind") != "meeting":
         _err(f"run {args.run_id} is not waiting in a meeting (status: {current.status})")
@@ -633,7 +667,8 @@ def _cmd_say(args: argparse.Namespace, settings: Settings) -> int:
     answer = {"skip": True} if args.skip or not text else {"say": text}
     report = company.respond(args.run_id, answer)
     _out("Skipped." if "skip" in answer else "Said.")
-    report = _meeting_loop(company, report, skip=args.skip_meetings)
+    report = _meeting_loop(company, report, skip=args.skip_meetings,
+                           flags=_fake_flags(args))
     if report.pending is not None:
         return EXIT_OK
     _print_final(report)

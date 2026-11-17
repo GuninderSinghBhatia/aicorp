@@ -75,3 +75,13 @@ builder's calls: choices the docs left open.
 - builder's call: every command goes through `workspace/sandbox.Sandbox` (subprocess dev fallback, Docker per run). `AICORP_SANDBOX=subprocess|docker|auto`.
 - builder's call: `--template auto` lets the CEO pick the template (`org.template_selected` event); the default stays `code_company`.
 - builder's call: ruff added as a dependency for the tester's lint check.
+
+## V3, Phase 2 (integration)
+
+- builder's call: eval runs turn meetings off. Evals are unattended and measure the company, not the owner.
+- builder's call: the `run_tests` tool.call event carries `tests_ok` and `exit_code` parsed from the full output; the `first_build` meeting trigger reads them, not the 500-char preview.
+- builder's call: `aicorp run --fake --demo content` defaults to `--template auto` so the demo shows the CEO choosing the content studio; every other run still defaults to `code_company`.
+- builder's call: a closed stdin at the approval or meeting prompt (EOF; `NUL` reports as a TTY on Windows) is "no one is there", not a rejection or a skip: the CLI prints the `aicorp approve` / `aicorp say` commands instead.
+- builder's call: the tester takes its prompt from the run's template (`content_studio`'s rubric scorer for content runs). The CEO keeps the code_company base prompt, because it exists before `--template auto` picks a template; the domain still reaches it through the planning messages.
+- builder's call: a workspace commit includes only what `git add -A` staged. Agents write in parallel, so a file written after `add` waits for the next commit instead of failing this one.
+- builder's call: `SubprocessSandbox.mount_path` stays as is; `test_runner.sandbox_mount_path` falls back to the host dir for subprocess sandboxes (dev only).

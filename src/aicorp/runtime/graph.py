@@ -76,7 +76,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         try:
             if run.template == "auto":  # V3: the CEO picks the template from the prompt
                 try:
-                    name, why = ceo_role.select_template(services, run.goal)
+                    name, why = ceo_role.select_template(services, run.goal, run_id=run_id)
                 except NotImplementedError:  # Phase 0 stub until V3 S3 merges
                     name, why = "code_company", "default (selection not available)"
                 run = store.set_run_template(run_id, name, actor_id=ceo.id, reason=why)
@@ -172,7 +172,8 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         for spec in ceo_role.team_agent_specs(run_id, proposal, ceo, rs):
             store.add_agent(spec, actor_id=ceo.id)
         # The tester sits outside the CEO subtree whatever the factory returns.
-        tester = ceo_role.tester_agent_spec(run_id, rs).model_copy(
+        template = templates_store.resolve_template(services, run.template)
+        tester = ceo_role.tester_agent_spec(run_id, rs, template).model_copy(
             update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
         )
         store.add_agent(tester, actor_id=SYSTEM)

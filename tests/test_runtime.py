@@ -177,7 +177,7 @@ def fake_ceo_agent_spec(run_id: str, settings: Settings) -> AgentSpec:
                  budget=settings.limits.company_budget_usd * 0.3, depth=0)
 
 
-def fake_tester_agent_spec(run_id: str, settings: Settings) -> AgentSpec:
+def fake_tester_agent_spec(run_id: str, settings: Settings, template: object = None) -> AgentSpec:
     return _spec(run_id, settings, "tester", "tester", tools=ROLE_TOOLS["tester"],
                  budget=settings.limits.company_budget_usd * 0.2, depth=0, protected=True)
 

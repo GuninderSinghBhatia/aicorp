@@ -95,3 +95,56 @@ def test_cli_run_yes_fake_skips_meetings(tmp_path: Path, monkeypatch: pytest.Mon
                and e.payload.get("kind") == "meeting"]
     assert replies and all(e.payload["skipped"] for e in replies)
     assert services.store.get_run(run_id).status == "finished"
+
+
+def test_cli_content_demo_owner_speaks_via_say_in_fresh_processes(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """V3 demo through the CLI with no TTY: `run --fake --demo content` (CEO picks the
+    content studio), `approve` stops at the kickoff seat, `say --fake --demo content` speaks
+    with the scripted LLM (never a real provider), then the rest is skipped and it passes."""
+    from aicorp.demo import CONTENT_DEMO_GOAL
+
+    monkeypatch.setenv("AICORP_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AICORP_MEETINGS", "after_planning")
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
+    flags = ["--fake", "--demo", "content"]
+    assert cli.main(["run", CONTENT_DEMO_GOAL, *flags]) == 0
+    out = capsys.readouterr().out
+    run_id = RUN_ID.search(out).group(1)  # type: ignore[union-attr]
+    assert f"aicorp approve {run_id} --fake --demo content" in out
+    assert cli.main(["approve", run_id, *flags]) == 0
+    out = capsys.readouterr().out
+    assert f'aicorp say {run_id} "your words" --fake --demo content' in out
+    assert cli.main(["say", run_id, OWNER_LINE, *flags]) == 0
+    capsys.readouterr()
+    assert cli.main(["say", run_id, "--skip", "--skip-meetings", *flags]) == 0
+    assert "Verdict: PASSED" in capsys.readouterr().out
+
+    services = build_services(Settings.from_env(), llm=build_demo_llm())
+    events = services.store.events.query(run_id)
+    [selected] = [e for e in events if e.type == EventType.ORG_TEMPLATE_SELECTED]
+    assert selected.payload["template"] == "content_studio"
+    [decision] = [e for e in events if e.type == EventType.MEETING_DECISION]
+    assert OWNER_LINE in str(decision.payload.get("owner_input"))
+    assert services.store.get_run(run_id).status == "finished"
+
+
+def test_cli_closed_stdin_does_not_reject(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+    """A 'TTY' whose stdin is closed (NUL on Windows) leaves the run awaiting approval."""
+    monkeypatch.setenv("AICORP_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+
+    def eof(_prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", eof)
+    assert cli.main(["run", DEMO_GOAL, "--fake"]) == 0
+    out = capsys.readouterr().out
+    run_id = RUN_ID.search(out).group(1)  # type: ignore[union-attr]
+    assert f"aicorp approve {run_id} --fake" in out
+    services = build_services(Settings.from_env(), llm=build_demo_llm())
+    assert services.store.get_run(run_id).status != "failed"
+    assert not [e for e in services.store.events.query(run_id)
+                if e.type == EventType.ORG_APPROVED]

@@ -127,3 +127,28 @@ def test_manager_create_is_idempotent_and_get(settings: Settings) -> None:
 def test_manager_rejects_bad_run_id(settings: Settings) -> None:
     with pytest.raises(ValueError):
         WorkspaceManager(settings).create("../evil")
+
+
+def test_commit_ignores_a_file_written_after_add(ws: Workspace,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Agents run in parallel: a file written between `git add -A` and the check is not
+    staged, so this commit is a no-op (not an error) and the next one picks it up."""
+    from aicorp.workspace import manager
+
+    ws.write_text("a.txt", "a")
+    assert ws.commit("first", author="builder")
+    real_git = manager._git
+
+    def racing_git(root: Path, *args: str) -> str:
+        out = real_git(root, *args)
+        if args[:2] == ("add", "-A"):
+            (root / "late.txt").write_text("late", encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(manager, "_git", racing_git)
+    assert ws.commit("racing", author="ceo") is None
+    monkeypatch.setattr(manager, "_git", real_git)
+    assert ws.commit("next", author="ceo")
+    tracked = subprocess.run(["git", "ls-files"], cwd=ws.root, capture_output=True,
+                             text=True, check=True).stdout.split()
+    assert "late.txt" in tracked

@@ -43,7 +43,8 @@ def _git(root: Path, *args: str) -> str:
         ["git", *args], cwd=root, capture_output=True, text=True, env=env, check=False
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+        detail = (proc.stderr.strip() or proc.stdout.strip())[-500:]
+        raise RuntimeError(f"git {' '.join(args)} failed ({proc.returncode}): {detail}")
     return proc.stdout
 
 
@@ -128,7 +129,9 @@ class Workspace:
 
     def _commit_unlocked(self, message: str, *, author: str) -> str | None:
         _git(self.root, "add", "-A")
-        if not _git(self.root, "status", "--porcelain").strip():
+        # Only what was staged: agents run in parallel, so a file written after `add -A`
+        # shows in `status` but is not staged (the next commit picks it up).
+        if not _git(self.root, "diff", "--cached", "--name-only").strip():
             return None
         slug = re.sub(r"[^A-Za-z0-9_.-]", "-", author) or "agent"
         _git(

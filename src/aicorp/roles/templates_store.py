@@ -79,6 +79,10 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
     cap = run.company_budget_usd
     rs = run_settings(services.settings, run)
     builtin = ceo_role.load_template(ceo_role.DEFAULT_TEMPLATE)
+    try:  # V3: keep the source template's domain, rubric and ceo/tester/hr sections
+        source = resolve_template(services, run.template)
+    except Exception:  # noqa: BLE001 - a deleted saved template falls back to built-in
+        source = builtin
 
     ceo_spec = ceo_role.ceo_agent_spec(run_id, rs)  # throwaway; sizes the team budgets
     applied = {s.name: s for s in ceo_role.team_agent_specs(run_id, proposal, ceo_spec, rs)}
@@ -123,7 +127,7 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
         })
 
     def section(key: str) -> dict[str, Any]:
-        src = dict(builtin.get(key) or {})
+        src = dict(source.get(key) or builtin.get(key) or {})
         out = {k: src[k] for k in ("name", "team", "budget_share") if k in src}
         out["system_prompt"] = _clean(str(src.get("system_prompt", "")), run_id)
         return out
@@ -133,11 +137,14 @@ def template_from_run(services: "Services", run_id: str, name: str) -> str:
         "description": f"Saved from a finished run of template {run.template!r}.",
         "saved_from_run": True,
         "default_test_command": proposal.test_command,
+        "domain": ceo_role.template_domain(source),
         "ceo": section("ceo"),
         "tester": section("tester"),
         "hr": section("hr"),
         "roles": roles,
     }
+    if proposal.rubric:
+        doc["rubric"] = [_clean(r, run_id).strip() for r in proposal.rubric]
     text = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=100)
     return "# Company template saved from an approved org chart. Part C 2.13.\n" + text
 
