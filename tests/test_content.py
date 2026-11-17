@@ -278,5 +278,8 @@ def test_content_demo_script_shape() -> None:
     assert llm.scripts["ceo@select"][0].tool_calls[0]["args"]["name"] == "content_studio"
     [score] = llm.scripts["tester"]
     assert score.tool_calls[0]["name"] == "submit_scores"
-    assert set(score.tool_calls[0]["args"]["scores"]) == set(RUBRIC)
+    from aicorp.roles.tester import SubmitScoresArgs
+
+    parsed = SubmitScoresArgs.model_validate(score.tool_calls[0]["args"])
+    assert sorted(s.item for s in parsed.scores) == list(range(1, len(RUBRIC) + 1))
     assert "ceo@select" not in build_content_demo_llm(skip_planning=True).scripts
