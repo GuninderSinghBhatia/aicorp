@@ -70,6 +70,16 @@ plus `event: ping` / `data: {}` every 15 s while idle, and a final
 
 Every other event type only bumps `last_seq` / `event_count`.
 
+Edge cases (decided by the Lead after S4's change request; both implementations follow them):
+- A missing payload key folds to the CompanySnapshot default: "" for strings, 0 for numbers,
+  [] for lists, null for parent_id / thread_id / decision / owner_input.
+- org.rejected is not folded; human.reply only clears `pending`. A rejected run therefore
+  stays "awaiting_approval" until its run.failed arrives.
+- memo.read acts on the FIRST memo with that id. meeting.message / meeting.decision for an
+  unknown meeting_id, agent.hired without target_id, and agent events for unknown agent ids
+  are ignored. A re-hire of a known id replaces the agent in place (keeps its position).
+- An event without seq counts as seq 0.
+
 ## 3. Folding rules (apply in seq order; every event first sets last_seq = seq, event_count += 1)
 
 Run:
@@ -89,6 +99,8 @@ Agents (`agents` keeps hire order):
 - agent.hired: agents[target_id] = {id: target_id, name, role, team, parent_id, reports_to, protected, budget_usd, spent_usd: 0, status: "active", unread: 0, last_active_seq: 0, blocked_seq: 0}.
 - agent.idle / agent.reactivated / agent.retired: agents[target_id].status = "idle" / "active" / "retired" (unknown ids are ignored).
 - budget.charged: spent_usd += usd (run total); if actor_id is a known agent: its spent_usd += usd.
+- budget.allocated: agents[target_id].budget_usd = payload.new (hire carve-out, retire refund).
+- agent.reparented: agents[target_id].parent_id = payload.new_parent_id; reports_to = payload.reports_to.
 - llm.call / tool.call with a known agent actor: last_active_seq = seq.
 - tool.denied with a known agent actor, or budget.exceeded with scope "agent" and a known payload.agent_id: that agent's blocked_seq = seq.
 
