@@ -8,7 +8,7 @@ content_studio template, the CEO proposes the three content seats plus a rubric,
 script writer writes scripts/01.md..03.md, the video editor writes edit_notes.md, the social
 manager writes schedule.md, each memos the CEO, the CEO declares done once the schedule is
 in, and the rubric tester scores every rubric item high via its private `submit_scores`
-tool {scores: {item: int}, failures: [str]}.
+tool {scores: [{item: n, score: 0-5, note}], failures: [str]}.
 
 Agents are rule-based (demo.v2_script.Responder): each turn is planned from the inbox, so
 the CEO declares done only after the social manager's final status memo. Tool argument
@@ -263,8 +263,12 @@ def _social_manager_plan(inbox: list[InboxMemo]) -> list[Step]:
 
 
 def scores_args(rubric: list[str] | None = None) -> dict:
-    """Arguments of the rubric tester's submit_scores call: every item scored 5 of 5."""
-    return {"scores": {item: 5 for item in (rubric or RUBRIC)}, "failures": []}
+    """Arguments of the rubric tester's submit_scores call (roles.tester.SubmitScoresArgs):
+    every rubric item, by 1-based number, scored 5 of 5."""
+    items = rubric or RUBRIC
+    return {"scores": [{"item": i + 1, "score": 5, "note": "meets the item"}
+                       for i in range(len(items))],
+            "failures": []}
 
 
 def build_content_demo_llm(*, skip_planning: bool = False, turns: int = 40) -> FakeLLM:
