@@ -57,6 +57,11 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --yes --
 uv run aicorp events <run_id>
 # V2 demo: spec gap, sub-hire, HR hiring freeze and a denied hire in one run
 uv run aicorp run "Build a URL shortener API with tests" --fake --demo shortener --yes --budget 0.5
+# V3 demo: the CEO picks the content studio; meetings let you speak (aicorp say)
+uv run aicorp run "create a content studio plan: 3 short-video scripts and posting schedule for a football-analytics channel" --fake --demo content --yes
+# V4: the office in your browser (http://127.0.0.1:8765/): approve, speak, kill, replay
+uv run aicorp serve --fake
+uv run aicorp replay <run_id> [--at SEQ] [--json] [--step]   # no LLM calls
 
 # Real models: any LangChain provider, "provider:model" strings
 export ANTHROPIC_API_KEY=...            # or your provider's key
@@ -70,6 +75,9 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget
 | `aicorp run "<goal>" [--budget USD] [--yes] [--fake]` | Start a run, show the proposed org chart, approve, build, test, print a cost report |
 | `aicorp approve <run_id> [--reject]` | Approve or reject a proposed org chart (resumes from the checkpoint) |
 | `aicorp kill <run_id>` | Stop a live run, from any terminal |
+| `aicorp say <run_id> "<words>" \| --skip [--skip-meetings]` | Speak (or skip) in the meeting a run is waiting on |
+| `aicorp serve [--fake] [--demo todo\|shortener\|content] [--port 8765]` | Office UI and API on 127.0.0.1 (no auth until V5): live office, org chart, costs, approvals, meetings with push-to-talk voice, kill button, replay |
+| `aicorp replay <run_id> [--at SEQ] [--json] [--step]` | The company as it was at any event, rebuilt from the log with no LLM call |
 | `aicorp events <run_id> [--follow] [--json]` | Print the run's event log |
 | `aicorp org <run_id>` | Org tree with budgets, status and spend |
 | `aicorp save-template <run_id> <name> [--force]` / `aicorp templates` | Save and list company templates; start from one with `run --template <name>` |

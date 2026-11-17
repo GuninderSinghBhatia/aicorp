@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0] V4 office UI and voice (2026-11-17)
+
+### Added
+- `aicorp serve`: FastAPI on 127.0.0.1:8765 with REST for runs, org, memos, approvals, meeting speech and kill, and a Server-Sent Events stream of the event log (resume with Last-Event-ID).
+- Office UI (plain HTML + ES modules, no build step): team rooms with seated agents and live status, the owner's seat, the protected tester and HR apart from the CEO's teams, memo bubbles, org chart, cost panel with the hiring freeze, verdict, approval dialog, meeting view with the owner's input box, a big kill button with in-page confirmation, and replay with a scrubber.
+- Voice in meetings: push-to-talk speech to text for the owner and spoken agent lines (browser Web Speech API; `/api/voice/config`).
+- Replay: `aicorp replay` and `/api/runs/{id}/snapshot` rebuild the company at any event from the log alone, with no LLM, graph or provider client.
+- One written set of folding rules (docs/event-stream.md) implemented in Python and JavaScript; a parity test requires identical snapshots on recorded runs, every prefix and a malformed-events fixture. The UI's run state comes only from the event stream.
+
+### Fixed
+- Kill now ends a run parked at the approval gate or a meeting seat (it never reached another gate check).
+- Agents no longer show as working while the company waits on the owner.
+- Pytest runs inside a run get a private temp dir (intermittent "stalled" runs under load).
+- `--fake --demo shortener` fits its $0.50 cap again (it runs without meetings).
+- From the V4 review: Host allowlist and Origin / JSON checks on the no-auth local server (DNS rebinding, CSRF), approve needs an explicit body, budgets must be finite and at most $1000, replay pages through every event, push-to-talk fixes, both reducers agree on malformed payloads.
+
 ## [0.3.0] V3 meetings, tester hardening, second domain (2026-11-17)
 
 ### Added
