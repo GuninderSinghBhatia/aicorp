@@ -8,15 +8,16 @@ Team code must not be able to fake a green run, so pytest always gets:
   --noconftest            workspace conftest.py files are never loaded
   -p no:cacheprovider     no .pytest_cache in the workspace
   -c <empty pytest.ini>   an empty ini OUTSIDE the workspace, so workspace pytest.ini /
-                          pyproject / setup.cfg / tox.ini (addopts, plugins) are ignored
-  --rootdir <workspace>   node ids stay workspace-relative
+                          pyproject / setup.cfg / tox.ini (addopts, plugins) are ignored.
+                          With a sandbox the ini's directory is passed as the read-only
+                          mount "pytest_ini", so the same flag works inside a container.
+  --rootdir <workspace>   node ids stay workspace-relative ("." with a sandbox, whose
+                          commands start in the workspace root)
 and a run only counts as passed when exit_code == 0 AND the pytest summary line is
 present AND it reports at least one passed test (TestRunResult.ok).
 """
 
 from __future__ import annotations
-
-from typing import Any
 
 import os
 import re
@@ -27,6 +28,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -49,7 +51,7 @@ _TARGET_RE = re.compile(r"^(?!-)[A-Za-z0-9_./\\\-]+(::[A-Za-z0-9_.\-\[\]]+)*$")
 
 # Pytest's final summary, e.g. "1 failed, 2 passed in 0.12s" or "== 3 passed in 1.0s ==".
 _SUMMARY_RE = re.compile(
-    r"^[=\s]*((?:\d+ [a-z]+(?:, )?)+|no tests ran) in \d+(?:\.\d+)?s\b.*$", re.M
+    r"^[=\s]*((?:\d+ [a-z]+(?:, )?)+|no tests ran) in \d+(?:\.\d+)?s\b.*$", re.MULTILINE
 )
 _COUNT_RE = re.compile(r"(\d+) ([a-z]+)")
 _COUNT_KEYS = {
@@ -130,17 +132,55 @@ def validate_target(ws: Workspace, target: str) -> str:
     return rel + (sep + node if sep else "")
 
 
-def build_test_command(ws: Workspace, test_command: str, target: str = "") -> str:
-    """test_command + the isolation flags + the validated target."""
+def build_test_command(
+    ws: Workspace,
+    test_command: str,
+    target: str = "",
+    *,
+    ini: str | None = None,
+    rootdir: str | None = None,
+    mounted_target: str = "",
+) -> str:
+    """test_command + the isolation flags + the validated target.
+
+    ini / rootdir replace the host paths (sandboxed runs). mounted_target is a path outside
+    the workspace chosen by the CALLER (the tester's read-only hidden-test mount); it is
+    quoted, not validated against the workspace."""
     cmd = test_command.strip()
     flags = ["--noconftest"]
     if "no:cacheprovider" not in cmd:
         flags += ["-p", "no:cacheprovider"]
-    flags += ["-c", _quote(str(isolated_ini())),
-              "--rootdir", _quote(str(Path(ws.root).resolve()))]
+    flags += ["-c", _quote(ini or str(isolated_ini())),
+              "--rootdir", _quote(rootdir or str(Path(ws.root).resolve()))]
     cmd = f"{cmd} {' '.join(flags)}"
     tgt = validate_target(ws, target)
-    return f"{cmd} {tgt}" if tgt else cmd
+    if tgt:
+        cmd = f"{cmd} {tgt}"
+    if mounted_target:
+        cmd = f"{cmd} {_quote(mounted_target)}"
+    return cmd
+
+
+INI_MOUNT = "pytest_ini"
+
+
+def sandbox_mount_path(sandbox: Any, name: str, host_dir: Path) -> str:
+    """Where ro_mount `name` (host_dir) appears to the commands of `sandbox`.
+
+    SubprocessSandbox only learns a mount when a command runs with it, so before that its
+    mount_path raises KeyError: a subprocess mount is the host directory itself, a docker
+    mount is /mnt/<name> (Sandbox.mount_path contract)."""
+    try:
+        return str(sandbox.mount_path(name))
+    except KeyError:
+        if getattr(sandbox, "kind", "") == "subprocess":
+            return str(host_dir)
+        return f"/mnt/{name}"
+
+
+def join_mount(base: str, *parts: str) -> str:
+    """Join with "/": valid on the host (Windows included) and inside a Linux container."""
+    return "/".join([base.rstrip("/\\"), *parts])
 
 
 def run_tests(
@@ -152,14 +192,32 @@ def run_tests(
     output_cap: int,
     should_stop: Callable[[], bool] | None = None,
     sandbox: Any = None,
+    ro_mounts: dict[str, Path] | None = None,
+    mounted_target: str = "",
 ) -> TestRunResult:
     """V3: pass `sandbox` (workspace.sandbox.Sandbox) to run inside the run's sandbox;
-    None keeps the plain subprocess runner (unit tests, eval hidden suites)."""
-    cmd = build_test_command(ws, test_command, target)
+    None keeps the plain subprocess runner (unit tests, eval hidden suites).
+
+    With a sandbox, the empty pytest ini travels as the read-only mount "pytest_ini" (plus
+    the caller's ro_mounts), and mounted_target names one of the caller's ro_mounts whose
+    directory is run as an extra test target, by path sandbox.mount_path(name)."""
     if sandbox is not None:
+        ini = isolated_ini()
+        mounts = {**(ro_mounts or {}), INI_MOUNT: ini.parent}
+        ini_path = join_mount(sandbox_mount_path(sandbox, INI_MOUNT, ini.parent), ini.name)
+        extra = ""
+        if mounted_target:
+            if mounted_target not in mounts or mounted_target == INI_MOUNT:
+                raise ValueError(f"mounted_target {mounted_target!r} is not a caller ro_mount")
+            extra = sandbox_mount_path(sandbox, mounted_target, mounts[mounted_target])
+        cmd = build_test_command(ws, test_command, target, ini=ini_path, rootdir=".",
+                                 mounted_target=extra)
         res = sandbox.run(cmd, timeout_s=timeout_s, output_cap=output_cap,
-                          should_stop=should_stop)
+                          should_stop=should_stop, ro_mounts=mounts)
     else:
+        if mounted_target:
+            raise ValueError("mounted_target needs a sandbox")
+        cmd = build_test_command(ws, test_command, target)
         res = run_command(cmd, Path(ws.root), timeout_s, output_cap, should_stop=should_stop)
     counts = parse_pytest_summary(res.output) if not (res.timed_out or res.killed) else None
     c = counts or {}
