@@ -79,6 +79,29 @@ def test_ro_mount_is_read_only(sandbox: DockerSandbox, settings: Settings) -> No
     assert not (hidden / "x").exists()
 
 
+def test_ro_mount_command_cannot_write_workspace_but_can_write_tmp(
+        sandbox: DockerSandbox, settings: Settings) -> None:
+    """V3 fix: hidden tests cannot be exfiltrated. A command that gets ro_mounts (the
+    tester's hidden suite) sees the workspace read-only, so team code imported by a hidden
+    test cannot copy /mnt/hidden into it; /tmp and HOME stay writable."""
+    hidden = settings.tester_dir / "itest" / "hidden"
+    res = _run(sandbox, "touch /workspace/planted; echo touch=$?; "
+                        "cp /mnt/hidden/test_hidden.py /workspace/stolen.py; echo cp=$?; "
+                        "mkdir -p /workspace/sub; echo mkdir=$?; "
+                        "echo ok > /tmp/scratch && cat /tmp/scratch; "
+                        "touch \"$HOME/.rc\" && echo home=ok",
+               ro_mounts={"hidden": hidden})
+    out = res.output
+    assert "touch=0" not in out and "cp=0" not in out and "mkdir=0" not in out, out
+    assert "ok" in out.splitlines() and "home=ok" in out, out
+    assert not (sandbox.root / "planted").exists()
+    assert not (sandbox.root / "stolen.py").exists()
+    assert not (sandbox.root / "sub").exists()
+    # Commands without ro_mounts are unchanged: the workspace is still writable there.
+    assert _run(sandbox, "touch /workspace/fine").exit_code == 0
+    assert (sandbox.root / "fine").exists()
+
+
 def test_kill_switch_ends_background_processes(sandbox: DockerSandbox) -> None:
     stop = threading.Event()
     threading.Timer(2.0, stop.set).start()

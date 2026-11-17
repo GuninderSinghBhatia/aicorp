@@ -232,7 +232,11 @@ def test_ro_mounts_use_short_lived_container(settings: Settings, ws: Path,
     assert _value(argv, "--network") == "none" and "--read-only" in argv
     assert _value(argv, "--cap-drop") == "ALL"
     mounts = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
-    assert mounts == [f"{host_path(ws)}:/workspace", f"{host_path(hidden)}:/mnt/hidden:ro"]
+    # Contract: with ro_mounts the workspace is READ-ONLY too (team code imported by a
+    # hidden test must not copy /mnt/hidden into the workspace); /tmp is a writable tmpfs.
+    assert mounts == [f"{host_path(ws)}:/workspace:ro", f"{host_path(hidden)}:/mnt/hidden:ro"]
+    assert _value(argv, "--tmpfs") == "/tmp"
+    assert "HOME=/tmp" in [argv[i + 1] for i, a in enumerate(argv) if a == "-e"]
     envs = [argv[i + 1] for i, a in enumerate(argv) if a == "-e"]
     assert envs == [f"{k}={v}" for k, v in CONTAINER_ENV.items()]
     assert argv[-3:] == ["sh", "-c", "pytest /mnt/hidden"]
