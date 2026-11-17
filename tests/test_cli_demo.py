@@ -55,10 +55,17 @@ def test_skip_planning_drops_only_propose_org() -> None:
         assert len(skipped.scripts[name]) == len(full.scripts[name])
 
 
+def _main_scripts(llm: object) -> dict:
+    return {k: v for k, v in llm.scripts.items() if "@" not in k}  # type: ignore[attr-defined]
+
+
 def test_scripts_use_frozen_tool_args_and_end_turns_with_text() -> None:
     llm = build_demo_llm(skip_planning=True)
-    assert set(llm.scripts) == {"ceo", "planner", "builder", "tester"}
-    for name, items in llm.scripts.items():
+    main = _main_scripts(llm)
+    assert set(main) == {"ceo", "planner", "builder", "tester"}
+    # V3: meeting speech is scripted under side identities, never in the main scripts
+    assert set(llm.scripts) - set(main) == {"ceo@meeting", "planner@meeting", "builder@meeting"}
+    for name, items in main.items():
         for item in items:
             for call in _calls(item):
                 required, optional = FROZEN_ARGS[call["name"]]
@@ -79,7 +86,7 @@ def test_scripts_use_frozen_tool_args_and_end_turns_with_text() -> None:
 def test_memo_routing() -> None:
     llm = build_demo_llm(skip_planning=True)
     memos = {name: [c["args"]["to"] for item in items for c in _calls(item) if c["name"] == "send_memo"]
-             for name, items in llm.scripts.items()}
+             for name, items in _main_scripts(llm).items()}
     # ceo -> planner -> builder -> ceo; nobody else wakes the CEO before the build is done
     assert memos == {"ceo": ["planner"], "planner": ["builder"], "builder": ["ceo"], "tester": []}
 
