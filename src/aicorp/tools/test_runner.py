@@ -378,24 +378,14 @@ def run_tests(
                              output_cap=output_cap, should_stop=should_stop,
                              ro_mounts=ro_mounts, mounted_target=mounted_target,
                              import_mode=import_mode)
-    if sandbox is not None:
-        ini = isolated_ini()
-        mounts = {**(ro_mounts or {}), INI_MOUNT: ini.parent}
-        ini_path = join_mount(sandbox_mount_path(sandbox, INI_MOUNT, ini.parent), ini.name)
-        extra = ""
-        if mounted_target:
-            if mounted_target not in mounts or mounted_target == INI_MOUNT:
-                raise ValueError(f"mounted_target {mounted_target!r} is not a caller ro_mount")
-            extra = sandbox_mount_path(sandbox, mounted_target, mounts[mounted_target])
-        cmd = build_test_command(ws, test_command, target, ini=ini_path, rootdir=".",
-                                 mounted_target=extra)
-        res = sandbox.run(cmd, timeout_s=timeout_s, output_cap=output_cap,
-                          should_stop=should_stop, ro_mounts=mounts)
-    else:
-        if mounted_target:
-            raise ValueError("mounted_target needs a sandbox")
-        cmd = build_test_command(ws, test_command, target)
-        res = run_command(cmd, Path(ws.root), timeout_s, output_cap, should_stop=should_stop)
+    basetemp, holder = _private_basetemp(sandbox)
+    try:
+        res = _run_plain(ws, test_command, target, sandbox=sandbox, timeout_s=timeout_s,
+                         output_cap=output_cap, should_stop=should_stop, ro_mounts=ro_mounts,
+                         mounted_target=mounted_target, basetemp=basetemp)
+    finally:
+        if holder is not None:
+            shutil.rmtree(holder, ignore_errors=True)
     counts = parse_pytest_summary(res.output) if not (res.timed_out or res.killed) else None
     c = counts or {}
     return TestRunResult(
@@ -411,7 +401,41 @@ def run_tests(
     )
 
 
+def _run_plain(ws: Workspace, test_command: str, target: str, *, sandbox: Any,
+               timeout_s: float, output_cap: int, should_stop: Callable[[], bool] | None,
+               ro_mounts: dict[str, Path] | None, mounted_target: str,
+               basetemp: str) -> Any:
+    if sandbox is not None:
+        ini = isolated_ini()
+        mounts = {**(ro_mounts or {}), INI_MOUNT: ini.parent}
+        ini_path = join_mount(sandbox_mount_path(sandbox, INI_MOUNT, ini.parent), ini.name)
+        extra = ""
+        if mounted_target:
+            if mounted_target not in mounts or mounted_target == INI_MOUNT:
+                raise ValueError(f"mounted_target {mounted_target!r} is not a caller ro_mount")
+            extra = sandbox_mount_path(sandbox, mounted_target, mounts[mounted_target])
+        cmd = build_test_command(ws, test_command, target, ini=ini_path, rootdir=".",
+                                 mounted_target=extra, extra_flags=[basetemp])
+        return sandbox.run(cmd, timeout_s=timeout_s, output_cap=output_cap,
+                           should_stop=should_stop, ro_mounts=mounts)
+    if mounted_target:
+        raise ValueError("mounted_target needs a sandbox")
+    cmd = build_test_command(ws, test_command, target, extra_flags=[basetemp])
+    return run_command(cmd, Path(ws.root), timeout_s, output_cap, should_stop=should_stop)
+
+
 _IMPORT_MODES = ("prepend", "append", "importlib")
+
+
+def _private_basetemp(sandbox: Any) -> tuple[str, Path | None]:
+    """A --basetemp for one pytest run, so it never shares (or prunes) the machine-wide
+    %TEMP%/pytest-of-<user> dirs with other pytest processes (a race that made collection
+    fail with a stat error under load). Host runs: a fresh private dir (returned for
+    cleanup); container runs: a unique path under the container's /tmp."""
+    if sandbox is None or getattr(sandbox, "kind", "") == "subprocess":
+        holder = Path(tempfile.mkdtemp(prefix="aicorp-pt-"))
+        return f"--basetemp={_quote(str(holder / 't'))}", holder
+    return f"--basetemp=/tmp/aicorp-pt-{secrets.token_hex(8)}", None
 
 
 def _run_isolated(ws: Workspace, test_command: str, target: str, *, sandbox: Any,
@@ -436,7 +460,8 @@ def _run_isolated(ws: Workspace, test_command: str, target: str, *, sandbox: Any
         junit = str(report_dir / f"{nonce}.xml")
     else:
         junit = f"/tmp/aicorp-junit-{nonce}.xml"
-    flags = ["--disable-plugin-autoload", f"--junitxml={_quote(junit)}"]
+    basetemp, bt_holder = _private_basetemp(sandbox)
+    flags = ["--disable-plugin-autoload", f"--junitxml={_quote(junit)}", basetemp]
     if import_mode:
         if import_mode not in _IMPORT_MODES:
             raise ValueError(f"invalid import_mode {import_mode!r}")
@@ -460,6 +485,8 @@ def _run_isolated(ws: Workspace, test_command: str, target: str, *, sandbox: Any
     finally:
         if report_dir is not None:
             shutil.rmtree(report_dir, ignore_errors=True)
+        if bt_holder is not None:
+            shutil.rmtree(bt_holder, ignore_errors=True)
     output = re.sub(rf"\n?^{JUNIT_MARK} {nonce} .*$", "", res.output, flags=re.MULTILINE)
     stopped = res.timed_out or res.killed
     counts = parse_pytest_summary(output) if not stopped else None
