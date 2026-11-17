@@ -1,0 +1,3543 @@
+[
+ {
+  "id": "01M7MWHDB6N7A5FY7A4X4K55T0",
+  "seq": 728,
+  "ts": "2026-11-17T13:53:27.398914Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "run.started",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "goal": "Build a URL shortener API with tests",
+   "budget_usd": 0.5,
+   "template": "code_company"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDBGK6BHDV1EB7WRYRGV",
+  "seq": 729,
+  "ts": "2026-11-17T13:53:27.408331Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "payload": {
+   "name": "ceo",
+   "role": "ceo",
+   "team": "leadership",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "list_files",
+    "declare_done",
+    "hire",
+    "request_retire"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.075,
+   "depth": 0,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDE1EMBP7S5N6YQFR4AJ",
+  "seq": 730,
+  "ts": "2026-11-17T13:53:27.489672Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "propose_org"
+   ],
+   "text": "",
+   "reserved_usd": 0.010082
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDE51PMK6Q0KJSCXBPGP",
+  "seq": 731,
+  "ts": "2026-11-17T13:53:27.493691Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDE90KNG8GE7VABDWBW2",
+  "seq": 732,
+  "ts": "2026-11-17T13:53:27.497862Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "org.proposed",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "roles": [
+    {
+     "name": "planner",
+     "role": "planner",
+     "team": "engineering",
+     "system_prompt": "You are the planner and the author of SPEC.md. Turn the CEO's brief into SPEC.md, hand the builder a task memo, and answer spec_gap memos in their thread.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files"
+     ],
+     "budget_usd": 0.1,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "builder",
+     "role": "builder",
+     "team": "engineering",
+     "system_prompt": "You are the builder. Implement SPEC.md with tests, run them, and report status to the CEO. Ask the planner about spec gaps; hire an intern for separable work.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests",
+      "hire"
+     ],
+     "budget_usd": 0.2,
+     "can_hire": true,
+     "max_children": 2
+    },
+    {
+     "name": "fixer",
+     "role": "fixer",
+     "team": "engineering",
+     "system_prompt": "You are the fixer. When tests fail, find the bug, fix it and re-run the tests.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.1,
+     "can_hire": false,
+     "max_children": 0
+    }
+   ],
+   "spec": "A pure-Python URL shortener API in shortener.py (standard library only, in memory, no network). URLShortener().shorten(url) validates the URL (http or https with a host, else InvalidURL, a ValueError) and returns a 6-character base62 code; resolve(code) returns the original URL, counts a hit, and raises UnknownCode (a KeyError) for unknown codes; stats(code) returns {'url', 'hits'}; short_url(code) joins the base URL and the code. Tests live in test_shortener.py and run with pytest.",
+   "acceptance_criteria": [
+    "shorten() returns a 6-character base62 code and resolve() returns the original URL.",
+    "Invalid URLs (not http/https, or no host) raise InvalidURL.",
+    "Unknown codes raise UnknownCode.",
+    "resolve() counts hits and stats() reports them.",
+    "test_shortener.py covers the API and the test command exits 0."
+   ],
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "rubric": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDEHHK2G1AYBSMDJGWHG",
+  "seq": 733,
+  "ts": "2026-11-17T13:53:27.505370Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "org_approval",
+   "proposal_event_id": "01M7MWHDE90KNG8GE7VABDWBW2"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDEWXR9TCR02D82MJ2E9",
+  "seq": 734,
+  "ts": "2026-11-17T13:53:27.516695Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "approved": true,
+   "note": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDF0X34G5JB4WC5H0NYK",
+  "seq": 735,
+  "ts": "2026-11-17T13:53:27.520357Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "org.approved",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "roles": [
+    {
+     "name": "planner",
+     "role": "planner",
+     "team": "engineering",
+     "system_prompt": "You are the planner and the author of SPEC.md. Turn the CEO's brief into SPEC.md, hand the builder a task memo, and answer spec_gap memos in their thread.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files"
+     ],
+     "budget_usd": 0.1,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "builder",
+     "role": "builder",
+     "team": "engineering",
+     "system_prompt": "You are the builder. Implement SPEC.md with tests, run them, and report status to the CEO. Ask the planner about spec gaps; hire an intern for separable work.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests",
+      "hire"
+     ],
+     "budget_usd": 0.2,
+     "can_hire": true,
+     "max_children": 2
+    },
+    {
+     "name": "fixer",
+     "role": "fixer",
+     "team": "engineering",
+     "system_prompt": "You are the fixer. When tests fail, find the bug, fix it and re-run the tests.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.1,
+     "can_hire": false,
+     "max_children": 0
+    }
+   ],
+   "spec": "A pure-Python URL shortener API in shortener.py (standard library only, in memory, no network). URLShortener().shorten(url) validates the URL (http or https with a host, else InvalidURL, a ValueError) and returns a 6-character base62 code; resolve(code) returns the original URL, counts a hit, and raises UnknownCode (a KeyError) for unknown codes; stats(code) returns {'url', 'hits'}; short_url(code) joins the base URL and the code. Tests live in test_shortener.py and run with pytest.",
+   "acceptance_criteria": [
+    "shorten() returns a 6-character base62 code and resolve() returns the original URL.",
+    "Invalid URLs (not http/https, or no host) raise InvalidURL.",
+    "Unknown codes raise UnknownCode.",
+    "resolve() counts hits and stats() reports them.",
+    "test_shortener.py covers the API and the test command exits 0."
+   ],
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "rubric": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDF3TTGDYPVVDTWJ9YN3",
+  "seq": 736,
+  "ts": "2026-11-17T13:53:27.523427Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "payload": {
+   "name": "planner",
+   "role": "planner",
+   "team": "engineering",
+   "parent_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+   "reports_to": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.075,
+   "depth": 1,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDF644M65HMKNGV8V2YR",
+  "seq": 737,
+  "ts": "2026-11-17T13:53:27.526823Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "payload": {
+   "name": "builder",
+   "role": "builder",
+   "team": "engineering",
+   "parent_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+   "reports_to": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files",
+    "run_shell",
+    "run_tests",
+    "hire",
+    "request_retire"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.15,
+   "depth": 1,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDF85AMF55Z5XXWHTXSQ",
+  "seq": 738,
+  "ts": "2026-11-17T13:53:27.528935Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN2",
+  "payload": {
+   "name": "fixer",
+   "role": "fixer",
+   "team": "engineering",
+   "parent_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+   "reports_to": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files",
+    "run_shell",
+    "run_tests"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.075,
+   "depth": 1,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFBPCBTN48JEEHKKJSK",
+  "seq": 739,
+  "ts": "2026-11-17T13:53:27.531093Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "payload": {
+   "name": "tester",
+   "role": "tester",
+   "team": "independent",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [
+    "read_file",
+    "list_files",
+    "run_tests"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.05,
+   "depth": 0,
+   "protected": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFDYZ5SPB16R2REE39Z",
+  "seq": 740,
+  "ts": "2026-11-17T13:53:27.533416Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "payload": {
+   "name": "hr",
+   "role": "hr",
+   "team": "hr",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [],
+   "model": "fake:scripted",
+   "budget_usd": 0.025,
+   "depth": 0,
+   "protected": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFFTK9TGANBEAWSHEXW",
+  "seq": 741,
+  "ts": "2026-11-17T13:53:27.535614Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "owner",
+  "target_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "payload": {
+   "memo_id": "01M7MWHDFFTK9TGANBEAWSHEXT",
+   "kind": "task",
+   "subject": "Deliver: Build a URL shortener API with tests",
+   "body": "Goal: Build a URL shortener API with tests\n\nApproved spec:\nA pure-Python URL shortener API in shortener.py (standard library only, in memory, no network). URLShortener().shorten(url) validates the URL (http or https with a host, else InvalidURL, a ValueError) and returns a 6-character base62 code; resolve(code) returns the original URL, counts a hit, and raises UnknownCode (a KeyError) for unknown codes; stats(code) returns {'url', 'hits'}; short_url(code) joins the base URL and the code. Tests live in test_shortener.py and run with pytest.\n\nAcceptance criteria:\n- shorten() returns a 6-character base62 code and resolve() returns the original URL.\n- Invalid URLs (not http/https, or no host) raise InvalidURL.\n- Unknown codes raise UnknownCode.\n- resolve() counts hits and stats() reports them.\n- test_shortener.py covers the API and the test command exits 0.\n\nTest command: python -m pytest -q -p no:cacheprovider",
+   "artifact_refs": [],
+   "thread_id": "01M7MWHDFFTK9TGANBEAWSHEXV",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFKR3X5379XXBQRRZZQ",
+  "seq": 742,
+  "ts": "2026-11-17T13:53:27.539158Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "sandbox.started",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFPPA1J3D2RRN974XEA",
+  "seq": 743,
+  "ts": "2026-11-17T13:53:27.542987Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "tester@prepare",
+   "tool_calls": [
+    "write_acceptance_tests"
+   ],
+   "text": "",
+   "reserved_usd": 0.008873
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFS5JP318FYXFFDQWE5",
+  "seq": 744,
+  "ts": "2026-11-17T13:53:27.545244Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDFXEXTYM16RCXSW0N3S",
+  "seq": 745,
+  "ts": "2026-11-17T13:53:27.549682Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "artifact.written",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MWHDFXEXTYM16RCXSW0N3R",
+   "path": "acceptance_tests/test_acceptance_shortener_codes.py",
+   "sha256": "58ada8752d9d620d8379393f9b825310b3f3f59ec358ffcb6ae358d6c8a50624"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDK3TR0RM58M67VDCS1D",
+  "seq": 746,
+  "ts": "2026-11-17T13:53:27.651909Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "test.prepared",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "kind": "code",
+   "visible": [
+    "acceptance_tests/test_acceptance_shortener_codes.py"
+   ],
+   "hidden_count": 1,
+   "rejected": 0,
+   "visible_sha256": {
+    "acceptance_tests/test_acceptance_shortener_codes.py": "58ada8752d9d620d8379393f9b825310b3f3f59ec358ffcb6ae358d6c8a50624"
+   },
+   "domain": "code",
+   "template": "code_company",
+   "hidden_isolated": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDKF0GPN6D5JZ4EVVMAQ",
+  "seq": 747,
+  "ts": "2026-11-17T13:53:27.663748Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": "01M7MWHDFFTK9TGANBEAWSHEXT",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDKM4YWZWPW5VFA1EHEH",
+  "seq": 748,
+  "ts": "2026-11-17T13:53:27.668130Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.011125
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDKPYDG65BH2MS9T4VAQ",
+  "seq": 749,
+  "ts": "2026-11-17T13:53:27.670415Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDKR49ZG5XWCS24CDWG6",
+  "seq": 750,
+  "ts": "2026-11-17T13:53:27.672838Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "payload": {
+   "memo_id": "01M7MWHDKR49ZG5XWCS24CDWG5",
+   "kind": "task",
+   "subject": "Write SPEC.md for the URL shortener",
+   "body": "Owner approved the plan. Write SPEC.md from the approved spec and acceptance criteria, then send the builder a task memo to implement it.",
+   "artifact_refs": [],
+   "thread_id": "01M7MWHDKR49ZG5XWCS24CDWG4",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDKV3K02524THTZYP8SN",
+  "seq": 751,
+  "ts": "2026-11-17T13:53:27.675339Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"planner\", \"kind\": \"task\", \"subject\": \"Write SPEC.md for the URL shortener\", \"body\": \"Owner approved the plan. Write SPEC.md from the approved spec and acceptance criteria, then send the builder a task memo to implement it.\"}",
+   "ok": true,
+   "output": "memo 01M7MWHDKR49ZG5XWCS24CDWG5 sent to planner (thread 01M7MWHDKR49ZG5XWCS24CDWG4)",
+   "agent_name": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDKYGKTWQ49Q6CSBGDFV",
+  "seq": 752,
+  "ts": "2026-11-17T13:53:27.678006Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.011262
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDM0PRG9M0GGEKG52JNK",
+  "seq": 753,
+  "ts": "2026-11-17T13:53:27.680292Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDN9NWDE0QG22J3J17RD",
+  "seq": 754,
+  "ts": "2026-11-17T13:53:27.721813Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": "01M7MWHDKR49ZG5XWCS24CDWG5",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDND36MCSWE3F2X4YDH1",
+  "seq": 755,
+  "ts": "2026-11-17T13:53:27.725744Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.009967
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDNGRV7JK6C8G4387PH9",
+  "seq": 756,
+  "ts": "2026-11-17T13:53:27.728211Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDNMKRRV0XCY85XG88FP",
+  "seq": 757,
+  "ts": "2026-11-17T13:53:27.732042Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "artifact.written",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MWHDNKZ6T64D3MZMYG0TZA",
+   "path": "SPEC.md",
+   "sha256": "9656ad676ba595c68ed74342039a4f766d78f82903d7dda9a423d4377734487f"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDNPRVVR6W5FXF1A2QAW",
+  "seq": 758,
+  "ts": "2026-11-17T13:53:27.734562Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"SPEC.md\", \"content\": \"# SPEC: URL shortener API\\n\\n## Goal\\nAn in-memory URL shortener API in pure Python (standard library only, no network).\\n\\n## Files\\n- `shortener.py`: the API.\\n- `test_shortener.py`: pytest tests.\\n\\n## API\\n| Call | Behaviour |\\n|---|---|\\n| `URLShortener(base_url=\\\"https://sho.rt/\\\")` | New, empty shortener. |\\n| `shorten(url) -> str` | Validate, store, return a 6-character base62 code (`000001`, `000002`, ...). |\\n| `resolve(code) -> str` | Original URL; coun...",
+   "ok": true,
+   "output": "wrote SPEC.md (artifact 01M7MWHDNKZ6T64D3MZMYG0TZA)",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDNSCM308W18ZD3QR8QD",
+  "seq": 759,
+  "ts": "2026-11-17T13:53:27.737083Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.01032
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDNVFVAPBAPETCSNX2ZE",
+  "seq": 760,
+  "ts": "2026-11-17T13:53:27.739071Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDNYTNA7TZ331QCHWCT4",
+  "seq": 761,
+  "ts": "2026-11-17T13:53:27.742038Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "payload": {
+   "memo_id": "01M7MWHDNXCTM8VEPAK8GSM1HC",
+   "kind": "task",
+   "subject": "Implement shortener.py per SPEC.md",
+   "body": "Implement shortener.py with pytest tests in test_shortener.py exactly as SPEC.md describes, run the tests, then send the CEO a status memo.",
+   "artifact_refs": [
+    "01M7MWHDNKZ6T64D3MZMYG0TZA"
+   ],
+   "thread_id": "01M7MWHDNXCTM8VEPAK8GSM1HB",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDP0XQ546B0GDHA4MABT",
+  "seq": 762,
+  "ts": "2026-11-17T13:53:27.744249Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"builder\", \"kind\": \"task\", \"subject\": \"Implement shortener.py per SPEC.md\", \"body\": \"Implement shortener.py with pytest tests in test_shortener.py exactly as SPEC.md describes, run the tests, then send the CEO a status memo.\", \"artifact_refs\": [\"SPEC.md\"]}",
+   "ok": true,
+   "output": "memo 01M7MWHDNXCTM8VEPAK8GSM1HC sent to builder (thread 01M7MWHDNXCTM8VEPAK8GSM1HB); refs: 01M7MWHDNKZ6T64D3MZMYG0TZA",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDP2XP4MW06WJTCPFGBY",
+  "seq": 763,
+  "ts": "2026-11-17T13:53:27.746641Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.010479
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDP4K2CDJ3NGCFMKBBMQ",
+  "seq": 764,
+  "ts": "2026-11-17T13:53:27.748955Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDS85SXYQC7HKCHK34Y9",
+  "seq": 765,
+  "ts": "2026-11-17T13:53:27.848571Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDNXCTM8VEPAK8GSM1HC",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDSD9TZT11J1WNR5HD5F",
+  "seq": 766,
+  "ts": "2026-11-17T13:53:27.853904Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "read_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.011215
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDSH5CPWW6HJX4FGFCFV",
+  "seq": 767,
+  "ts": "2026-11-17T13:53:27.857069Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDSRKC466VN1SWNNPR9D",
+  "seq": 768,
+  "ts": "2026-11-17T13:53:27.864135Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "read_file",
+   "args": "{\"path\": \"SPEC.md\"}",
+   "ok": true,
+   "output": "# SPEC: URL shortener API\n\n## Goal\nAn in-memory URL shortener API in pure Python (standard library only, no network).\n\n## Files\n- `shortener.py`: the API.\n- `test_shortener.py`: pytest tests.\n\n## API\n| Call | Behaviour |\n|---|---|\n| `URLShortener(base_url=\"https://sho.rt/\")` | New, empty shortener. |\n| `shorten(url) -> str` | Validate, store, return a 6-character base62 code (`000001`, `000002`, ...). |\n| `resolve(code) -> str` | Original URL; counts one hit. Unknown code: `UnknownCode` (a `KeyE...",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDSTDSDCY12FGBCFH6HD",
+  "seq": 769,
+  "ts": "2026-11-17T13:53:27.866582Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.011536
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDSWNQ13K3EA13XVPWAG",
+  "seq": 770,
+  "ts": "2026-11-17T13:53:27.868802Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDSZ2YGBPF3V5HZJSXQ3",
+  "seq": 771,
+  "ts": "2026-11-17T13:53:27.871766Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "payload": {
+   "memo_id": "01M7MWHDSZ2YGBPF3V5HZJSXQ2",
+   "kind": "spec_gap",
+   "subject": "Spec gap: duplicate URLs",
+   "body": "SPEC.md does not say what happens on duplicate URLs: when the same URL is shortened twice, do we return the existing code or create a new one? Are hits shared?",
+   "artifact_refs": [
+    "01M7MWHDNKZ6T64D3MZMYG0TZA"
+   ],
+   "thread_id": "01M7MWHDNXCTM8VEPAK8GSM1HB",
+   "requires_response": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDT2MWD4V5X0KAYXPTCQ",
+  "seq": 772,
+  "ts": "2026-11-17T13:53:27.874340Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"planner\", \"kind\": \"spec_gap\", \"subject\": \"Spec gap: duplicate URLs\", \"body\": \"SPEC.md does not say what happens on duplicate URLs: when the same URL is shortened twice, do we return the existing code or create a new one? Are hits shared?\", \"artifact_refs\": [\"SPEC.md\"], \"requires_response\": true, \"thread_id\": \"01M7MWHDNXCTM8VEPAK8GSM1HB\"}",
+   "ok": true,
+   "output": "memo 01M7MWHDSZ2YGBPF3V5HZJSXQ2 sent to planner (thread 01M7MWHDNXCTM8VEPAK8GSM1HB); refs: 01M7MWHDNKZ6T64D3MZMYG0TZA",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDT4G92KR362WQKM5T9W",
+  "seq": 773,
+  "ts": "2026-11-17T13:53:27.876952Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.011723
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDT7WYB9NPY6FF2ZYT0J",
+  "seq": 774,
+  "ts": "2026-11-17T13:53:27.879258Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDV7HGMNW3N8NZWGEDSR",
+  "seq": 775,
+  "ts": "2026-11-17T13:53:27.911672Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.idle",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN2",
+  "payload": {
+   "reason": "no turn since superstep 0, no unread memos; idle at superstep 3"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDVHB7HEJEFXP4BBPKS5",
+  "seq": 776,
+  "ts": "2026-11-17T13:53:27.921090Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": "01M7MWHDSZ2YGBPF3V5HZJSXQ2",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDVMAW54GWYNR070Y94N",
+  "seq": 777,
+  "ts": "2026-11-17T13:53:27.924977Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.009994
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDVR89190GX7P8XC5A5S",
+  "seq": 778,
+  "ts": "2026-11-17T13:53:27.928038Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDVV30SKS2Z0P528NAXQ",
+  "seq": 779,
+  "ts": "2026-11-17T13:53:27.931405Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "artifact.written",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MWHDVV30SKS2Z0P528NAXP",
+   "path": "SPEC.md",
+   "sha256": "651ccfca3a836a639bbaa0fc0b20767d51e4d1b1ba66075faaa9f9d9681d5ca7"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDVXW5BRP4PQWE8GF12S",
+  "seq": 780,
+  "ts": "2026-11-17T13:53:27.933721Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"SPEC.md\", \"content\": \"# SPEC: URL shortener API\\n\\n## Goal\\nAn in-memory URL shortener API in pure Python (standard library only, no network).\\n\\n## Files\\n- `shortener.py`: the API.\\n- `test_shortener.py`: pytest tests.\\n\\n## API\\n| Call | Behaviour |\\n|---|---|\\n| `URLShortener(base_url=\\\"https://sho.rt/\\\")` | New, empty shortener. |\\n| `shorten(url) -> str` | Validate, store, return a 6-character base62 code (`000001`, `000002`, ...). |\\n| `resolve(code) -> str` | Original URL; coun...",
+   "ok": true,
+   "output": "wrote SPEC.md (artifact 01M7MWHDVV30SKS2Z0P528NAXP)",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDVZSEH15A9SNT6YZNRA",
+  "seq": 781,
+  "ts": "2026-11-17T13:53:27.935945Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.010406
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDW18Z6MS7A40YHQN5BA",
+  "seq": 782,
+  "ts": "2026-11-17T13:53:27.937967Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDW5T6EN5VW4AQ24EHJ4",
+  "seq": 783,
+  "ts": "2026-11-17T13:53:27.941032Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "payload": {
+   "memo_id": "01M7MWHDW4NFPN2VGV4X1D9HC2",
+   "kind": "answer",
+   "subject": "Re: Spec gap: duplicate URLs",
+   "body": "Return the existing code: one URL maps to exactly one code, shortening it again creates no new entry and the hit counter is shared. SPEC.md now says so.",
+   "artifact_refs": [
+    "01M7MWHDVV30SKS2Z0P528NAXP"
+   ],
+   "thread_id": "01M7MWHDNXCTM8VEPAK8GSM1HB",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDW79TQ96NX33VGR71FH",
+  "seq": 784,
+  "ts": "2026-11-17T13:53:27.943355Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"builder\", \"kind\": \"answer\", \"subject\": \"Re: Spec gap: duplicate URLs\", \"body\": \"Return the existing code: one URL maps to exactly one code, shortening it again creates no new entry and the hit counter is shared. SPEC.md now says so.\", \"artifact_refs\": [\"SPEC.md\"], \"thread_id\": \"01M7MWHDNXCTM8VEPAK8GSM1HB\"}",
+   "ok": true,
+   "output": "memo 01M7MWHDW4NFPN2VGV4X1D9HC2 sent to builder (thread 01M7MWHDNXCTM8VEPAK8GSM1HB); refs: 01M7MWHDVV30SKS2Z0P528NAXP",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDW94B759D4X5DVWMXNZ",
+  "seq": 785,
+  "ts": "2026-11-17T13:53:27.945779Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.010581
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDWB5003N9HSE87F6AMY",
+  "seq": 786,
+  "ts": "2026-11-17T13:53:27.947851Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZDD17PDTKH2M4VF753",
+  "seq": 787,
+  "ts": "2026-11-17T13:53:28.045286Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDW4NFPN2VGV4X1D9HC2",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZJG57D4PFMDBBMCB12",
+  "seq": 788,
+  "ts": "2026-11-17T13:53:28.050092Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "hire"
+   ],
+   "text": "",
+   "reserved_usd": 0.011218
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZMY1VN71530NAS07Q4",
+  "seq": 789,
+  "ts": "2026-11-17T13:53:28.052544Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZQ170JTQKJDD7QAG0T",
+  "seq": 790,
+  "ts": "2026-11-17T13:53:28.055378Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.allocated",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "payload": {
+   "name": "builder",
+   "old": 0.15,
+   "new": 0.12,
+   "reason": "hire intern1"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZSYR1YDBH7ND9WEQ5F",
+  "seq": 791,
+  "ts": "2026-11-17T13:53:28.057454Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.hired",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "payload": {
+   "name": "intern1",
+   "role": "intern",
+   "team": "engineering",
+   "parent_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+   "reports_to": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.03,
+   "depth": 2,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZVTHA2QTN3X1VB2K6M",
+  "seq": 792,
+  "ts": "2026-11-17T13:53:28.059776Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "payload": {
+   "memo_id": "01M7MWHDZVTHA2QTN3X1VB2K6J",
+   "kind": "task",
+   "subject": "Write tests for the URL shortener",
+   "body": "Write test_shortener.py (pytest) for shortener.py as SPEC.md describes: round trip, duplicate URLs return the same code, invalid URLs raise InvalidURL, unknown codes raise UnknownCode, hits are counted. Send me a status memo when done.",
+   "artifact_refs": [],
+   "thread_id": "01M7MWHDZVTHA2QTN3X1VB2K6K",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHDZZ3NTW6GG435TF8D6W",
+  "seq": 793,
+  "ts": "2026-11-17T13:53:28.063980Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "hire",
+   "args": "{\"name\": \"intern1\", \"role\": \"intern\", \"team\": \"engineering\", \"system_prompt\": \"You are an intern on the engineering team. Do exactly the task in your first memo, then report to whoever hired you with a status memo.\", \"tools\": [\"send_memo\", \"read_file\", \"write_file\", \"list_files\"], \"budget_usd\": 0.03, \"can_hire\": false, \"max_children\": 0, \"model\": \"\", \"task_subject\": \"Write tests for the URL shortener\", \"task_body\": \"Write test_shortener.py (pytest) for shortener.py as SPEC.md describes: round tr...",
+   "ok": true,
+   "output": "hired intern1 (intern, budget $0.03)",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE02B821R58E6WERTPHQ",
+  "seq": 794,
+  "ts": "2026-11-17T13:53:28.066186Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.011479
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE04ZX5TM3FQ3NGRS1JH",
+  "seq": 795,
+  "ts": "2026-11-17T13:53:28.068254Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE13XC718MWFF6BV71DX",
+  "seq": 796,
+  "ts": "2026-11-17T13:53:28.099491Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "hr",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008918
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE15K9V0AEXYGZGHTY06",
+  "seq": 797,
+  "ts": "2026-11-17T13:53:28.101652Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE18MV71HMCZY27KFT6R",
+  "seq": 798,
+  "ts": "2026-11-17T13:53:28.104083Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "hr.report",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": "owner",
+  "payload": {
+   "superstep": 5,
+   "final": false,
+   "numbers": {
+    "superstep": 5,
+    "company": {
+     "spent_usd": 0.03,
+     "cap_usd": 0.5,
+     "fraction": 0.06
+    },
+    "hiring_frozen": false,
+    "teams": {
+     "leadership": {
+      "spent_usd": 0.006,
+      "budget_usd": 0.075,
+      "agents": 1
+     },
+     "engineering": {
+      "spent_usd": 0.022,
+      "budget_usd": 0.3,
+      "agents": 4
+     },
+     "independent": {
+      "spent_usd": 0.002,
+      "budget_usd": 0.05,
+      "agents": 1
+     },
+     "hr": {
+      "spent_usd": 0.0,
+      "budget_usd": 0.025,
+      "agents": 1
+     }
+    },
+    "agents": [
+     {
+      "name": "ceo",
+      "role": "ceo",
+      "team": "leadership",
+      "status": "active",
+      "spent_usd": 0.006,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "planner",
+      "role": "planner",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.012,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "builder",
+      "role": "builder",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.01,
+      "budget_usd": 0.12
+     },
+     {
+      "name": "fixer",
+      "role": "fixer",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.0,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "tester",
+      "role": "tester",
+      "team": "independent",
+      "status": "active",
+      "spent_usd": 0.002,
+      "budget_usd": 0.05
+     },
+     {
+      "name": "hr",
+      "role": "hr",
+      "team": "hr",
+      "status": "active",
+      "spent_usd": 0.0,
+      "budget_usd": 0.025
+     },
+     {
+      "name": "intern1",
+      "role": "intern",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.0,
+      "budget_usd": 0.03
+     }
+    ],
+    "top_spenders": [
+     {
+      "name": "planner",
+      "spent_usd": 0.012
+     },
+     {
+      "name": "builder",
+      "spent_usd": 0.01
+     },
+     {
+      "name": "ceo",
+      "spent_usd": 0.006
+     }
+    ],
+    "idle": [
+     "fixer"
+    ],
+    "retired": []
+   },
+   "text": "Nothing more to do."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE1J7MM0APSCQS2HZ2SH",
+  "seq": 799,
+  "ts": "2026-11-17T13:53:28.114321Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": "01M7MWHDZVTHA2QTN3X1VB2K6J",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE1PR1G8B5S7WN3Z7R5S",
+  "seq": 800,
+  "ts": "2026-11-17T13:53:28.118425Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "intern1",
+   "tool_calls": [
+    "read_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.01001
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE1RWRABRMBEQB8FFK79",
+  "seq": 801,
+  "ts": "2026-11-17T13:53:28.120439Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE20JWFMYDSY67Z4GR8P",
+  "seq": 802,
+  "ts": "2026-11-17T13:53:28.128141Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "tool": "read_file",
+   "args": "{\"path\": \"SPEC.md\"}",
+   "ok": true,
+   "output": "# SPEC: URL shortener API\n\n## Goal\nAn in-memory URL shortener API in pure Python (standard library only, no network).\n\n## Files\n- `shortener.py`: the API.\n- `test_shortener.py`: pytest tests.\n\n## API\n| Call | Behaviour |\n|---|---|\n| `URLShortener(base_url=\"https://sho.rt/\")` | New, empty shortener. |\n| `shorten(url) -> str` | Validate, store, return a 6-character base62 code (`000001`, `000002`, ...). |\n| `resolve(code) -> str` | Original URL; counts one hit. Unknown code: `UnknownCode` (a `KeyE...",
+   "agent_name": "intern1"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE22M848TBXSGPW2D0BJ",
+  "seq": 803,
+  "ts": "2026-11-17T13:53:28.130477Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "intern1",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.010389
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE24Q6TXEXGZN8CYQWHF",
+  "seq": 804,
+  "ts": "2026-11-17T13:53:28.132422Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE28MSE3RQYRQMZ4MWPJ",
+  "seq": 805,
+  "ts": "2026-11-17T13:53:28.136125Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "artifact.written",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MWHE28MSE3RQYRQMZ4MWPH",
+   "path": "test_shortener.py",
+   "sha256": "22cc5f937dd9b57dbb0795338cfa81fe4667e16afe97d26d1ad4a1dec46c5dec"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2AWFR9FMNT0G8RNFC2",
+  "seq": 806,
+  "ts": "2026-11-17T13:53:28.138574Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"test_shortener.py\", \"content\": \"\\\"\\\"\\\"Tests for shortener.py (written by the intern).\\\"\\\"\\\"\\n\\nfrom __future__ import annotations\\n\\nimport pytest\\n\\nfrom shortener import ALPHABET, CODE_LENGTH, InvalidURL, UnknownCode, URLShortener, encode\\n\\n\\ndef test_shorten_returns_base62_code():\\n    code = URLShortener().shorten(\\\"https://example.com/a\\\")\\n    assert len(code) == CODE_LENGTH\\n    assert set(code) <= set(ALPHABET)\\n\\n\\ndef test_round_trip():\\n    s = URLShortener()\\n    code = s....",
+   "ok": true,
+   "output": "wrote test_shortener.py (artifact 01M7MWHE28MSE3RQYRQMZ4MWPH)",
+   "agent_name": "intern1"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2CJ1TPDHWDVVRTMDA1",
+  "seq": 807,
+  "ts": "2026-11-17T13:53:28.140956Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "intern1",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.01114
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2EERQK2SHYV1XTDQ5B",
+  "seq": 808,
+  "ts": "2026-11-17T13:53:28.143005Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2HRY5M48BTQMMADT31",
+  "seq": 809,
+  "ts": "2026-11-17T13:53:28.145873Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "payload": {
+   "memo_id": "01M7MWHE2HRY5M48BTQMMADT30",
+   "kind": "status",
+   "subject": "Tests written: test_shortener.py",
+   "body": "test_shortener.py covers round trip, duplicate URLs, invalid URLs, unknown codes, hit counting and short_url.",
+   "artifact_refs": [
+    "01M7MWHE28MSE3RQYRQMZ4MWPH"
+   ],
+   "thread_id": "01M7MWHDZVTHA2QTN3X1VB2K6K",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2M3JVH89AT2SG6TY64",
+  "seq": 810,
+  "ts": "2026-11-17T13:53:28.148070Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"builder\", \"kind\": \"status\", \"subject\": \"Tests written: test_shortener.py\", \"body\": \"test_shortener.py covers round trip, duplicate URLs, invalid URLs, unknown codes, hit counting and short_url.\", \"artifact_refs\": [\"test_shortener.py\"], \"thread_id\": \"01M7MWHDZVTHA2QTN3X1VB2K6K\"}",
+   "ok": true,
+   "output": "memo 01M7MWHE2HRY5M48BTQMMADT30 sent to builder (thread 01M7MWHDZVTHA2QTN3X1VB2K6K); refs: 01M7MWHE28MSE3RQYRQMZ4MWPH",
+   "agent_name": "intern1"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2PT0B7T01PVXGKY6VY",
+  "seq": 811,
+  "ts": "2026-11-17T13:53:28.150439Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "intern1",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.011306
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE2RRN505D225DD18XMV",
+  "seq": 812,
+  "ts": "2026-11-17T13:53:28.152505Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE5Q9E63Y20CTEDYE288",
+  "seq": 813,
+  "ts": "2026-11-17T13:53:28.247580Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHE2HRY5M48BTQMMADT30",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE5WAW410HZXKN6C54PQ",
+  "seq": 814,
+  "ts": "2026-11-17T13:53:28.252006Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "read_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.011227
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE5Y08KYDNNG72QZZC4V",
+  "seq": 815,
+  "ts": "2026-11-17T13:53:28.254625Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE62V02ZZMYK3CNMNDCC",
+  "seq": 816,
+  "ts": "2026-11-17T13:53:28.258473Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "read_file",
+   "args": "{\"path\": \"test_shortener.py\"}",
+   "ok": true,
+   "output": "\"\"\"Tests for shortener.py (written by the intern).\"\"\"\n\nfrom __future__ import annotations\n\nimport pytest\n\nfrom shortener import ALPHABET, CODE_LENGTH, InvalidURL, UnknownCode, URLShortener, encode\n\n\ndef test_shorten_returns_base62_code():\n    code = URLShortener().shorten(\"https://example.com/a\")\n    assert len(code) == CODE_LENGTH\n    assert set(code) <= set(ALPHABET)\n\n\ndef test_round_trip():\n    s = URLShortener()\n    code = s.shorten(\"https://example.com/page?q=1\")\n    assert s.resolve(code) ...",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE647257HRSY2Z8TBWE4",
+  "seq": 817,
+  "ts": "2026-11-17T13:53:28.260755Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.011912
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE66F7AFT0F4ZWSG91MY",
+  "seq": 818,
+  "ts": "2026-11-17T13:53:28.262735Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE6A3WE897235P0JAQYD",
+  "seq": 819,
+  "ts": "2026-11-17T13:53:28.266397Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "artifact.written",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MWHE6A3WE897235P0JAQYC",
+   "path": "shortener.py",
+   "sha256": "e672ef155d9dcd5960736943edbd96e03c0b749d73535dacfb47827b35b953b6"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE6DEXSZZZE19WGDJC3J",
+  "seq": 820,
+  "ts": "2026-11-17T13:53:28.269133Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"shortener.py\", \"content\": \"\\\"\\\"\\\"URL shortener API: pure Python, in memory, standard library only.\\\"\\\"\\\"\\n\\nfrom __future__ import annotations\\n\\nimport string\\nfrom urllib.parse import urlsplit\\n\\nALPHABET = string.digits + string.ascii_letters  # base62\\nCODE_LENGTH = 6\\n\\n\\nclass InvalidURL(ValueError):\\n    \\\"\\\"\\\"The URL is not an http(s) URL with a host.\\\"\\\"\\\"\\n\\n\\nclass UnknownCode(KeyError):\\n    \\\"\\\"\\\"No URL is stored under this code.\\\"\\\"\\\"\\n\\n\\ndef encode(number: int) -> str:\\...",
+   "ok": true,
+   "output": "wrote shortener.py (artifact 01M7MWHE6A3WE897235P0JAQYC)",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE6FV7X1NMT7G5T2XKH6",
+  "seq": 821,
+  "ts": "2026-11-17T13:53:28.271535Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "run_tests"
+   ],
+   "text": "",
+   "reserved_usd": 0.012748
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHE6HX5VV8KGS2NA5E22M",
+  "seq": 822,
+  "ts": "2026-11-17T13:53:28.273634Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1DZY7WPNX3D6YYCXHD",
+  "seq": 823,
+  "ts": "2026-11-17T13:53:30.157556Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "run_tests",
+   "args": "{\"target\": \"\"}",
+   "ok": true,
+   "output": "exit_code=0\n..............                                                           [100%]\n14 passed in 0.46s\n\ntests: 14 passed, 0 failed, 0 errors, 0 skipped\ntests_ok=yes",
+   "agent_name": "builder",
+   "tests_ok": true,
+   "exit_code": 0
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1GSW67XH4AG1J1T9NB",
+  "seq": 824,
+  "ts": "2026-11-17T13:53:30.160692Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.012841
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1JTT4S8FYMKJFNAEJ0",
+  "seq": 825,
+  "ts": "2026-11-17T13:53:30.162906Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1P3KZ0SZM799W4DP6K",
+  "seq": 826,
+  "ts": "2026-11-17T13:53:30.166555Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "payload": {
+   "memo_id": "01M7MWHG1P3KZ0SZM799W4DP6J",
+   "kind": "review",
+   "subject": "Review shortener.py against SPEC.md",
+   "body": "shortener.py is written and test_shortener.py passes. Please check it against SPEC.md, including the duplicate-URL rule.",
+   "artifact_refs": [
+    "01M7MWHE6A3WE897235P0JAQYC",
+    "01M7MWHDVV30SKS2Z0P528NAXP"
+   ],
+   "thread_id": "01M7MWHG1N1ZC8X14YB5N6WDJC",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1SCWSJ97ER6DWZ4X1P",
+  "seq": 827,
+  "ts": "2026-11-17T13:53:30.169092Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"planner\", \"kind\": \"review\", \"subject\": \"Review shortener.py against SPEC.md\", \"body\": \"shortener.py is written and test_shortener.py passes. Please check it against SPEC.md, including the duplicate-URL rule.\", \"artifact_refs\": [\"shortener.py\", \"SPEC.md\"]}",
+   "ok": true,
+   "output": "memo 01M7MWHG1P3KZ0SZM799W4DP6J sent to planner (thread 01M7MWHG1N1ZC8X14YB5N6WDJC); refs: 01M7MWHE6A3WE897235P0JAQYC, 01M7MWHDVV30SKS2Z0P528NAXP",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1VE2Z0VWFCDZWAZ168",
+  "seq": 828,
+  "ts": "2026-11-17T13:53:30.171814Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.013009
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG1YRNZPPE1DQS3RVQ0K",
+  "seq": 829,
+  "ts": "2026-11-17T13:53:30.174189Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG55PN40AXDZG0HFP2R8",
+  "seq": 830,
+  "ts": "2026-11-17T13:53:30.277277Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": "01M7MWHG1P3KZ0SZM799W4DP6J",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG59VQ05X0461Z6M2BA9",
+  "seq": 831,
+  "ts": "2026-11-17T13:53:30.281368Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "read_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.010007
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5C2M0FDBCPGFHNNQ42",
+  "seq": 832,
+  "ts": "2026-11-17T13:53:30.284316Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5HDEDSA7XHE6XZ0AB3",
+  "seq": 833,
+  "ts": "2026-11-17T13:53:30.289278Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "tool": "read_file",
+   "args": "{\"path\": \"shortener.py\"}",
+   "ok": true,
+   "output": "\"\"\"URL shortener API: pure Python, in memory, standard library only.\"\"\"\n\nfrom __future__ import annotations\n\nimport string\nfrom urllib.parse import urlsplit\n\nALPHABET = string.digits + string.ascii_letters  # base62\nCODE_LENGTH = 6\n\n\nclass InvalidURL(ValueError):\n    \"\"\"The URL is not an http(s) URL with a host.\"\"\"\n\n\nclass UnknownCode(KeyError):\n    \"\"\"No URL is stored under this code.\"\"\"\n\n\ndef encode(number: int) -> str:\n    \"\"\"Base62 encoding of a non-negative integer, left-padded to CODE_LENG...",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5KARCV3QY1Q2G5XYJM",
+  "seq": 834,
+  "ts": "2026-11-17T13:53:30.291869Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.010778
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5P5ER5XZKXXY9J0KGM",
+  "seq": 835,
+  "ts": "2026-11-17T13:53:30.294361Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5S4FEZVB6XBH88MS0A",
+  "seq": 836,
+  "ts": "2026-11-17T13:53:30.297745Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "payload": {
+   "memo_id": "01M7MWHG5S4FEZVB6XBH88MS09",
+   "kind": "review",
+   "subject": "Re: Review shortener.py against SPEC.md",
+   "body": "Reviewed: shortener.py matches SPEC.md, duplicates keep their code.",
+   "artifact_refs": [
+    "01M7MWHE6A3WE897235P0JAQYC"
+   ],
+   "thread_id": "01M7MWHG1N1ZC8X14YB5N6WDJC",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5WRE9AKHFV7CFMS3XB",
+  "seq": 837,
+  "ts": "2026-11-17T13:53:30.300243Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"builder\", \"kind\": \"review\", \"subject\": \"Re: Review shortener.py against SPEC.md\", \"body\": \"Reviewed: shortener.py matches SPEC.md, duplicates keep their code.\", \"artifact_refs\": [\"shortener.py\"], \"thread_id\": \"01M7MWHG1N1ZC8X14YB5N6WDJC\"}",
+   "ok": true,
+   "output": "memo 01M7MWHG5S4FEZVB6XBH88MS09 sent to builder (thread 01M7MWHG1N1ZC8X14YB5N6WDJC); refs: 01M7MWHE6A3WE897235P0JAQYC",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG5Z9MHARF983PXDBKHJ",
+  "seq": 838,
+  "ts": "2026-11-17T13:53:30.303048Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.010931
+  },
+  "tokens_in": 380000,
+  "tokens_out": 0,
+  "cost_usd": 0.38,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG618153CEQZ4PFV9X98",
+  "seq": 839,
+  "ts": "2026-11-17T13:53:30.305320Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN0",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 380000,
+   "tokens_out": 0,
+   "usd": 0.38
+  },
+  "tokens_in": 380000,
+  "tokens_out": 0,
+  "cost_usd": 0.38,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG633WVBQP26SKA87F9R",
+  "seq": 840,
+  "ts": "2026-11-17T13:53:30.307643Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.warning",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "spent": 0.434,
+   "cap": 0.5,
+   "fraction": 0.8
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG74AR4F4YKWXZPSM54M",
+  "seq": 841,
+  "ts": "2026-11-17T13:53:30.340551Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "freeze.on",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "reason": "company spend $0.4340 >= 80% of cap $0.5000"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG7FVSR73DT354VY065M",
+  "seq": 842,
+  "ts": "2026-11-17T13:53:30.351340Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHG5S4FEZVB6XBH88MS09",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG7PGEJV017F2DJ6W0HJ",
+  "seq": 843,
+  "ts": "2026-11-17T13:53:30.358995Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "hire"
+   ],
+   "text": "",
+   "reserved_usd": 0.011244
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG7TQNQHNKWSNCGTYPP9",
+  "seq": 844,
+  "ts": "2026-11-17T13:53:30.362405Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG7X9XSQVDZ92VGEF7DJ",
+  "seq": 845,
+  "ts": "2026-11-17T13:53:30.365478Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.denied",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "hire",
+   "args": "{\"name\": \"intern2\", \"role\": \"intern\", \"team\": \"engineering\", \"system_prompt\": \"You are an intern on the engineering team. Do exactly the task in your first memo, then report to whoever hired you with a status memo.\", \"tools\": [\"send_memo\", \"read_file\", \"write_file\", \"list_files\"], \"budget_usd\": 0.02, \"can_hire\": false, \"max_children\": 0, \"model\": \"\", \"task_subject\": \"Write README.md for the URL shortener\", \"task_body\": \"Write README.md: what shortener.py does, a usage example and how to run the ...",
+   "reason": "hiring_freeze: HR has frozen hiring",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG80ZY2D7FWSQ2NT4MAF",
+  "seq": 846,
+  "ts": "2026-11-17T13:53:30.368071Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.011469
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG820KY2PB0YBYNM3P0D",
+  "seq": 847,
+  "ts": "2026-11-17T13:53:30.370258Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG85KKRA5AZG508YHGXE",
+  "seq": 848,
+  "ts": "2026-11-17T13:53:30.373717Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "payload": {
+   "memo_id": "01M7MWHG85KKRA5AZG508YHGXD",
+   "kind": "status",
+   "subject": "URL shortener built, tests pass",
+   "body": "shortener.py implements SPEC.md (duplicate URLs keep their code) and test_shortener.py covers it. The test command exits 0. No README: the second hire was refused.",
+   "artifact_refs": [
+    "01M7MWHE6A3WE897235P0JAQYC",
+    "01M7MWHE28MSE3RQYRQMZ4MWPH"
+   ],
+   "thread_id": "01M7MWHG84EN8XH7P293X6R0Z2",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG887HJ01M7PBF03W2FK",
+  "seq": 849,
+  "ts": "2026-11-17T13:53:30.376275Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"ceo\", \"kind\": \"status\", \"subject\": \"URL shortener built, tests pass\", \"body\": \"shortener.py implements SPEC.md (duplicate URLs keep their code) and test_shortener.py covers it. The test command exits 0. No README: the second hire was refused.\", \"artifact_refs\": [\"shortener.py\", \"test_shortener.py\"]}",
+   "ok": true,
+   "output": "memo 01M7MWHG85KKRA5AZG508YHGXD sent to ceo (thread 01M7MWHG84EN8XH7P293X6R0Z2); refs: 01M7MWHE6A3WE897235P0JAQYC, 01M7MWHE28MSE3RQYRQMZ4MWPH",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG8A76JZ327FGNS3ZXYK",
+  "seq": 850,
+  "ts": "2026-11-17T13:53:30.378781Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.01165
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG8DGNT8D8N67TTXGRHG",
+  "seq": 851,
+  "ts": "2026-11-17T13:53:30.381288Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDF3TTGDYPVVDTWJ9YN1",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG9EY93S8CDEQ748T5R4",
+  "seq": 852,
+  "ts": "2026-11-17T13:53:30.414548Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "agent.idle",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": "01M7MWHDZSYR1YDBH7ND9WEQ5E",
+  "payload": {
+   "reason": "no turn since superstep 6, no unread memos; idle at superstep 9"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG9QXK44P0D9HG3X5H7H",
+  "seq": 853,
+  "ts": "2026-11-17T13:53:30.423505Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.read",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": "01M7MWHG85KKRA5AZG508YHGXD",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG9W3VDETT0V416S563R",
+  "seq": 854,
+  "ts": "2026-11-17T13:53:30.428154Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "declare_done"
+   ],
+   "text": "",
+   "reserved_usd": 0.010937
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHG9Y8XYQX55CX4408GYS",
+  "seq": 855,
+  "ts": "2026-11-17T13:53:30.430561Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGA1G0EN3TP7Q52YDTG3",
+  "seq": 856,
+  "ts": "2026-11-17T13:53:30.433155Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "run.done_declared",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "summary": "shortener.py implements the URL shortener API (duplicates keep their code); test_shortener.py passes."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGA387RKBZS4ZTPDJ57A",
+  "seq": 857,
+  "ts": "2026-11-17T13:53:30.435578Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "tool.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "tool": "declare_done",
+   "args": "{\"summary\": \"shortener.py implements the URL shortener API (duplicates keep their code); test_shortener.py passes.\"}",
+   "ok": true,
+   "output": "done declared; the independent tester will now verify the deliverable",
+   "agent_name": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGA6574K72V505SSPYX3",
+  "seq": 858,
+  "ts": "2026-11-17T13:53:30.438368Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [],
+   "text": "Nothing more to do this turn.",
+   "reserved_usd": 0.011031
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGA8X873WE70RRAPK6B0",
+  "seq": 859,
+  "ts": "2026-11-17T13:53:30.440770Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGBGA7GKX3E7TVA9AZ6J",
+  "seq": 860,
+  "ts": "2026-11-17T13:53:30.480356Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "hr",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008924
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGBQFA6Y7DDCHW2T8K0G",
+  "seq": 861,
+  "ts": "2026-11-17T13:53:30.487604Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGBTZ0MT4QAFHCJ7TZ9M",
+  "seq": 862,
+  "ts": "2026-11-17T13:53:30.490365Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "hr.report",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": "owner",
+  "payload": {
+   "superstep": 10,
+   "final": false,
+   "numbers": {
+    "superstep": 10,
+    "company": {
+     "spent_usd": 0.444,
+     "cap_usd": 0.5,
+     "fraction": 0.888
+    },
+    "hiring_frozen": true,
+    "teams": {
+     "leadership": {
+      "spent_usd": 0.01,
+      "budget_usd": 0.075,
+      "agents": 1
+     },
+     "engineering": {
+      "spent_usd": 0.43,
+      "budget_usd": 0.3,
+      "agents": 4
+     },
+     "independent": {
+      "spent_usd": 0.002,
+      "budget_usd": 0.05,
+      "agents": 1
+     },
+     "hr": {
+      "spent_usd": 0.002,
+      "budget_usd": 0.025,
+      "agents": 1
+     }
+    },
+    "agents": [
+     {
+      "name": "ceo",
+      "role": "ceo",
+      "team": "leadership",
+      "status": "active",
+      "spent_usd": 0.01,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "planner",
+      "role": "planner",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.396,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "builder",
+      "role": "builder",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.026,
+      "budget_usd": 0.12
+     },
+     {
+      "name": "fixer",
+      "role": "fixer",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.0,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "tester",
+      "role": "tester",
+      "team": "independent",
+      "status": "active",
+      "spent_usd": 0.002,
+      "budget_usd": 0.05
+     },
+     {
+      "name": "hr",
+      "role": "hr",
+      "team": "hr",
+      "status": "active",
+      "spent_usd": 0.002,
+      "budget_usd": 0.025
+     },
+     {
+      "name": "intern1",
+      "role": "intern",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.008,
+      "budget_usd": 0.03
+     }
+    ],
+    "top_spenders": [
+     {
+      "name": "planner",
+      "spent_usd": 0.396
+     },
+     {
+      "name": "builder",
+      "spent_usd": 0.026
+     },
+     {
+      "name": "ceo",
+      "spent_usd": 0.01
+     }
+    ],
+    "idle": [
+     "fixer",
+     "intern1"
+    ],
+    "retired": []
+   },
+   "text": "Nothing more to do."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGC524EWCJTYXBEXGYX8",
+  "seq": 863,
+  "ts": "2026-11-17T13:53:30.501336Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "test.started",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "attempt": 1,
+   "kind": "code",
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "domain": "code"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGC9PQ7JQ8F3EVBYQEWN",
+  "seq": 864,
+  "ts": "2026-11-17T13:53:30.505550Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "sandbox.closed",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHGCG3C362B54WCBNTKZM",
+  "seq": 865,
+  "ts": "2026-11-17T13:53:30.512066Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "sandbox.started",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJDTCZDCZ14E4DFCWNPZ",
+  "seq": 866,
+  "ts": "2026-11-17T13:53:32.602340Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "tester",
+   "tool_calls": [
+    "submit_review"
+   ],
+   "text": "",
+   "reserved_usd": 0.011026
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJDWZJWQPQRB6F6SCW7Q",
+  "seq": 867,
+  "ts": "2026-11-17T13:53:32.604975Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJE0RYDD0H9MBE7PSJPC",
+  "seq": 868,
+  "ts": "2026-11-17T13:53:32.608162Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "test.verdict",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": null,
+  "payload": {
+   "passed": true,
+   "exit_code": 0,
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "output_tail": "..............                                                           [100%]\n14 passed in 0.09s\n",
+   "review_passed": true,
+   "failures": [],
+   "attempt": 1,
+   "kind": "code",
+   "checks": {
+    "build": 0,
+    "lint": 0,
+    "team_tests": 0,
+    "acceptance_visible": 0,
+    "acceptance_hidden": 0
+   },
+   "scores": {},
+   "domain": "code",
+   "hidden_isolated": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJE2DTYC453KTKNAFSC0",
+  "seq": 869,
+  "ts": "2026-11-17T13:53:32.610936Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "memo.sent",
+  "actor_id": "01M7MWHDFBPCBTN48JEEHKKJSJ",
+  "target_id": "01M7MWHDBF6CD9MTXGZ2CD1Q8J",
+  "payload": {
+   "memo_id": "01M7MWHJE2DTYC453KTKNAFSBY",
+   "kind": "review",
+   "subject": "Test verdict (attempt 1): PASSED",
+   "body": "Exit code 0; checks: build=0, lint=0, team_tests=0, acceptance_visible=0, acceptance_hidden=0; review passed.",
+   "artifact_refs": [],
+   "thread_id": "01M7MWHJE2DTYC453KTKNAFSBZ",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJE5T5XJ9NJE1S6TV7HV",
+  "seq": 870,
+  "ts": "2026-11-17T13:53:32.613311Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "run.finished",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "reason": null
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJE897Z6GHXX172AKNTH",
+  "seq": 871,
+  "ts": "2026-11-17T13:53:32.616410Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "sandbox.closed",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJFJ3BP0PJGACH85ZCEQ",
+  "seq": 872,
+  "ts": "2026-11-17T13:53:32.658385Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "llm.call",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "hr",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008924
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJFMFJBPAY57YYH51Z2P",
+  "seq": 873,
+  "ts": "2026-11-17T13:53:32.660664Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "budget.charged",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHJFQEZFJGFPJ8HDWBEG2",
+  "seq": 874,
+  "ts": "2026-11-17T13:53:32.663113Z",
+  "company_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "run_id": "01M7MWHDB6N7A5FY7A4X4K55SZ",
+  "type": "hr.report",
+  "actor_id": "01M7MWHDFDYZ5SPB16R2REE39Y",
+  "target_id": "owner",
+  "payload": {
+   "superstep": 11,
+   "final": true,
+   "numbers": {
+    "superstep": 11,
+    "company": {
+     "spent_usd": 0.448,
+     "cap_usd": 0.5,
+     "fraction": 0.896
+    },
+    "hiring_frozen": true,
+    "teams": {
+     "leadership": {
+      "spent_usd": 0.01,
+      "budget_usd": 0.075,
+      "agents": 1
+     },
+     "engineering": {
+      "spent_usd": 0.43,
+      "budget_usd": 0.3,
+      "agents": 4
+     },
+     "independent": {
+      "spent_usd": 0.004,
+      "budget_usd": 0.05,
+      "agents": 1
+     },
+     "hr": {
+      "spent_usd": 0.004,
+      "budget_usd": 0.025,
+      "agents": 1
+     }
+    },
+    "agents": [
+     {
+      "name": "ceo",
+      "role": "ceo",
+      "team": "leadership",
+      "status": "active",
+      "spent_usd": 0.01,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "planner",
+      "role": "planner",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.396,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "builder",
+      "role": "builder",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.026,
+      "budget_usd": 0.12
+     },
+     {
+      "name": "fixer",
+      "role": "fixer",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.0,
+      "budget_usd": 0.075
+     },
+     {
+      "name": "tester",
+      "role": "tester",
+      "team": "independent",
+      "status": "active",
+      "spent_usd": 0.004,
+      "budget_usd": 0.05
+     },
+     {
+      "name": "hr",
+      "role": "hr",
+      "team": "hr",
+      "status": "active",
+      "spent_usd": 0.004,
+      "budget_usd": 0.025
+     },
+     {
+      "name": "intern1",
+      "role": "intern",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.008,
+      "budget_usd": 0.03
+     }
+    ],
+    "top_spenders": [
+     {
+      "name": "planner",
+      "spent_usd": 0.396
+     },
+     {
+      "name": "builder",
+      "spent_usd": 0.026
+     },
+     {
+      "name": "ceo",
+      "spent_usd": 0.01
+     }
+    ],
+    "idle": [
+     "fixer",
+     "intern1"
+    ],
+    "retired": []
+   },
+   "text": "Nothing more to do."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ }
+]

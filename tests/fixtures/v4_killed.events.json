@@ -1,0 +1,245 @@
+[
+ {
+  "id": "01M7MWFZA1PRX4R2S6PWXKG3SV",
+  "seq": 575,
+  "ts": "2026-11-17T13:52:40.257798Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "run.started",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "goal": "Build a CLI todo app in Python with add, list, done",
+   "budget_usd": 2.0,
+   "template": "code_company"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWFZABEARVY03B6TNVT2V7",
+  "seq": 576,
+  "ts": "2026-11-17T13:52:40.267600Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MWFZABEARVY03B6TNVT2V6",
+  "payload": {
+   "name": "ceo",
+   "role": "ceo",
+   "team": "leadership",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "list_files",
+    "declare_done",
+    "hire",
+    "request_retire"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.3,
+   "depth": 0,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWFZD77PTJK148N260DRHH",
+  "seq": 577,
+  "ts": "2026-11-17T13:52:40.359565Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "llm.call",
+  "actor_id": "01M7MWFZABEARVY03B6TNVT2V6",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "propose_org"
+   ],
+   "text": "",
+   "reserved_usd": 0.010087
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWFZDANDEZVYR8PF0W0NQ9",
+  "seq": 578,
+  "ts": "2026-11-17T13:52:40.362606Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "budget.charged",
+  "actor_id": "01M7MWFZABEARVY03B6TNVT2V6",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWFZDEPSZEPQPMH1DY8FWY",
+  "seq": 579,
+  "ts": "2026-11-17T13:52:40.366158Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "org.proposed",
+  "actor_id": "01M7MWFZABEARVY03B6TNVT2V6",
+  "target_id": null,
+  "payload": {
+   "roles": [
+    {
+     "name": "planner",
+     "role": "planner",
+     "team": "engineering",
+     "system_prompt": "You are the planner. Turn the CEO's brief into SPEC.md, then hand a task memo to the builder.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "builder",
+     "role": "builder",
+     "team": "engineering",
+     "system_prompt": "You are the builder. Implement SPEC.md with tests, run them, and report status to the CEO.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "fixer",
+     "role": "fixer",
+     "team": "engineering",
+     "system_prompt": "You are the fixer. When tests fail, find the bug, fix it and re-run the tests.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    }
+   ],
+   "spec": "A command-line todo app in one Python file, todo.py, using only the standard library (argparse, json). Commands: `python todo.py add <text>` adds a todo and prints its id; `python todo.py list` prints every todo as `<id>. [ ] <text>` or `<id>. [x] <text>` (or `No todos yet.` when empty); `python todo.py done <id>` marks a todo done. Todos are stored as JSON in the file given by `--file`, else the TODO_FILE environment variable, else todos.json in the current directory. Ids start at 1 and increase. Errors (empty text, unknown id) print a message to stderr and exit with code 1. Tests live in test_todo.py and run with pytest.",
+   "acceptance_criteria": [
+    "`add` stores a new todo with the next id and prints it.",
+    "`list` shows every todo with its id, text and done mark.",
+    "`done <id>` marks the todo done; an unknown id exits with code 1.",
+    "Todos persist as JSON in the file chosen by --file or TODO_FILE.",
+    "test_todo.py covers add, list and done, and the test command exits 0."
+   ],
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "rubric": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWFZDPN345ARK7HRRRMTW8",
+  "seq": 580,
+  "ts": "2026-11-17T13:52:40.374160Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "org_approval",
+   "proposal_event_id": "01M7MWFZDEPSZEPQPMH1DY8FWY"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWHKXDZJGBDYVCBMRNH0PW",
+  "seq": 875,
+  "ts": "2026-11-17T13:53:34.125165Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "killswitch.engaged",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "reason": "demo kill"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWJ183Q6S7MHB0433MJ8TM",
+  "seq": 876,
+  "ts": "2026-11-17T13:53:47.779852Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "approved": true,
+   "note": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MWJ18EXGJQV5RK670J2RZF",
+  "seq": 877,
+  "ts": "2026-11-17T13:53:47.790177Z",
+  "company_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "run_id": "01M7MWFZA1PRX4R2S6PWXKG3ST",
+  "type": "run.failed",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "status": "halted",
+   "reason": "killswitch"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ }
+]

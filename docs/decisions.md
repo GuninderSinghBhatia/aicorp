@@ -95,3 +95,13 @@ builder's calls: choices the docs left open.
 - builder's call: after a before-delivery meeting where the CEO assigns more work, delivery is put on hold once per run (bounded), then the tester runs.
 - builder's call: `test.verdict` and `test.prepared` carry `hidden_isolated` (true only under Docker); in subprocess mode the hidden dir is a plain host path.
 
+
+## V4, Phase 0 (Lead)
+
+- builder's call: the UI derives run state ONLY from the event stream. One set of folding rules (docs/event-stream.md) is implemented twice: `bus/replay.py` (Python, used by `aicorp replay` and `/api/runs/{id}/snapshot`) and `ui/state.js` (browser). An integration test folds the same recorded event logs (tests/fixtures/v4_*.events.json) with both and requires identical snapshots.
+- builder's call: Server-Sent Events, not WebSocket, for the event stream: one direction is enough (owner actions are plain POSTs), it reconnects with `Last-Event-ID`, and it needs no extra dependency.
+- builder's call: the UI is plain HTML + ES modules served by FastAPI from `src/aicorp/ui` (no npm, no build step). JavaScript unit tests run with `node --test`.
+- builder's call: voice runs in the browser (Web Speech API): no audio reaches the server and no speech API key is needed. Recognised text is sent as a normal meeting answer (`/say` with `source: "voice"`).
+- builder's call: API actions run in background threads, one at a time per run; kill never waits for that lock. `Company.start` takes an optional `run_id` so the API can answer before planning finishes.
+- builder's call: `aicorp serve` binds to 127.0.0.1 by default; V4 has no auth (V5).
+- builder's call: `--fake --demo shortener` runs without meetings: the one-run V2 demo is calibrated for a $0.50 cap and three meetings' speech pushed it past the cap before the tester ran (a V3 regression found while recording the V4 fixtures).

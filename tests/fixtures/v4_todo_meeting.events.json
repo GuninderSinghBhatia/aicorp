@@ -1,0 +1,3925 @@
+[
+ {
+  "id": "01M7MW51827N11ARNJW34NBQTE",
+  "seq": 1,
+  "ts": "2026-11-17T13:46:41.794228Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "run.started",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "goal": "Build a CLI todo app in Python with add, list, done",
+   "budget_usd": 2.0,
+   "template": "code_company"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5188NGZ160NW5ZM1F7EG",
+  "seq": 2,
+  "ts": "2026-11-17T13:46:41.800618Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "name": "ceo",
+   "role": "ceo",
+   "team": "leadership",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "list_files",
+    "declare_done",
+    "hire",
+    "request_retire"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.3,
+   "depth": 0,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW51CAZ9DSZM79WTHT3M3V",
+  "seq": 3,
+  "ts": "2026-11-17T13:46:41.930316Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "propose_org"
+   ],
+   "text": "",
+   "reserved_usd": 0.010087
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW51CJ0ZFX8Y7RBE6JYTN8",
+  "seq": 4,
+  "ts": "2026-11-17T13:46:41.938092Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW51CQN5KH2E7QRJ82CSDA",
+  "seq": 5,
+  "ts": "2026-11-17T13:46:41.943387Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "org.proposed",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "roles": [
+    {
+     "name": "planner",
+     "role": "planner",
+     "team": "engineering",
+     "system_prompt": "You are the planner. Turn the CEO's brief into SPEC.md, then hand a task memo to the builder.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "builder",
+     "role": "builder",
+     "team": "engineering",
+     "system_prompt": "You are the builder. Implement SPEC.md with tests, run them, and report status to the CEO.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "fixer",
+     "role": "fixer",
+     "team": "engineering",
+     "system_prompt": "You are the fixer. When tests fail, find the bug, fix it and re-run the tests.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    }
+   ],
+   "spec": "A command-line todo app in one Python file, todo.py, using only the standard library (argparse, json). Commands: `python todo.py add <text>` adds a todo and prints its id; `python todo.py list` prints every todo as `<id>. [ ] <text>` or `<id>. [x] <text>` (or `No todos yet.` when empty); `python todo.py done <id>` marks a todo done. Todos are stored as JSON in the file given by `--file`, else the TODO_FILE environment variable, else todos.json in the current directory. Ids start at 1 and increase. Errors (empty text, unknown id) print a message to stderr and exit with code 1. Tests live in test_todo.py and run with pytest.",
+   "acceptance_criteria": [
+    "`add` stores a new todo with the next id and prints it.",
+    "`list` shows every todo with its id, text and done mark.",
+    "`done <id>` marks the todo done; an unknown id exits with code 1.",
+    "Todos persist as JSON in the file chosen by --file or TODO_FILE.",
+    "test_todo.py covers add, list and done, and the test command exits 0."
+   ],
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "rubric": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW51CZA59K9KXCDX2G7WWP",
+  "seq": 6,
+  "ts": "2026-11-17T13:46:41.951360Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "org_approval",
+   "proposal_event_id": "01M7MW51CQN5KH2E7QRJ82CSDA"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW577XJMNV3Q9DMVN9E307",
+  "seq": 7,
+  "ts": "2026-11-17T13:46:47.933877Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "approved": true,
+   "note": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW578QQZPQV62AJX0Q71DH",
+  "seq": 8,
+  "ts": "2026-11-17T13:46:47.959367Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "org.approved",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "roles": [
+    {
+     "name": "planner",
+     "role": "planner",
+     "team": "engineering",
+     "system_prompt": "You are the planner. Turn the CEO's brief into SPEC.md, then hand a task memo to the builder.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "builder",
+     "role": "builder",
+     "team": "engineering",
+     "system_prompt": "You are the builder. Implement SPEC.md with tests, run them, and report status to the CEO.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    },
+    {
+     "name": "fixer",
+     "role": "fixer",
+     "team": "engineering",
+     "system_prompt": "You are the fixer. When tests fail, find the bug, fix it and re-run the tests.",
+     "tools": [
+      "send_memo",
+      "read_file",
+      "write_file",
+      "list_files",
+      "run_shell",
+      "run_tests"
+     ],
+     "budget_usd": 0.15,
+     "can_hire": false,
+     "max_children": 0
+    }
+   ],
+   "spec": "A command-line todo app in one Python file, todo.py, using only the standard library (argparse, json). Commands: `python todo.py add <text>` adds a todo and prints its id; `python todo.py list` prints every todo as `<id>. [ ] <text>` or `<id>. [x] <text>` (or `No todos yet.` when empty); `python todo.py done <id>` marks a todo done. Todos are stored as JSON in the file given by `--file`, else the TODO_FILE environment variable, else todos.json in the current directory. Ids start at 1 and increase. Errors (empty text, unknown id) print a message to stderr and exit with code 1. Tests live in test_todo.py and run with pytest.",
+   "acceptance_criteria": [
+    "`add` stores a new todo with the next id and prints it.",
+    "`list` shows every todo with its id, text and done mark.",
+    "`done <id>` marks the todo done; an unknown id exits with code 1.",
+    "Todos persist as JSON in the file chosen by --file or TODO_FILE.",
+    "test_todo.py covers add, list and done, and the test command exits 0."
+   ],
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "rubric": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW578ZF8JS6ZVDRNGQ9BPG",
+  "seq": 9,
+  "ts": "2026-11-17T13:46:47.967454Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.hired",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "payload": {
+   "name": "planner",
+   "role": "planner",
+   "team": "engineering",
+   "parent_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+   "reports_to": "01M7MW5188NGZ160NW5ZM1F7EF",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.15,
+   "depth": 1,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5792821H1BWECRSBR3BJ",
+  "seq": 10,
+  "ts": "2026-11-17T13:46:47.970992Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.hired",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "payload": {
+   "name": "builder",
+   "role": "builder",
+   "team": "engineering",
+   "parent_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+   "reports_to": "01M7MW5188NGZ160NW5ZM1F7EF",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files",
+    "run_shell",
+    "run_tests"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.15,
+   "depth": 1,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5796902MAJEV28TSJQZB",
+  "seq": 11,
+  "ts": "2026-11-17T13:46:47.974444Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.hired",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "payload": {
+   "name": "fixer",
+   "role": "fixer",
+   "team": "engineering",
+   "parent_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+   "reports_to": "01M7MW5188NGZ160NW5ZM1F7EF",
+   "tools": [
+    "send_memo",
+    "read_file",
+    "write_file",
+    "list_files",
+    "run_shell",
+    "run_tests"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.15,
+   "depth": 1,
+   "protected": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW579AA51CYVBJGNR9ZZ6H",
+  "seq": 12,
+  "ts": "2026-11-17T13:46:47.978106Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "payload": {
+   "name": "tester",
+   "role": "tester",
+   "team": "independent",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [
+    "read_file",
+    "list_files",
+    "run_tests"
+   ],
+   "model": "fake:scripted",
+   "budget_usd": 0.2,
+   "depth": 0,
+   "protected": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW579E9QD5JB3G0T8T56GR",
+  "seq": 13,
+  "ts": "2026-11-17T13:46:47.982980Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.hired",
+  "actor_id": "system",
+  "target_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "payload": {
+   "name": "hr",
+   "role": "hr",
+   "team": "hr",
+   "parent_id": null,
+   "reports_to": "owner",
+   "tools": [],
+   "model": "fake:scripted",
+   "budget_usd": 0.1,
+   "depth": 0,
+   "protected": true
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW579J73G7PS9XCW553D29",
+  "seq": 14,
+  "ts": "2026-11-17T13:46:47.986529Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "owner",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "memo_id": "01M7MW579J73G7PS9XCW553D27",
+   "kind": "task",
+   "subject": "Deliver: Build a CLI todo app in Python with add, list, done",
+   "body": "Goal: Build a CLI todo app in Python with add, list, done\n\nApproved spec:\nA command-line todo app in one Python file, todo.py, using only the standard library (argparse, json). Commands: `python todo.py add <text>` adds a todo and prints its id; `python todo.py list` prints every todo as `<id>. [ ] <text>` or `<id>. [x] <text>` (or `No todos yet.` when empty); `python todo.py done <id>` marks a todo done. Todos are stored as JSON in the file given by `--file`, else the TODO_FILE environment variable, else todos.json in the current directory. Ids start at 1 and increase. Errors (empty text, unknown id) print a message to stderr and exit with code 1. Tests live in test_todo.py and run with pytest.\n\nAcceptance criteria:\n- `add` stores a new todo with the next id and prints it.\n- `list` shows every todo with its id, text and done mark.\n- `done <id>` marks the todo done; an unknown id exits with code 1.\n- Todos persist as JSON in the file chosen by --file or TODO_FILE.\n- test_todo.py covers add, list and done, and the test command exits 0.\n\nTest command: python -m pytest -q -p no:cacheprovider",
+   "artifact_refs": [],
+   "thread_id": "01M7MW579J73G7PS9XCW553D28",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW579Q1BVGPK7TX70GRY9W",
+  "seq": 15,
+  "ts": "2026-11-17T13:46:47.991842Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "sandbox.started",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57A0NZG8GTEQYR0810TF",
+  "seq": 16,
+  "ts": "2026-11-17T13:46:48.000087Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "tester@prepare",
+   "tool_calls": [
+    "write_acceptance_tests"
+   ],
+   "text": "",
+   "reserved_usd": 0.008929
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57A30867813ZY9XZNF25",
+  "seq": 17,
+  "ts": "2026-11-17T13:46:48.003554Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57AAWXPQPET4N9TH92E3",
+  "seq": 18,
+  "ts": "2026-11-17T13:46:48.010450Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "artifact.written",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MW57AAWXPQPET4N9TH92E2",
+   "path": "acceptance_tests/test_acceptance_todo_cli.py",
+   "sha256": "c333664802e158846d35024f0bec74d1f88724a64261f5bc0988fe26cfcc7034"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57E38MA8M5X3W9RNCB2H",
+  "seq": 19,
+  "ts": "2026-11-17T13:46:48.131892Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "test.prepared",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "kind": "code",
+   "visible": [
+    "acceptance_tests/test_acceptance_todo_cli.py"
+   ],
+   "hidden_count": 1,
+   "rejected": 0,
+   "visible_sha256": {
+    "acceptance_tests/test_acceptance_todo_cli.py": "c333664802e158846d35024f0bec74d1f88724a64261f5bc0988fe26cfcc7034"
+   },
+   "domain": "code",
+   "template": "code_company",
+   "hidden_isolated": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57E9GR4NJCBNV1AF7G87",
+  "seq": 20,
+  "ts": "2026-11-17T13:46:48.137052Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.started",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "trigger": "after_planning",
+   "agenda": "Kickoff: confirm plan, risks, who does what",
+   "participant_ids": [
+    "01M7MW5188NGZ160NW5ZM1F7EF",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPF"
+   ],
+   "participant_names": [
+    "ceo",
+    "planner",
+    "builder",
+    "fixer"
+   ],
+   "max_rounds": 2
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57ED6A84D99WGT5BPH5S",
+  "seq": 21,
+  "ts": "2026-11-17T13:46:48.141694Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing.",
+   "reserved_usd": 0.008328
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57EJ7ERRD4393NJHRDTJ",
+  "seq": 22,
+  "ts": "2026-11-17T13:46:48.146362Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57ET6Y5NG17VCW8ED2FG",
+  "seq": 23,
+  "ts": "2026-11-17T13:46:48.154298Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "text": "The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing.",
+   "speaker": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57EZSRFC3H3DKWR6RQVE",
+  "seq": 24,
+  "ts": "2026-11-17T13:46:48.159725Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner@meeting",
+   "tool_calls": [],
+   "text": "I will keep the spec short and list each acceptance criterion as a test the builder can run.",
+   "reserved_usd": 0.008369
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57F3F6J0NZPZZHBAEFJP",
+  "seq": 25,
+  "ts": "2026-11-17T13:46:48.163551Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57F7KGJDH274AJCBHMTH",
+  "seq": 26,
+  "ts": "2026-11-17T13:46:48.167213Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "text": "I will keep the spec short and list each acceptance criterion as a test the builder can run.",
+   "speaker": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57FAD156W1427A16M57Z",
+  "seq": 27,
+  "ts": "2026-11-17T13:46:48.170917Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder@meeting",
+   "tool_calls": [],
+   "text": "I will build the smallest version that passes the acceptance criteria, with tests next to the code.",
+   "reserved_usd": 0.008406
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57FEMPZRK9EDK9YW530R",
+  "seq": 28,
+  "ts": "2026-11-17T13:46:48.174348Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57FH56XGNKAWSAC9K2R0",
+  "seq": 29,
+  "ts": "2026-11-17T13:46:48.177984Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "text": "I will build the smallest version that passes the acceptance criteria, with tests next to the code.",
+   "speaker": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57FN0E3JDWERXFZ2BS96",
+  "seq": 30,
+  "ts": "2026-11-17T13:46:48.181949Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "fixer@meeting",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008444
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57FSTRB1BVQJAVFJH0NG",
+  "seq": 31,
+  "ts": "2026-11-17T13:46:48.185506Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57FXJ0HCF86PSFZCQJPP",
+  "seq": 32,
+  "ts": "2026-11-17T13:46:48.189107Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "text": "Nothing more to do.",
+   "speaker": "fixer"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW57G0YJXX7NPAHXK1SBEH",
+  "seq": 33,
+  "ts": "2026-11-17T13:46:48.192496Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "trigger": "after_planning"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW58Z05SH87YR99K0E5VHG",
+  "seq": 34,
+  "ts": "2026-11-17T13:46:49.696893Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "skipped": false,
+   "say": "Keep it standard-library only and make done idempotent."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW58ZP6GG233M9VE1HVHBB",
+  "seq": 35,
+  "ts": "2026-11-17T13:46:49.718059Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 1,
+   "text": "Keep it standard-library only and make done idempotent.",
+   "speaker": "owner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW58ZXYZZM0QQXFC7FWK50",
+  "seq": 36,
+  "ts": "2026-11-17T13:46:49.725761Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing.",
+   "reserved_usd": 0.008483
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5901RPKCGMEJ6Y5RQ6JS",
+  "seq": 37,
+  "ts": "2026-11-17T13:46:49.729763Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW59069S2529MG8VJGM192",
+  "seq": 38,
+  "ts": "2026-11-17T13:46:49.734932Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 2,
+   "text": "The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing.",
+   "speaker": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW590B2TKZE3FPEKK9HTKC",
+  "seq": 39,
+  "ts": "2026-11-17T13:46:49.739119Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner@meeting",
+   "tool_calls": [],
+   "text": "I will keep the spec short and list each acceptance criterion as a test the builder can run. Noted the owner's point: Keep it standard-library only and make done idempotent.",
+   "reserved_usd": 0.008532
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW590EXBR2F2V6EMNRNHEX",
+  "seq": 40,
+  "ts": "2026-11-17T13:46:49.742708Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW590J2FE7WNBXRKGJHMKD",
+  "seq": 41,
+  "ts": "2026-11-17T13:46:49.746568Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 2,
+   "text": "I will keep the spec short and list each acceptance criterion as a test the builder can run. Noted the owner's point: Keep it standard-library only and make done idempotent.",
+   "speaker": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW590PPNYMXF45WQJYFJD2",
+  "seq": 42,
+  "ts": "2026-11-17T13:46:49.750676Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder@meeting",
+   "tool_calls": [],
+   "text": "I will build the smallest version that passes the acceptance criteria, with tests next to the code. Noted the owner's point: Keep it standard-library only and make done idempotent.",
+   "reserved_usd": 0.008596
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW590TRY2H2D4700MPRSXE",
+  "seq": 43,
+  "ts": "2026-11-17T13:46:49.754110Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW590XAJ86HXF8G9V0MTSC",
+  "seq": 44,
+  "ts": "2026-11-17T13:46:49.757829Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 2,
+   "text": "I will build the smallest version that passes the acceptance criteria, with tests next to the code. Noted the owner's point: Keep it standard-library only and make done idempotent.",
+   "speaker": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5911DGTEJ7BJVHCGB6ZS",
+  "seq": 45,
+  "ts": "2026-11-17T13:46:49.761987Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "fixer@meeting",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008661
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5915GE7D48P5CT317JP9",
+  "seq": 46,
+  "ts": "2026-11-17T13:46:49.765512Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5919C8BNAMXCE819MFH2",
+  "seq": 47,
+  "ts": "2026-11-17T13:46:49.769439Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 2,
+   "text": "Nothing more to do.",
+   "speaker": "fixer"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW591CF4F2X0RRMK0BDBCZ",
+  "seq": 48,
+  "ts": "2026-11-17T13:46:49.772981Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 2,
+   "trigger": "after_planning"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G2TKZQZBKAYQ9R924PP",
+  "seq": 49,
+  "ts": "2026-11-17T13:46:56.986159Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "round": 2,
+   "skipped": true,
+   "say": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G3JRXE6X2WZV13JSC9P",
+  "seq": 50,
+  "ts": "2026-11-17T13:46:57.010412Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "Decision (kickoff): The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing. Owner's direction, which the team follows: Keep it standard-library only and make done idempotent.",
+   "reserved_usd": 0.008677
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G3P4WR3ZTCXCQB2JHAF",
+  "seq": 51,
+  "ts": "2026-11-17T13:46:57.014037Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G3SSC4PGXTWV71YFC5S",
+  "seq": 52,
+  "ts": "2026-11-17T13:46:57.017691Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.decision",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "trigger": "after_planning",
+   "decision": "Decision (kickoff): The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing. Owner's direction, which the team follows: Keep it standard-library only and make done idempotent.",
+   "owner_input": [
+    "Keep it standard-library only and make done idempotent."
+   ]
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G3XZRMQC4VT0DCZQJDG",
+  "seq": 53,
+  "ts": "2026-11-17T13:46:57.021259Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "system",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "memo_id": "01M7MW5G3XZRMQC4VT0DCZQJDF",
+   "kind": "decision",
+   "subject": "Meeting decision (after_planning)",
+   "body": "Agenda: Kickoff: confirm plan, risks, who does what\n\nDecision:\nDecision (kickoff): The plan is approved; the planner owns the spec and the team builds from it. Raise spec gaps early instead of guessing. Owner's direction, which the team follows: Keep it standard-library only and make done idempotent.\n\nThe owner (client) said:\n- Keep it standard-library only and make done idempotent.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW57E9GR4NJCBNV1AF7G87",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G4C6EJ5G9Q1RHSF58P6",
+  "seq": 54,
+  "ts": "2026-11-17T13:46:57.036135Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW579J73G7PS9XCW553D27",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G4G5QVFHCDC45G91J2G",
+  "seq": 55,
+  "ts": "2026-11-17T13:46:57.040852Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW5G3XZRMQC4VT0DCZQJDF",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G4RD7ANA2CPMB1STYAP",
+  "seq": 56,
+  "ts": "2026-11-17T13:46:57.048551Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.011419
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G4W4KPY11RBK7YHEEB6",
+  "seq": 57,
+  "ts": "2026-11-17T13:46:57.052136Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G5050507HD3PTC3QTQ2",
+  "seq": 58,
+  "ts": "2026-11-17T13:46:57.056525Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "payload": {
+   "memo_id": "01M7MW5G5050507HD3PTC3QTQ1",
+   "kind": "task",
+   "subject": "Write SPEC.md for the todo app",
+   "body": "Owner approved the plan. Write SPEC.md from the approved spec and acceptance criteria, then send the builder a task memo to implement it.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW5G5050507HD3PTC3QTQ0",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G55NZYZF4JC1PK531YG",
+  "seq": 59,
+  "ts": "2026-11-17T13:46:57.061654Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"planner\", \"kind\": \"task\", \"subject\": \"Write SPEC.md for the todo app\", \"body\": \"Owner approved the plan. Write SPEC.md from the approved spec and acceptance criteria, then send the builder a task memo to implement it.\"}",
+   "ok": true,
+   "output": "memo 01M7MW5G5050507HD3PTC3QTQ1 sent to planner (thread 01M7MW5G5050507HD3PTC3QTQ0)",
+   "agent_name": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G59SFMTA17KKCNKXJ3V",
+  "seq": 60,
+  "ts": "2026-11-17T13:46:57.065771Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [],
+   "text": "Briefed the planner.",
+   "reserved_usd": 0.011554
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G5DVM3NAT3GXW28G5CT",
+  "seq": 61,
+  "ts": "2026-11-17T13:46:57.069208Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G7BVDNPQRDEWDRFBMJN",
+  "seq": 62,
+  "ts": "2026-11-17T13:46:57.131119Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": "01M7MW5G5050507HD3PTC3QTQ1",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G7H0GYWXJ502B8N6HZS",
+  "seq": 63,
+  "ts": "2026-11-17T13:46:57.137591Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.009999
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G7QFJJAWD7RTP8GFDJQ",
+  "seq": 64,
+  "ts": "2026-11-17T13:46:57.143202Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G7W99HJB845K4JPMQCT",
+  "seq": 65,
+  "ts": "2026-11-17T13:46:57.148370Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "artifact.written",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MW5G7W99HJB845K4JPMQCS",
+   "path": "SPEC.md",
+   "sha256": "c1ca8af6ddd9c519f21cff8e9f19317e25eacc72db3506df354b9188570e25e9"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G84PV3QHSFX1H7FSTBT",
+  "seq": 66,
+  "ts": "2026-11-17T13:46:57.156127Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"SPEC.md\", \"content\": \"# SPEC: CLI todo app\\n\\n## Goal\\nA small command-line todo app in Python with three commands: add, list, done.\\n\\n## Files\\n- `todo.py`: the app (standard library only: argparse, json, os, pathlib).\\n- `test_todo.py`: pytest tests for the app.\\n\\n## Commands\\n| Command | Behaviour |\\n|---|---|\\n| `python todo.py add <text>` | Append a todo with the next id (starting at 1). Print `Added <id>: <text>`. |\\n| `python todo.py list` | Print each todo as `<id>. [ ] <text...",
+   "ok": true,
+   "output": "wrote SPEC.md (artifact 01M7MW5G7W99HJB845K4JPMQCS)",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G87T7RWYQDR50ZXGR2S",
+  "seq": 67,
+  "ts": "2026-11-17T13:46:57.159916Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.010482
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G8B0K9YDP39PMQYGS7F",
+  "seq": 68,
+  "ts": "2026-11-17T13:46:57.163440Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G8F0CHRZ32YD415EQEC",
+  "seq": 69,
+  "ts": "2026-11-17T13:46:57.167214Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "payload": {
+   "memo_id": "01M7MW5G8F0CHRZ32YD415EQEB",
+   "kind": "task",
+   "subject": "Implement todo.py per SPEC.md",
+   "body": "Implement todo.py and test_todo.py exactly as SPEC.md describes, run the tests, then send the CEO a status memo.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW5G8F0CHRZ32YD415EQEA",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G8JSXNTSSGVGPSDGD86",
+  "seq": 70,
+  "ts": "2026-11-17T13:46:57.170898Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"builder\", \"kind\": \"task\", \"subject\": \"Implement todo.py per SPEC.md\", \"body\": \"Implement todo.py and test_todo.py exactly as SPEC.md describes, run the tests, then send the CEO a status memo.\"}",
+   "ok": true,
+   "output": "memo 01M7MW5G8F0CHRZ32YD415EQEB sent to builder (thread 01M7MW5G8F0CHRZ32YD415EQEA)",
+   "agent_name": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G8PR7CZV3D7ZEGKW6AR",
+  "seq": 71,
+  "ts": "2026-11-17T13:46:57.174625Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner",
+   "tool_calls": [],
+   "text": "Spec written and handed to the builder.",
+   "reserved_usd": 0.010608
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5G8TYMVA2QM4A9Y7JKM8",
+  "seq": 72,
+  "ts": "2026-11-17T13:46:57.178017Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GCP0BQS9D0CZQMC811Y",
+  "seq": 73,
+  "ts": "2026-11-17T13:46:57.302155Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": "01M7MW5G8F0CHRZ32YD415EQEB",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GCXZXY6QNRX4AYZ1C82",
+  "seq": 74,
+  "ts": "2026-11-17T13:46:57.309947Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.010397
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GD2F8J9VN1RE11SSAVH",
+  "seq": 75,
+  "ts": "2026-11-17T13:46:57.314801Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GD9X8QYH0RH1HCW52G2",
+  "seq": 76,
+  "ts": "2026-11-17T13:46:57.321511Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "artifact.written",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MW5GD9X8QYH0RH1HCW52G1",
+   "path": "todo.py",
+   "sha256": "b32c9f5aa9dcb830777984049749c753221f4df4b5f3159e7201dd940a00d09b"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GDDTGZNYAK8P2XN5QR6",
+  "seq": 77,
+  "ts": "2026-11-17T13:46:57.325622Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"todo.py\", \"content\": \"\\\"\\\"\\\"A tiny command-line todo app: add, list, done.\\n\\nTodos are stored as JSON. The file is chosen by --file, else the TODO_FILE environment\\nvariable, else todos.json in the current directory.\\n\\\"\\\"\\\"\\n\\nfrom __future__ import annotations\\n\\nimport argparse\\nimport json\\nimport os\\nimport sys\\nfrom pathlib import Path\\n\\nDEFAULT_FILE = \\\"todos.json\\\"\\n\\n\\ndef store_path(cli_value: str | None = None) -> Path:\\n    \\\"\\\"\\\"Where todos live: --file, else TODO_FILE, ...",
+   "ok": true,
+   "output": "wrote todo.py (artifact 01M7MW5GD9X8QYH0RH1HCW52G1)",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GDHB3P2DSR9FQGZT43G",
+  "seq": 78,
+  "ts": "2026-11-17T13:46:57.329327Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "write_file"
+   ],
+   "text": "",
+   "reserved_usd": 0.011489
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GDMHMSQ6BRKH3KSDDZH",
+  "seq": 79,
+  "ts": "2026-11-17T13:46:57.332840Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GDTDRDPPVEF8N139ZG0",
+  "seq": 80,
+  "ts": "2026-11-17T13:46:57.338437Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "artifact.written",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "artifact_id": "01M7MW5GDTDRDPPVEF8N139ZFZ",
+   "path": "test_todo.py",
+   "sha256": "c1f45cb10497982688981aa8b35df960169b59e59cf093eafd1903d6ac4b7677"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GDY3MQ0Y110P3K6S2SW",
+  "seq": 81,
+  "ts": "2026-11-17T13:46:57.342707Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "tool": "write_file",
+   "args": "{\"path\": \"test_todo.py\", \"content\": \"\\\"\\\"\\\"Tests for todo.py (add, list, done, storage, errors).\\\"\\\"\\\"\\n\\nfrom __future__ import annotations\\n\\nimport json\\nimport subprocess\\nimport sys\\nfrom pathlib import Path\\n\\nimport todo\\n\\nAPP = Path(__file__).resolve().parent / \\\"todo.py\\\"\\n\\n\\ndef test_add_assigns_increasing_ids(tmp_path):\\n    path = tmp_path / \\\"todos.json\\\"\\n    assert todo.add(path, \\\"buy milk\\\")[\\\"id\\\"] == 1\\n    assert todo.add(path, \\\"walk dog\\\")[\\\"id\\\"] == 2\\n    assert [t[\\\"te...",
+   "ok": true,
+   "output": "wrote test_todo.py (artifact 01M7MW5GDTDRDPPVEF8N139ZFZ)",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GE2X4ME16F0TVBR605A",
+  "seq": 82,
+  "ts": "2026-11-17T13:46:57.346551Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "run_tests"
+   ],
+   "text": "",
+   "reserved_usd": 0.012421
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GE5XCE3HDVZZR13JKFH",
+  "seq": 83,
+  "ts": "2026-11-17T13:46:57.349904Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5GF457Y4T06C74WTWP3W",
+  "seq": 84,
+  "ts": "2026-11-17T13:46:57.380262Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "sandbox.started",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JFAAHTBFFW5DX04NCQQ",
+  "seq": 85,
+  "ts": "2026-11-17T13:46:59.434880Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "tool": "run_tests",
+   "args": "{\"target\": \"\"}",
+   "ok": true,
+   "output": "exit_code=0\n.........                                                                [100%]\n9 passed in 0.65s\n\ntests: 9 passed, 0 failed, 0 errors, 0 skipped\ntests_ok=yes",
+   "agent_name": "builder",
+   "tests_ok": true,
+   "exit_code": 0
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JFFERMY19NZFZ937RP5",
+  "seq": 86,
+  "ts": "2026-11-17T13:46:59.439404Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [
+    "send_memo"
+   ],
+   "text": "",
+   "reserved_usd": 0.012514
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JFJA5W40M7CPNG4ZNZQ",
+  "seq": 87,
+  "ts": "2026-11-17T13:46:59.442880Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JFP2254RPRHREET96DH",
+  "seq": 88,
+  "ts": "2026-11-17T13:46:59.446928Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "memo_id": "01M7MW5JFP2254RPRHREET96DG",
+   "kind": "status",
+   "subject": "todo app built, tests pass",
+   "body": "todo.py (add, list, done; JSON storage via --file or TODO_FILE) and test_todo.py are in the workspace. The test command exits 0.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW5JFP2254RPRHREET96DF",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JFTMJVVA1B2A14V3JYT",
+  "seq": 89,
+  "ts": "2026-11-17T13:46:59.450828Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "tool": "send_memo",
+   "args": "{\"to\": \"ceo\", \"kind\": \"status\", \"subject\": \"todo app built, tests pass\", \"body\": \"todo.py (add, list, done; JSON storage via --file or TODO_FILE) and test_todo.py are in the workspace. The test command exits 0.\"}",
+   "ok": true,
+   "output": "memo 01M7MW5JFP2254RPRHREET96DG sent to ceo (thread 01M7MW5JFP2254RPRHREET96DF)",
+   "agent_name": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JG0JJCK89B1TAAMRG35",
+  "seq": 90,
+  "ts": "2026-11-17T13:46:59.456255Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder",
+   "tool_calls": [],
+   "text": "Built the app and reported to the CEO.",
+   "reserved_usd": 0.012643
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JG3DWH10VMZYTMHTZV5",
+  "seq": 91,
+  "ts": "2026-11-17T13:46:59.459661Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JND2E5YHEYYNX5YE9AT",
+  "seq": 92,
+  "ts": "2026-11-17T13:46:59.629868Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.idle",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPF",
+  "payload": {
+   "reason": "no turn since superstep 0, no unread memos; idle at superstep 3"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JNNSADZP093AB2GX591",
+  "seq": 93,
+  "ts": "2026-11-17T13:46:59.637569Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.started",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "trigger": "first_build",
+   "agenda": "First working build: what is left, what to cut",
+   "participant_ids": [
+    "01M7MW5188NGZ160NW5ZM1F7EF",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPE"
+   ],
+   "participant_names": [
+    "ceo",
+    "planner",
+    "builder"
+   ],
+   "max_rounds": 2
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JNWR3PYJV5F63CS9VKX",
+  "seq": 94,
+  "ts": "2026-11-17T13:46:59.644746Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "reserved_usd": 0.008329
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JP5EQP1S03H8CA62WBT",
+  "seq": 95,
+  "ts": "2026-11-17T13:46:59.653966Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JPBJBPETSXZVQVBTFTM",
+  "seq": 96,
+  "ts": "2026-11-17T13:46:59.659887Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 1,
+   "text": "We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "speaker": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JPG4MG6FWPX851JZ2WV",
+  "seq": 97,
+  "ts": "2026-11-17T13:46:59.664828Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner@meeting",
+   "tool_calls": [],
+   "text": "The spec still holds; I will answer any spec_gap memo within one turn.",
+   "reserved_usd": 0.008363
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JPNY5DED940QWFR1AQA",
+  "seq": 98,
+  "ts": "2026-11-17T13:46:59.669162Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JPTCAY9FAJM4MC7FPYX",
+  "seq": 99,
+  "ts": "2026-11-17T13:46:59.674731Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 1,
+   "text": "The spec still holds; I will answer any spec_gap memo within one turn.",
+   "speaker": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JQ0VXR40T00KY1R16F3",
+  "seq": 100,
+  "ts": "2026-11-17T13:46:59.680890Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder@meeting",
+   "tool_calls": [],
+   "text": "The first build passes our own tests; error handling is next.",
+   "reserved_usd": 0.008393
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JQ52ZH70JEFWRWYCHH8",
+  "seq": 101,
+  "ts": "2026-11-17T13:46:59.685286Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JQ9Z87CR0GTKNNJ2WXS",
+  "seq": 102,
+  "ts": "2026-11-17T13:46:59.689565Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 1,
+   "text": "The first build passes our own tests; error handling is next.",
+   "speaker": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JQDXDW65SBVYCM2X0K6",
+  "seq": 103,
+  "ts": "2026-11-17T13:46:59.693924Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 1,
+   "trigger": "first_build"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JQW36Q2QQARV0MHB3JG",
+  "seq": 104,
+  "ts": "2026-11-17T13:46:59.708704Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 1,
+   "skipped": true,
+   "say": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JR53ZEVGAS5AXRE0109",
+  "seq": 105,
+  "ts": "2026-11-17T13:46:59.717735Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "reserved_usd": 0.008416
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JRB69H6YRBKB7W4254G",
+  "seq": 106,
+  "ts": "2026-11-17T13:46:59.723908Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JRG86YMEJFEN9YFRSPW",
+  "seq": 107,
+  "ts": "2026-11-17T13:46:59.728223Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 2,
+   "text": "We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "speaker": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JRN6DT7KT0M7YQ475AJ",
+  "seq": 108,
+  "ts": "2026-11-17T13:46:59.733353Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner@meeting",
+   "tool_calls": [],
+   "text": "The spec still holds; I will answer any spec_gap memo within one turn.",
+   "reserved_usd": 0.008458
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JRSGDZBCZ53V9WHQG8H",
+  "seq": 109,
+  "ts": "2026-11-17T13:46:59.737205Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JRXCGBZSGG2M7C4SVT0",
+  "seq": 110,
+  "ts": "2026-11-17T13:46:59.741319Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 2,
+   "text": "The spec still holds; I will answer any spec_gap memo within one turn.",
+   "speaker": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JS2177F1NE54RKT0XE5",
+  "seq": 111,
+  "ts": "2026-11-17T13:46:59.746215Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder@meeting",
+   "tool_calls": [],
+   "text": "The first build passes our own tests; error handling is next.",
+   "reserved_usd": 0.008488
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JS6V17729KVZ2B62FJ7",
+  "seq": 112,
+  "ts": "2026-11-17T13:46:59.750124Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JSASEME11B7GJS7FNV8",
+  "seq": 113,
+  "ts": "2026-11-17T13:46:59.754238Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 2,
+   "text": "The first build passes our own tests; error handling is next.",
+   "speaker": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JSEYH1FRXMX8MNYEQB9",
+  "seq": 114,
+  "ts": "2026-11-17T13:46:59.758135Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 2,
+   "trigger": "first_build"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JSW1HHCVE8AHM89R8N4",
+  "seq": 115,
+  "ts": "2026-11-17T13:46:59.772361Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "round": 2,
+   "skipped": true,
+   "say": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JT2A8FT7RY8PASYWC9N",
+  "seq": 116,
+  "ts": "2026-11-17T13:46:59.778358Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "Decision (first working build): We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "reserved_usd": 0.008517
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JT88Y9E4RZKX8ZD9YD5",
+  "seq": 117,
+  "ts": "2026-11-17T13:46:59.784600Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JTEZG2NHFYY6F0DB0YB",
+  "seq": 118,
+  "ts": "2026-11-17T13:46:59.790371Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.decision",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JNNSADZP093AB2GX591",
+   "trigger": "first_build",
+   "decision": "Decision (first working build): We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "owner_input": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JTJSFYQFZYWH4YRSSBC",
+  "seq": 119,
+  "ts": "2026-11-17T13:46:59.794918Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "system",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "memo_id": "01M7MW5JTJSFYQFZYWH4YRSSBB",
+   "kind": "decision",
+   "subject": "Meeting decision (first_build)",
+   "body": "Agenda: First working build: what is left, what to cut\n\nDecision:\nDecision (first working build): We have a working build. Finish the remaining acceptance criteria and cut anything not in the spec.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW5JNNSADZP093AB2GX591",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JV64DZ54T9PPE2BXP42",
+  "seq": 120,
+  "ts": "2026-11-17T13:46:59.814064Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW5JFP2254RPRHREET96DG",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JVBMWN2RNMXAV4VGW3K",
+  "seq": 121,
+  "ts": "2026-11-17T13:46:59.819739Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW5JTJSFYQFZYWH4YRSSBB",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JVN4FWJH65FX7GSVFE0",
+  "seq": 122,
+  "ts": "2026-11-17T13:46:59.829066Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [
+    "declare_done"
+   ],
+   "text": "",
+   "reserved_usd": 0.011028
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JVVRJQ4WXGA8A9DJ2PP",
+  "seq": 123,
+  "ts": "2026-11-17T13:46:59.835542Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JW426R51878ANWMMZRA",
+  "seq": 124,
+  "ts": "2026-11-17T13:46:59.844213Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "run.done_declared",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "summary": "todo.py implements add, list and done with JSON storage; test_todo.py passes."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JWBV2Y6V3GFFT1BW990",
+  "seq": 125,
+  "ts": "2026-11-17T13:46:59.851929Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "tool.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "tool": "declare_done",
+   "args": "{\"summary\": \"todo.py implements add, list and done with JSON storage; test_todo.py passes.\"}",
+   "ok": true,
+   "output": "done declared; the independent tester will now verify the deliverable",
+   "agent_name": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JWMN5GDG9ACFAWDCWNZ",
+  "seq": 126,
+  "ts": "2026-11-17T13:46:59.860075Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [],
+   "text": "Declared the deliverable done.",
+   "reserved_usd": 0.011115
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JWQ25FK199AE9T752ZS",
+  "seq": 127,
+  "ts": "2026-11-17T13:46:59.863941Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JYQ92J54P81ZFAR89VC",
+  "seq": 128,
+  "ts": "2026-11-17T13:46:59.927134Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.started",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "trigger": "before_delivery",
+   "agenda": "Before delivery: is it ready, anything to fix first",
+   "participant_ids": [
+    "01M7MW5188NGZ160NW5ZM1F7EF",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+    "01M7MW578ZF8JS6ZVDRNGQ9BPE"
+   ],
+   "participant_names": [
+    "ceo",
+    "planner",
+    "builder"
+   ],
+   "max_rounds": 2
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JZ0J0N8XJZZ1BCYKQHJ",
+  "seq": 129,
+  "ts": "2026-11-17T13:46:59.936313Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "Everything in the spec is in. Hand it to the independent tester as is.",
+   "reserved_usd": 0.00833
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JZ8MNEF6QVVZVJVGB8N",
+  "seq": 130,
+  "ts": "2026-11-17T13:46:59.944382Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JZHG3B6W8R98HAD0KGZ",
+  "seq": 131,
+  "ts": "2026-11-17T13:46:59.953082Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 1,
+   "text": "Everything in the spec is in. Hand it to the independent tester as is.",
+   "speaker": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5JZVABP1MSEC4TKG1M44",
+  "seq": 132,
+  "ts": "2026-11-17T13:46:59.963301Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner@meeting",
+   "tool_calls": [],
+   "text": "No open spec gaps on my side.",
+   "reserved_usd": 0.008355
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K02XPG7BH9X0EV6ADAV",
+  "seq": 133,
+  "ts": "2026-11-17T13:46:59.970404Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K08ETY7H6T4E8RX8M35",
+  "seq": 134,
+  "ts": "2026-11-17T13:46:59.976199Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 1,
+   "text": "No open spec gaps on my side.",
+   "speaker": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K0GC50ZVMVTVCQT5E4G",
+  "seq": 135,
+  "ts": "2026-11-17T13:46:59.984942Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder@meeting",
+   "tool_calls": [],
+   "text": "Our tests pass locally; ready for the tester.",
+   "reserved_usd": 0.008371
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K0SS5AGWM01XKGMQS0W",
+  "seq": 136,
+  "ts": "2026-11-17T13:46:59.993831Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K122AJA4GE50NET0D31",
+  "seq": 137,
+  "ts": "2026-11-17T13:47:00.002355Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 1,
+   "text": "Our tests pass locally; ready for the tester.",
+   "speaker": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K1B4FT5DVTRHN9RN4DB",
+  "seq": 138,
+  "ts": "2026-11-17T13:47:00.011700Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 1,
+   "trigger": "before_delivery"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K1W2R3704CGDWVB1XEW",
+  "seq": 139,
+  "ts": "2026-11-17T13:47:00.028642Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 1,
+   "skipped": true,
+   "say": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K267VDVR218HKV0JMRB",
+  "seq": 140,
+  "ts": "2026-11-17T13:47:00.038498Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "Everything in the spec is in. Hand it to the independent tester as is.",
+   "reserved_usd": 0.008389
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K2C52YRCBTW1PH92CD5",
+  "seq": 141,
+  "ts": "2026-11-17T13:47:00.044715Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K2NAW7SR72K4R5DR3ZQ",
+  "seq": 142,
+  "ts": "2026-11-17T13:47:00.053531Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 2,
+   "text": "Everything in the spec is in. Hand it to the independent tester as is.",
+   "speaker": "ceo"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K2ZNR184RW857N46VCX",
+  "seq": 143,
+  "ts": "2026-11-17T13:47:00.063332Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "planner@meeting",
+   "tool_calls": [],
+   "text": "No open spec gaps on my side.",
+   "reserved_usd": 0.008422
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K36WGNYERR4DASG6WFE",
+  "seq": 144,
+  "ts": "2026-11-17T13:47:00.070340Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K3FA49VTS2RWNC14VMS",
+  "seq": 145,
+  "ts": "2026-11-17T13:47:00.079239Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 2,
+   "text": "No open spec gaps on my side.",
+   "speaker": "planner"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K3R7107JZB2M0WSNXPS",
+  "seq": 146,
+  "ts": "2026-11-17T13:47:00.088153Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "builder@meeting",
+   "tool_calls": [],
+   "text": "Our tests pass locally; ready for the tester.",
+   "reserved_usd": 0.008438
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K3Z9MPTPPNYE13H3X29",
+  "seq": 147,
+  "ts": "2026-11-17T13:47:00.095834Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K49J08VVNWWB4AP21D7",
+  "seq": 148,
+  "ts": "2026-11-17T13:47:00.105070Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.message",
+  "actor_id": "01M7MW578ZF8JS6ZVDRNGQ9BPE",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 2,
+   "text": "Our tests pass locally; ready for the tester.",
+   "speaker": "builder"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K4HX5YJ7H8NT0NV7SX9",
+  "seq": 149,
+  "ts": "2026-11-17T13:47:00.113598Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.interrupt",
+  "actor_id": "system",
+  "target_id": "owner",
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 2,
+   "trigger": "before_delivery"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K59847GEKWKDX6GT9R0",
+  "seq": 150,
+  "ts": "2026-11-17T13:47:00.137376Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "human.reply",
+  "actor_id": "owner",
+  "target_id": null,
+  "payload": {
+   "kind": "meeting",
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "round": 2,
+   "skipped": true,
+   "say": ""
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K5GNWPFV62RZNP6W47K",
+  "seq": 151,
+  "ts": "2026-11-17T13:47:00.144589Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo@meeting",
+   "tool_calls": [],
+   "text": "Decision (before delivery): Everything in the spec is in. Hand it to the independent tester as is.",
+   "reserved_usd": 0.008462
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K5PQ2PVG49JCY74XN4D",
+  "seq": 152,
+  "ts": "2026-11-17T13:47:00.150513Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K5Z16N5XFPW1AZ7MJCC",
+  "seq": 153,
+  "ts": "2026-11-17T13:47:00.159407Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "meeting.decision",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "meeting_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "trigger": "before_delivery",
+   "decision": "Decision (before delivery): Everything in the spec is in. Hand it to the independent tester as is.",
+   "owner_input": []
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K667GVQYQQ30J2KGFZG",
+  "seq": 154,
+  "ts": "2026-11-17T13:47:00.166978Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "system",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "memo_id": "01M7MW5K667GVQYQQ30J2KGFZF",
+   "kind": "decision",
+   "subject": "Meeting decision (before_delivery)",
+   "body": "Agenda: Before delivery: is it ready, anything to fix first\n\nDecision:\nDecision (before delivery): Everything in the spec is in. Hand it to the independent tester as is.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW5JYQ92J54P81ZFAR89VC",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K73693A98HHVN5NCDV9",
+  "seq": 155,
+  "ts": "2026-11-17T13:47:00.195242Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.read",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": "01M7MW5K667GVQYQQ30J2KGFZF",
+  "payload": {},
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K7G0NR0FGFPA8MMPRYB",
+  "seq": 156,
+  "ts": "2026-11-17T13:47:00.208163Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "ceo",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.010936
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K7R146SAAAHCPFR20TP",
+  "seq": 157,
+  "ts": "2026-11-17T13:47:00.216656Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K9JHJEVWN2T7ABH2976",
+  "seq": 158,
+  "ts": "2026-11-17T13:47:00.274861Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "agent.idle",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": "01M7MW578ZF8JS6ZVDRNGQ9BPD",
+  "payload": {
+   "reason": "no turn since superstep 2, no unread memos; idle at superstep 5"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5K9WNPZY76Z4HMM3B2SS",
+  "seq": 159,
+  "ts": "2026-11-17T13:47:00.284147Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "hr",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008871
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5KA4Q9RQGMJ2HSBE597R",
+  "seq": 160,
+  "ts": "2026-11-17T13:47:00.292684Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5KAC169SRFB6Z3BWNY07",
+  "seq": 161,
+  "ts": "2026-11-17T13:47:00.300204Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "hr.report",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": "owner",
+  "payload": {
+   "superstep": 5,
+   "final": false,
+   "numbers": {
+    "superstep": 5,
+    "company": {
+     "spent_usd": 0.076,
+     "cap_usd": 2.0,
+     "fraction": 0.038
+    },
+    "hiring_frozen": false,
+    "teams": {
+     "leadership": {
+      "spent_usd": 0.03,
+      "budget_usd": 0.3,
+      "agents": 1
+     },
+     "engineering": {
+      "spent_usd": 0.044,
+      "budget_usd": 0.45,
+      "agents": 3
+     },
+     "independent": {
+      "spent_usd": 0.002,
+      "budget_usd": 0.2,
+      "agents": 1
+     },
+     "hr": {
+      "spent_usd": 0.0,
+      "budget_usd": 0.1,
+      "agents": 1
+     }
+    },
+    "agents": [
+     {
+      "name": "ceo",
+      "role": "ceo",
+      "team": "leadership",
+      "status": "active",
+      "spent_usd": 0.03,
+      "budget_usd": 0.3
+     },
+     {
+      "name": "planner",
+      "role": "planner",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.018,
+      "budget_usd": 0.15
+     },
+     {
+      "name": "builder",
+      "role": "builder",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.022,
+      "budget_usd": 0.15
+     },
+     {
+      "name": "fixer",
+      "role": "fixer",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.004,
+      "budget_usd": 0.15
+     },
+     {
+      "name": "tester",
+      "role": "tester",
+      "team": "independent",
+      "status": "active",
+      "spent_usd": 0.002,
+      "budget_usd": 0.2
+     },
+     {
+      "name": "hr",
+      "role": "hr",
+      "team": "hr",
+      "status": "active",
+      "spent_usd": 0.0,
+      "budget_usd": 0.1
+     }
+    ],
+    "top_spenders": [
+     {
+      "name": "ceo",
+      "spent_usd": 0.03
+     },
+     {
+      "name": "builder",
+      "spent_usd": 0.022
+     },
+     {
+      "name": "planner",
+      "spent_usd": 0.018
+     }
+    ],
+    "idle": [
+     "planner",
+     "fixer"
+    ],
+    "retired": []
+   },
+   "text": "Nothing more to do."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5KB2T6MP4FZQDBQ4560X",
+  "seq": 162,
+  "ts": "2026-11-17T13:47:00.322402Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "test.started",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "attempt": 1,
+   "kind": "code",
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "domain": "code"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5KBA8QQ4P2VZ60ZVWT41",
+  "seq": 163,
+  "ts": "2026-11-17T13:47:00.330860Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "sandbox.closed",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5KBTDSJS3FRFTXNX0GPC",
+  "seq": 164,
+  "ts": "2026-11-17T13:47:00.346832Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "sandbox.started",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P1E7PR8BQDPR06PS1SX",
+  "seq": 165,
+  "ts": "2026-11-17T13:47:03.086344Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "tester",
+   "tool_calls": [
+    "submit_review"
+   ],
+   "text": "",
+   "reserved_usd": 0.011595
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P1HC866EBSHFYEX5P4Z",
+  "seq": 166,
+  "ts": "2026-11-17T13:47:03.089861Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P1NHY21015E1NS3VWN7",
+  "seq": 167,
+  "ts": "2026-11-17T13:47:03.093967Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "test.verdict",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": null,
+  "payload": {
+   "passed": true,
+   "exit_code": 0,
+   "test_command": "python -m pytest -q -p no:cacheprovider",
+   "output_tail": ".........                                                                [100%]\n9 passed in 0.53s\n",
+   "review_passed": true,
+   "failures": [],
+   "attempt": 1,
+   "kind": "code",
+   "checks": {
+    "build": 0,
+    "lint": 0,
+    "team_tests": 0,
+    "acceptance_visible": 0,
+    "acceptance_hidden": 0
+   },
+   "scores": {},
+   "domain": "code",
+   "hidden_isolated": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P1TV352DT7MQC2A89BK",
+  "seq": 168,
+  "ts": "2026-11-17T13:47:03.098018Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "memo.sent",
+  "actor_id": "01M7MW579AA51CYVBJGNR9ZZ6G",
+  "target_id": "01M7MW5188NGZ160NW5ZM1F7EF",
+  "payload": {
+   "memo_id": "01M7MW5P1SMF9DFAWH79DZMHEW",
+   "kind": "review",
+   "subject": "Test verdict (attempt 1): PASSED",
+   "body": "Exit code 0; checks: build=0, lint=0, team_tests=0, acceptance_visible=0, acceptance_hidden=0; review passed.",
+   "artifact_refs": [],
+   "thread_id": "01M7MW5P1SMF9DFAWH79DZMHEX",
+   "requires_response": false
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P1YW39CS15F3W6VVSFX",
+  "seq": 169,
+  "ts": "2026-11-17T13:47:03.102078Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "run.finished",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "reason": null
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P224ZR5VSJGBVDYDN9F",
+  "seq": 170,
+  "ts": "2026-11-17T13:47:03.106236Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "sandbox.closed",
+  "actor_id": "system",
+  "target_id": null,
+  "payload": {
+   "kind": "subprocess"
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P3FY3DY9N06BQACPXES",
+  "seq": 171,
+  "ts": "2026-11-17T13:47:03.151298Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "llm.call",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "agent_name": "hr",
+   "tool_calls": [],
+   "text": "Nothing more to do.",
+   "reserved_usd": 0.008872
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P3KKGX2S5FJ6C96XXND",
+  "seq": 172,
+  "ts": "2026-11-17T13:47:03.155579Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "budget.charged",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": null,
+  "payload": {
+   "model": "fake:scripted",
+   "tokens_in": 1000,
+   "tokens_out": 500,
+   "usd": 0.002
+  },
+  "tokens_in": 1000,
+  "tokens_out": 500,
+  "cost_usd": 0.002,
+  "parent_event_id": null
+ },
+ {
+  "id": "01M7MW5P3RGYGM2KRGDZ65DVDV",
+  "seq": 173,
+  "ts": "2026-11-17T13:47:03.160042Z",
+  "company_id": "01M7MW51827N11ARNJW34NBQTD",
+  "run_id": "01M7MW51827N11ARNJW34NBQTD",
+  "type": "hr.report",
+  "actor_id": "01M7MW579E9QD5JB3G0T8T56GQ",
+  "target_id": "owner",
+  "payload": {
+   "superstep": 6,
+   "final": true,
+   "numbers": {
+    "superstep": 6,
+    "company": {
+     "spent_usd": 0.08,
+     "cap_usd": 2.0,
+     "fraction": 0.04
+    },
+    "hiring_frozen": false,
+    "teams": {
+     "leadership": {
+      "spent_usd": 0.03,
+      "budget_usd": 0.3,
+      "agents": 1
+     },
+     "engineering": {
+      "spent_usd": 0.044,
+      "budget_usd": 0.45,
+      "agents": 3
+     },
+     "independent": {
+      "spent_usd": 0.004,
+      "budget_usd": 0.2,
+      "agents": 1
+     },
+     "hr": {
+      "spent_usd": 0.002,
+      "budget_usd": 0.1,
+      "agents": 1
+     }
+    },
+    "agents": [
+     {
+      "name": "ceo",
+      "role": "ceo",
+      "team": "leadership",
+      "status": "active",
+      "spent_usd": 0.03,
+      "budget_usd": 0.3
+     },
+     {
+      "name": "planner",
+      "role": "planner",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.018,
+      "budget_usd": 0.15
+     },
+     {
+      "name": "builder",
+      "role": "builder",
+      "team": "engineering",
+      "status": "active",
+      "spent_usd": 0.022,
+      "budget_usd": 0.15
+     },
+     {
+      "name": "fixer",
+      "role": "fixer",
+      "team": "engineering",
+      "status": "idle",
+      "spent_usd": 0.004,
+      "budget_usd": 0.15
+     },
+     {
+      "name": "tester",
+      "role": "tester",
+      "team": "independent",
+      "status": "active",
+      "spent_usd": 0.004,
+      "budget_usd": 0.2
+     },
+     {
+      "name": "hr",
+      "role": "hr",
+      "team": "hr",
+      "status": "active",
+      "spent_usd": 0.002,
+      "budget_usd": 0.1
+     }
+    ],
+    "top_spenders": [
+     {
+      "name": "ceo",
+      "spent_usd": 0.03
+     },
+     {
+      "name": "builder",
+      "spent_usd": 0.022
+     },
+     {
+      "name": "planner",
+      "spent_usd": 0.018
+     }
+    ],
+    "idle": [
+     "planner",
+     "fixer"
+    ],
+    "retired": []
+   },
+   "text": "Nothing more to do."
+  },
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "cost_usd": 0.0,
+  "parent_event_id": null
+ }
+]

@@ -110,6 +110,21 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the run uses the scripted demo LLM (as passed to run/approve)")
     say.add_argument("--demo", choices=DEMOS, default="todo",
                      help="the scripted demo the run was started with (--fake only)")
+    # ---- V4 ----
+    sv = sub.add_parser("serve", help="run the office UI and API (http://127.0.0.1:8765)")
+    sv.add_argument("--host", default="127.0.0.1",
+                    help="interface to bind (default 127.0.0.1; V4 has no auth)")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--fake", action="store_true",
+                    help="runs started from the UI use the scripted demo LLM")
+    sv.add_argument("--demo", choices=DEMOS, default="todo",
+                    help="which scripted demo company (--fake only)")
+    rp = sub.add_parser("replay", help="replay a run from its event log (no LLM calls)")
+    rp.add_argument("run_id")
+    rp.add_argument("--at", type=int, default=None, metavar="SEQ",
+                    help="show the company as it was right after event SEQ")
+    rp.add_argument("--json", action="store_true", help="print the snapshot as JSON")
+    rp.add_argument("--step", action="store_true", help="one line per event")
     return p
 
 
@@ -143,6 +158,8 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "eval": _cmd_eval,
         "eval-results": _cmd_eval_results,
         "say": _cmd_say,
+        "serve": _cmd_serve,
+        "replay": _cmd_replay,
     }
     try:
         return handlers[args.command](args, settings)
@@ -338,6 +355,21 @@ def _cmd_events(args: argparse.Namespace, settings: Settings) -> int:
     return EXIT_OK
 
 
+# ---- V4 (bodies live in the streams' modules; cli.py stays frozen) -------------
+
+
+def _cmd_serve(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.api.server import cli_serve
+
+    return cli_serve(args, settings)
+
+
+def _cmd_replay(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.bus.replay import cli_replay
+
+    return cli_replay(args, settings)
+
+
 # ---- wiring -------------------------------------------------------------------
 
 
@@ -356,8 +388,15 @@ def _services(settings: Settings, *, fake: bool, skip_planning: bool = False,
         return build_services(settings,
                               llm=build_content_demo_llm(skip_planning=skip_planning))
     if demo == "shortener":
+        # The one-run V2 demo is calibrated for a $0.50 cap without meetings (the speech
+        # of three meetings would push it past the cap before the tester runs).
+        settings.meeting_triggers = []
         return build_services(settings, llm=build_v2_demo_llm(skip_planning=skip_planning))
     return build_services(settings, llm=build_demo_llm(skip_planning=skip_planning))
+
+
+# Public names for the V4 API (api/runner.py builds services exactly like the CLI).
+services_for = _services
 
 
 def _offline_services(settings: Settings) -> Services:
@@ -673,3 +712,6 @@ def _cmd_say(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_OK
     _print_final(report)
     return _exit_code(report)
+
+
+offline_services = _offline_services  # V4: services that never call an LLM

@@ -62,14 +62,19 @@ class Company:
         self._conn.close()
 
     def start(
-        self, goal: str, *, budget_usd: float | None = None, template: str = "code_company"
+        self, goal: str, *, budget_usd: float | None = None, template: str = "code_company",
+        run_id: str | None = None,
     ) -> RunReport:
         """Create the run (store.create_run emits run.started), CEO agent and workspace,
         then run the graph until human_gate interrupts (awaiting_approval=True) or the run
-        ends (e.g. halted during planning)."""
+        ends (e.g. halted during planning). V4: run_id lets a caller (the API) know the id
+        before planning finishes; None = a fresh ULID."""
         s = self.services
         cap = s.settings.limits.company_budget_usd if budget_usd is None else budget_usd
-        run = s.store.create_run(Run(goal=goal, template=template, company_budget_usd=cap))
+        fields: dict[str, Any] = {"goal": goal, "template": template, "company_budget_usd": cap}
+        if run_id is not None:
+            fields["id"] = run_id
+        run = s.store.create_run(Run(**fields))
         ceo = ceo_role.ceo_agent_spec(run.id, run_settings(s.settings, run))
         s.store.add_agent(ceo, actor_id=SYSTEM)
         s.workspaces.create(run.id)

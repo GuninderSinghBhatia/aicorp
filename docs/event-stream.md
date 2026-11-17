@@ -1,0 +1,118 @@
+# Event stream and company snapshot (V4 contract, FROZEN in Phase 0)
+
+The office UI, `aicorp replay` and the API all read ONE thing: the run's event log.
+This file fixes (1) the wire format of an event and (2) the rules that fold a list of
+events into a `CompanySnapshot`. Two implementations of the rules exist and must agree
+exactly (an integration test compares them on the same fixtures):
+
+- Python: `aicorp.bus.replay.snapshot(events)` (stream S4)
+- JavaScript: `reduce(state, event)` in `src/aicorp/ui/state.js` (stream S2)
+
+No other input is allowed for the UI's run state: no REST call for org, memos or spend
+(those endpoints exist for scripts and the CLI). That is the V4 acceptance check "UI state
+is derived only from the event stream".
+
+## 1. Wire format
+
+One event = `Event.model_dump(mode="json")`:
+
+```json
+{"seq": 42, "id": "01M7...", "ts": "2026-11-17T13:46:48.123456Z", "company_id": "...",
+ "run_id": "01M7...", "type": "memo.sent", "actor_id": "01M7...", "target_id": "01M7...",
+ "payload": {...}, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0,
+ "parent_event_id": null}
+```
+
+`seq` is strictly increasing within a database. Secrets never reach payloads (redacted at
+write). `actor_id` / `target_id` may be an agent id, `"owner"` or `"system"`.
+
+SSE (`GET /api/runs/{run_id}/stream?after_seq=N`, also honours `Last-Event-ID`):
+
+```
+id: 42
+event: memo.sent
+data: <the event JSON on one line>
+
+```
+
+plus `event: ping` / `data: {}` every 15 s while idle, and a final
+`event: end` / `data: {"status": "<terminal status>"}` after the run's terminal event
+(run.finished / run.failed) has been sent. The client may reconnect with `after_seq`.
+
+## 2. Payloads used by the snapshot
+
+| type | actor | target | payload keys used |
+|---|---|---|---|
+| run.started | system | - | goal, template, budget_usd |
+| org.template_selected | ceo | - | template |
+| org.proposed | ceo | - | the OrgProposal (roles, spec, acceptance_criteria, test_command, rubric) |
+| human.interrupt | system | owner | kind ("org_approval" or "meeting"), meeting_id, round, trigger, proposal_event_id |
+| human.reply | owner | - | kind, approved, note, say, skipped, meeting_id, round |
+| org.approved | owner | - | the approved OrgProposal |
+| org.rejected | owner | - | note |
+| agent.hired | hirer/system | new agent id | name, role, team, parent_id, reports_to, tools, model, budget_usd, depth, protected |
+| agent.idle / agent.reactivated / agent.retired | any | agent id | reason |
+| budget.charged | agent | - | usd, model, tokens_in, tokens_out |
+| budget.exceeded | system | agent id (scope agent) | scope ("agent" or "company"), agent_id |
+| tool.denied | agent | - | tool, reason |
+| llm.call / tool.call | agent | - | (activity only) |
+| freeze.on / freeze.off | any | - | reason |
+| memo.sent | sender | recipient | memo_id, kind, subject, body, artifact_refs, thread_id |
+| memo.read | reader | memo id | - |
+| meeting.started | ceo | - | trigger, agenda, participant_names, max_rounds (meeting id = this event's `id`) |
+| meeting.message | speaker | - | meeting_id, round, speaker, text |
+| meeting.decision | ceo | - | meeting_id, trigger, decision, owner_input |
+| artifact.written | author | - | artifact_id, path |
+| test.verdict | tester | - | the Verdict (passed, exit_code, failures, checks, kind, scores, attempt, ...) |
+| killswitch.engaged | owner | - | reason |
+| run.finished | system | - | reason |
+| run.failed | system | - | status ("failed" or "halted"), reason |
+
+Every other event type only bumps `last_seq` / `event_count`.
+
+## 3. Folding rules (apply in seq order; every event first sets last_seq = seq, event_count += 1)
+
+Run:
+- run.started: run_id, goal, template, cap_usd = budget_usd; status = "planning".
+- org.template_selected: template = payload.template.
+- org.proposed: proposal = payload.
+- human.interrupt: pending = {kind: payload.kind, seq, payload}; if kind == "org_approval": status = "awaiting_approval".
+- human.reply: pending = null.
+- org.approved: status = "running"; proposal = payload.
+- killswitch.engaged: killed = true.
+- freeze.on / freeze.off: hiring_frozen = true / false.
+- run.finished: status = "finished"; failure_reason = null; pending = null.
+- run.failed: status = payload.status if it is "halted" else "failed"; failure_reason = payload.reason; pending = null.
+- test.verdict: verdict = payload.
+
+Agents (`agents` keeps hire order):
+- agent.hired: agents[target_id] = {id: target_id, name, role, team, parent_id, reports_to, protected, budget_usd, spent_usd: 0, status: "active", unread: 0, last_active_seq: 0, blocked_seq: 0}.
+- agent.idle / agent.reactivated / agent.retired: agents[target_id].status = "idle" / "active" / "retired" (unknown ids are ignored).
+- budget.charged: spent_usd += usd (run total); if actor_id is a known agent: its spent_usd += usd.
+- llm.call / tool.call with a known agent actor: last_active_seq = seq.
+- tool.denied with a known agent actor, or budget.exceeded with scope "agent" and a known payload.agent_id: that agent's blocked_seq = seq.
+
+Memos (`memos` keeps send order):
+- memo.sent: append {id: payload.memo_id, seq, kind, from_id: actor_id, to_id: target_id, subject, body, artifact_refs (default []), thread_id, read: false}; if to_id is a known agent: its unread += 1.
+- memo.read: the memo whose id == target_id: if not yet read, read = true, and if its to_id is a known agent: unread = max(0, unread - 1).
+
+Meetings (`meetings` keeps start order):
+- meeting.started: append {id: event.id, seq, trigger, agenda, participant_names, max_rounds, transcript: [], decision: null, owner_input: null, open: true}.
+- meeting.message: append {seq, round, speaker, text} to the meeting with id payload.meeting_id.
+- meeting.decision: that meeting's decision, owner_input; open = false.
+
+Artifacts: artifact.written: artifacts[path] = artifact_id.
+
+Derived agent activity (computed when the snapshot is read, never stored):
+1. status "retired" -> "retired"; 2. run status is finished/failed/halted -> "idle";
+3. status "idle" -> "idle"; 4. blocked_seq > last_active_seq -> "blocked";
+5. last_active_seq > 0 and last_seq - last_active_seq <= ACTIVITY_WINDOW (20) -> "working";
+6. otherwise "idle".
+
+Money is summed in seq order with plain float addition (both languages give the same
+IEEE-754 result); comparisons in tests use a 1e-9 tolerance.
+
+## 4. Snapshot JSON shape
+
+See `aicorp.bus.replay.CompanySnapshot` (field names are the JSON keys). The JS reducer's
+state is the same object, with `activity` filled in by `view(state)`.

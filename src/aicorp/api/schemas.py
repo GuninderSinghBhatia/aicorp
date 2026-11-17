@@ -1,0 +1,63 @@
+"""Request/response models of the V4 API. FROZEN (Phase 0)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from aicorp.models.run import RunStatus
+
+
+class StartRunRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    budget_usd: float | None = Field(default=None, gt=0)
+    # None: "auto" for the content demo, else "code_company" (same defaults as the CLI).
+    template: str | None = None
+
+
+class ApproveRequest(BaseModel):
+    approved: bool = True
+    note: str = Field(default="", max_length=2000)
+
+
+class SayRequest(BaseModel):
+    """Answer the waiting meeting seat: text to speak, or skip=True."""
+
+    text: str | None = Field(default=None, max_length=2000)
+    skip: bool = False
+    skip_meetings: bool = False  # also skip later meeting seats of this run
+    source: Literal["text", "voice"] = "text"  # recorded in the server log only
+
+
+class KillRequest(BaseModel):
+    reason: str = Field(default="killed from the UI", max_length=500)
+
+
+class ActionAccepted(BaseModel):
+    run_id: str
+    action: Literal["start", "approve", "say", "kill"]
+
+
+class RunSummary(BaseModel):
+    run_id: str
+    goal: str
+    template: str
+    status: RunStatus
+    killed: bool
+    cap_usd: float
+    spent_usd: float
+    created_at: datetime | None = None  # ts of run.started
+    busy: bool = False  # an API action (start/approve/say) is running for this run
+
+
+class VoiceConfig(BaseModel):
+    """What the browser should do for voice (stream S3)."""
+
+    stt: Literal["browser", "off"] = "browser"  # owner speech -> text (Web Speech API)
+    tts: Literal["browser", "off"] = "browser"  # agents' meeting lines -> speech
+    push_to_talk_key: str = "Space"
+    lang: str = "en-US"
+    # speaker name -> voice hints, so each agent keeps the same voice: {"pitch": 1.0, "rate": 1.0}
+    voices: dict[str, dict[str, float]] = Field(default_factory=dict)
