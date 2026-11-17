@@ -9,6 +9,7 @@ request_retire).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -27,6 +28,26 @@ from aicorp.tools.workspace import LIST_FILES, READ_FILE, WRITE_FILE
 
 _ARGS_PREVIEW = 500
 _OUTPUT_PREVIEW = 500
+# run_tests output (tools.test_runner.format_test_result): first line "exit_code=N...",
+# then the pytest output, then a "tests_ok=yes|no" line (a changed-files note may follow).
+_EXIT_CODE_RE = re.compile(r"\Aexit_code=(-?\d+)")
+_TESTS_OK_RE = re.compile(r"^tests_ok=(yes|no)\s*$", re.M)
+
+
+def test_result_fields(output: Any) -> dict[str, Any]:
+    """{"tests_ok": bool, "exit_code": int} parsed from the FULL run_tests output (V3: the
+    first_build meeting trigger reads these instead of the 500-char preview). Keys that
+    cannot be parsed are left out. The last tests_ok line wins (it is the runner's own)."""
+    if not isinstance(output, str):
+        return {}
+    fields: dict[str, Any] = {}
+    ok = _TESTS_OK_RE.findall(output)
+    if ok:
+        fields["tests_ok"] = ok[-1] == "yes"
+    code = _EXIT_CODE_RE.match(output)
+    if code:
+        fields["exit_code"] = int(code.group(1))
+    return fields
 
 
 def _preview(value: Any, limit: int) -> str:
@@ -87,11 +108,14 @@ class DefaultToolRegistry:
             )
             return ToolResult(ok=False, output=f"error: {err}")
         # 5. Success.
-        ctx.services.store.events.emit(
-            ctx.run_id, EventType.TOOL_CALL, ctx.agent.id,
-            payload={"tool": name, "args": _preview(args, _ARGS_PREVIEW), "ok": True,
-                     "output": _preview(output, _OUTPUT_PREVIEW), "agent_name": ctx.agent.name},
-        )
+        payload: dict[str, Any] = {
+            "tool": name, "args": _preview(args, _ARGS_PREVIEW), "ok": True,
+            "output": _preview(output, _OUTPUT_PREVIEW), "agent_name": ctx.agent.name,
+        }
+        if name == RUN_TESTS.name:  # V3: first_build reads these, not the preview
+            payload.update(test_result_fields(output))
+        ctx.services.store.events.emit(ctx.run_id, EventType.TOOL_CALL, ctx.agent.id,
+                                       payload=payload)
         return ToolResult(ok=True, output=output)
 
 

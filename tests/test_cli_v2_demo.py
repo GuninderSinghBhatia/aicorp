@@ -30,6 +30,7 @@ def _events(run_id: str) -> list:
 @pytest.fixture
 def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("AICORP_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AICORP_MEETINGS", "")  # V3: this V1/V2 flow predates meetings
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
     return tmp_path / "home"
 

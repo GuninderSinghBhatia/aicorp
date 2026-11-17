@@ -279,3 +279,36 @@ def test_run_tests_target_injection_denied(co: Company, target: str) -> None:
     res = co.call("tester", "run_tests", {"target": target})
     assert not res.ok and res.output.startswith("denied:")
     assert not (co.ws.root / "pwned.txt").exists()
+
+
+# ---- V3 integration: run_tests tool.call carries tests_ok / exit_code -------------------
+
+
+def test_run_tests_tool_call_payload_has_tests_ok_and_exit_code(co: Company) -> None:
+    # A long pytest output pushes "tests_ok=yes" past the 500-char preview.
+    many = "".join(f"def test_{i}():\n    assert True\n" for i in range(120))
+    co.call("builder", "write_file", {"path": "tests/test_many.py", "content": many})
+    res = co.call("builder", "run_tests", {"target": "tests/test_many.py"})
+    assert res.ok and res.output.startswith("exit_code=0"), res.output
+    call = [e for e in co.events(EventType.TOOL_CALL) if e.payload.get("tool") == "run_tests"][-1]
+    assert call.payload["tests_ok"] is True and call.payload["exit_code"] == 0
+    co.call("builder", "write_file", {"path": "tests/test_bad.py", "content": FAILING_TEST})
+    co.call("builder", "run_tests", {"target": "tests/test_bad.py"})
+    call = [e for e in co.events(EventType.TOOL_CALL) if e.payload.get("tool") == "run_tests"][-1]
+    assert call.payload["tests_ok"] is False and call.payload["exit_code"] == 1
+
+
+def test_test_result_fields_parsing() -> None:
+    from aicorp.tools.registry import test_result_fields
+
+    out = "exit_code=0\ntests_ok=yes\n2 passed\ntests_ok=no\nchanged: a.py"
+    assert test_result_fields(out) == {"tests_ok": False, "exit_code": 0}
+    assert test_result_fields("exit_code=-9 (killed by kill switch)\n") == {"exit_code": -9}
+    assert test_result_fields("nothing") == {}
+    assert test_result_fields(None) == {}
+
+
+def test_other_tools_have_no_tests_ok_field(co: Company) -> None:
+    co.call("builder", "run_shell", {"cmd": "python -c \"print('tests_ok=yes')\""})
+    call = [e for e in co.events(EventType.TOOL_CALL) if e.payload.get("tool") == "run_shell"][-1]
+    assert "tests_ok" not in call.payload

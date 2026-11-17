@@ -103,6 +103,8 @@ def run_evals(settings: "Settings", *, tasks_dir: Path, names: list[str] | None 
 
     paths = task_paths(Path(tasks_dir), names)
     settings = settings.model_copy(deep=True)
+    # Evals are unattended: no owner to sit in a meeting, so meetings are off (V3).
+    settings.meeting_triggers = []
     if fake:
         from aicorp.config import FAKE_MODEL
 

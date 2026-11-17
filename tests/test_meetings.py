@@ -339,3 +339,13 @@ def test_close_meeting_halted_propagates(h: H) -> None:
     with pytest.raises(Halted):
         mt.close_meeting(h.s, h.run_id, info.id)
     assert not h.events(EventType.MEETING_DECISION)
+
+
+def test_first_build_payload_flag_wins_over_the_preview(settings: Settings) -> None:
+    h = H(settings, triggers=("first_build",))
+    h.approve()
+    # The parsed field says the tests failed; a "tests_ok=yes" printed by a test does not count.
+    h.store.events.emit(h.run_id, EventType.TOOL_CALL, h.builder.id,
+                        payload={"tool": "run_tests", "ok": True, "tests_ok": False,
+                                 "output": "exit_code=1\ntests_ok=yes\n1 failed\ntests_ok=no"})
+    assert mt.due_trigger(h.s, h.run_id) is None

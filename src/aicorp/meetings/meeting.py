@@ -297,10 +297,17 @@ def _first_build(services: Services, run_id: str) -> bool:
     roles = {a.id: a.role for a in services.store.list_agents(run_id)}
     return any(
         e.payload.get("tool") == "run_tests" and roles.get(e.actor_id, "tester") != "tester"
-        and (e.payload.get("tests_ok") is True
-             or "tests_ok=yes" in str(e.payload.get("output", "")))
+        and _tests_ok(e.payload)
         for e in _events(services, run_id, EventType.TOOL_CALL)
     )
+
+
+def _tests_ok(payload: dict) -> bool:
+    """The registry's parsed `tests_ok` field when present (it reads the full output);
+    the output preview only for events logged before that field existed."""
+    if "tests_ok" in payload:
+        return payload.get("tests_ok") is True
+    return "tests_ok=yes" in str(payload.get("output", ""))
 
 
 def _before_delivery(services: Services, run_id: str) -> bool:

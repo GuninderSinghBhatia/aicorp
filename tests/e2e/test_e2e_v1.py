@@ -296,6 +296,7 @@ def test_cli_run_then_approve_in_fresh_company(tmp_path: Path, monkeypatch: pyte
     """`aicorp run` without a TTY stops at the gate; `aicorp approve --fake` resumes it from
     the checkpoint with brand-new services (as a second process would)."""
     monkeypatch.setenv("AICORP_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AICORP_MEETINGS", "")  # V3: this V1/V2 flow predates meetings
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
     assert cli.main(["run", DEMO_GOAL, "--fake"]) == 0
     out = capsys.readouterr().out
