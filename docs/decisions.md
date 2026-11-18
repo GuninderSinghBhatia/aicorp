@@ -118,3 +118,12 @@ builder's calls: choices the docs left open.
 - builder's call: voice wording: no audio reaches the aicorp server, but Chrome and Edge's built-in recogniser sends microphone audio to the browser vendor's cloud. Push-to-talk listens only while a meeting seat waits for the owner and never takes Space from buttons or links.
 - builder's call: every pytest run inside a run (team run_tests, tester, eval hidden suites) gets a private --basetemp, so concurrent pytest processes cannot prune each other's temp dirs (the intermittent "stalled" runs).
 
+
+## V5, Phase 0 (Lead)
+
+- builder's call: one store factory (`bus/factory.py open_store`) and one checkpointer factory (`runtime/checkpoint.py`); `AICORP_DATABASE_URL=postgresql://...` switches events, agents, memos, ledger and the LangGraph checkpointer to Postgres together. Unset = SQLite (dev and every test).
+- builder's call: the hash chain is per run (`prev_hash`, `hash = sha256(prev_hash + canonical(event))`), computed inside the same insert transaction. Per-run chains keep concurrent runs (V6) from contending on one global tail.
+- builder's call: the Lead pre-wired every V5 hook into the shared files so no two streams edit the same file: `security.untrusted.wrap_tool_result` (agent_turn), `security.policy.check_tool_use` (registry, after argument validation), `security.auth.RequestGuard` (API middleware), `observability.tracing.span/after_llm_call` (agent_turn, governed_call), `observability.api.router` and `/dashboard/`, `runtime.llm.make_llm` (services), `runtime.resume.cmd_resume`, CLI `audit | metrics | resume`. All default to pass-through until their stream lands.
+- builder's call: `LLMResponse` gains `cached` and `fallback_from`; `governed_call` records both on `llm.call` and emits `llm.fallback`. A cached response is still charged at its original usage, so eval cost numbers stay comparable.
+- builder's call: browser auth uses an HttpOnly same-site cookie set by opening `/?token=<t>` once, because `EventSource` cannot send an Authorization header; the UI code needs no auth logic.
+- builder's call: the owner asked for a pixel-art restyle of the office UI during V5. It runs as a sixth parallel stream (S6 UI) owning `src/aicorp/ui/` except `ui/dashboard/` (S3). Behaviour and the event-stream folding rules (`ui/state.js`) do not change.

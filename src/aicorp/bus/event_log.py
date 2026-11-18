@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
+from aicorp.bus.hashchain import GENESIS, chain_hash
 from aicorp.bus.sqlite_db import SqliteDb, to_iso, to_json
 from aicorp.models.events import Event, EventType
 
@@ -46,10 +47,18 @@ class SqliteEventLog:
         self._db = db
 
     def append(self, event: Event) -> Event:
-        """Persist and return the event with `seq` assigned (any seq passed in is ignored)."""
+        """Persist and return the event with `seq` assigned (any seq passed in is ignored).
+        V5: also stores prev_hash / hash, chained per run (bus/hashchain.py), computed in
+        the same write transaction."""
         with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT hash FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1",
+                (event.run_id,)).fetchone()
+            prev = (row[0] if row is not None and row[0] else GENESIS)
+            digest = chain_hash(prev, event)
             cur = conn.execute(
-                f"INSERT INTO events ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO events ({_COLUMNS}, prev_hash, hash) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     event.id,
                     to_iso(event.ts),
@@ -63,9 +72,17 @@ class SqliteEventLog:
                     event.tokens_out,
                     event.cost_usd,
                     event.parent_event_id,
+                    prev,
+                    digest,
                 ),
             )
             return event.model_copy(update={"seq": cur.lastrowid})
+
+    def hashes(self, run_id: str) -> list[tuple[int, str | None, str | None]]:
+        """[(seq, prev_hash, hash)] of the run's events in seq order (V5 audit)."""
+        rows = self._db.fetchall(
+            "SELECT seq, prev_hash, hash FROM events WHERE run_id = ? ORDER BY seq", (run_id,))
+        return [(int(r["seq"]), r["prev_hash"], r["hash"]) for r in rows]
 
     def emit(
         self,

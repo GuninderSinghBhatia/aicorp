@@ -57,6 +57,12 @@ class EventType(StrEnum):
     SANDBOX_STARTED = "sandbox.started"  # a run's container (or sandbox) came up
     SANDBOX_KILLED = "sandbox.killed"  # timeout / kill switch killed the container
     SANDBOX_CLOSED = "sandbox.closed"  # the run's container was removed at finish
+    # V5
+    LLM_FALLBACK = "llm.fallback"  # the primary model failed; the fallback model answered
+    SECURITY_FLAGGED = "security.flagged"  # untrusted content looked like an injection attempt
+    TOOL_APPROVAL_REQUESTED = "tool.approval_requested"  # a high-risk tool use needs the owner
+    ALERT_RAISED = "alert.raised"  # spend / failure alert (observability)
+    RUN_RESUMED = "run.resumed"  # a run continued from its checkpoint in a new process
 
 
 class Event(BaseModel):

@@ -94,6 +94,11 @@ class DefaultToolRegistry:
             msg = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'args'}: {err['msg']}"
                             for err in e.errors())
             return self._deny(ctx, name, args, f"invalid arguments: {msg}")
+        # 3b. V5 least-privilege / high-risk policy (security/policy.py).
+        from aicorp.security.policy import check_tool_use
+
+        if (reason := check_tool_use(ctx, name, parsed)) is not None:
+            return self._deny(ctx, name, args, reason)
         # 4. Run.
         try:
             output = spec.handler(ctx, parsed)

@@ -15,6 +15,7 @@ export const EVENT_TYPES = [
   "human.interrupt", "human.reply", "killswitch.engaged",
   "hr.report", "template.saved", "eval.hidden_tests",
   "sandbox.started", "sandbox.killed", "sandbox.closed",
+  "llm.fallback", "security.flagged", "tool.approval_requested", "alert.raised", "run.resumed",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

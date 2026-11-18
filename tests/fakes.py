@@ -34,12 +34,24 @@ class InMemoryEventLog:
     def __init__(self, lock: threading.RLock) -> None:
         self._lock = lock
         self._events: list[Event] = []
+        self._hashes: list[tuple[int, str, str]] = []  # (seq, prev_hash, hash)
 
     def append(self, event: Event) -> Event:
+        from aicorp.bus.hashchain import GENESIS, chain_hash
+
         with self._lock:
             e = event.model_copy(update={"seq": len(self._events) + 1})
+            prev = next((h for (seq, _, h), ev in zip(reversed(self._hashes),
+                                                       reversed(self._events), strict=True)
+                         if ev.run_id == e.run_id), GENESIS)
             self._events.append(e)
+            self._hashes.append((e.seq or 0, prev, chain_hash(prev, e)))
             return e
+
+    def hashes(self, run_id: str) -> list[tuple[int, str | None, str | None]]:
+        with self._lock:
+            return [h for h, ev in zip(self._hashes, self._events, strict=True)
+                    if ev.run_id == run_id]
 
     def emit(self, run_id: str, type: EventType, actor_id: str, *, target_id: str | None = None,
              payload: dict[str, Any] | None = None, tokens_in: int = 0, tokens_out: int = 0,

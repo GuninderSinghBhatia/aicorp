@@ -149,4 +149,8 @@ def build_turn_messages(
     files_text = "Workspace files:\n" + ("\n".join(files) if files else "(empty)")
     if more > 0:
         files_text += f"\n... and {more} more"
+    from aicorp.security.untrusted import UNTRUSTED_RULE  # V5 (S2 writes the rule)
+
+    if UNTRUSTED_RULE:
+        lines.append(UNTRUSTED_RULE)
     return [SystemMessage(content="\n".join(lines)), HumanMessage(content=f"{inbox_text}\n\n{files_text}")]

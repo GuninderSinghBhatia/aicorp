@@ -43,6 +43,11 @@ class EventLog(Protocol):
         """Convenience: build an Event (company_id = run_id in V1) and append it."""
         ...
 
+    def hashes(self, run_id: str) -> list[tuple[int, str | None, str | None]]:
+        """V5 audit: [(seq, prev_hash, hash)] of the run's events in seq order
+        (bus/hashchain.py). Rows written before V5 have None hashes."""
+        ...
+
     def query(
         self,
         run_id: str | None = None,

@@ -94,6 +94,29 @@ class Settings(BaseModel):
     # Share of the tester's acceptance tests kept hidden from the team.
     hidden_test_fraction: float = 0.5
 
+    # ---- V5 ----
+    # Persistence (Part C 2.3, V5 S1): None = SQLite files under home; a "postgresql://..."
+    # URL = Postgres for events, agents, memos, ledger AND the graph checkpointer.
+    # Never logged (it may hold a password).
+    database_url: str | None = None
+    # Fallback model used when the primary provider keeps failing (V5 S4; None = none).
+    fallback_model: str | None = None
+    # LLM response cache for tests and evals (V5 S4): a directory, or None (off). Never on
+    # by default for real runs.
+    llm_cache_dir: Path | None = None
+    # Security (V5 S2). API bearer token for `aicorp serve`; None = auth off, allowed only on
+    # a loopback bind. Never logged, never in events.
+    api_token: str | None = None
+    # Requests per minute per client on the API (V5 S2).
+    api_rate_limit_per_min: int = 120
+    # High-risk tool uses the owner has pre-approved (security/policy.py), e.g. ["run_shell:network"].
+    approved_risks: list[str] = Field(default_factory=list)
+    # Observability (V5 S3): "none" | "console" | "otlp" (OTLP endpoint from the standard
+    # OTEL_EXPORTER_OTLP_ENDPOINT env var).
+    otel_exporter: str = "none"
+    # Alert when a run's spend passes this share of its cap (V5 S3).
+    spend_alert_fraction: float = 0.9
+
     @property
     def db_path(self) -> Path:
         return self.home / "aicorp.sqlite"
@@ -121,7 +144,8 @@ class Settings(BaseModel):
     @classmethod
     def from_env(cls) -> "Settings":
         """Env vars: AICORP_HOME, AICORP_BUDGET_USD, AICORP_MODEL_STRONG (ceo, tester),
-        AICORP_MODEL_CHEAP (everyone else), AICORP_PRICES (JSON)."""
+        AICORP_MODEL_CHEAP (everyone else), AICORP_PRICES (JSON); V5: AICORP_DATABASE_URL,
+        AICORP_MODEL_FALLBACK, AICORP_LLM_CACHE."""
         home = Path(os.environ.get("AICORP_HOME", Path.cwd() / ".aicorp"))
         s = cls(home=home)
         if b := os.environ.get("AICORP_BUDGET_USD"):
@@ -135,6 +159,12 @@ class Settings(BaseModel):
             s.sandbox = sb
         if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
             s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
+        if url := os.environ.get("AICORP_DATABASE_URL"):
+            s.database_url = url
+        if fb := os.environ.get("AICORP_MODEL_FALLBACK"):
+            s.fallback_model = fb
+        if cache := os.environ.get("AICORP_LLM_CACHE"):
+            s.llm_cache_dir = Path(cache)
         if p := os.environ.get("AICORP_PRICES"):
             for model, price in json.loads(p).items():
                 s.prices[model] = ModelPrice(**price)

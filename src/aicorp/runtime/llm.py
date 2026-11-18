@@ -29,7 +29,12 @@ class LLMResponse(BaseModel):
 
     message: AIMessage  # may carry .tool_calls: [{"name", "args", "id"}]
     usage: Usage
-    model: str
+    model: str  # the model that actually answered (the fallback model after a fallback)
+    # V5 (S4): True when served from the response cache (usage = the original call's usage).
+    cached: bool = False
+    # V5 (S4): the primary model that failed when the fallback answered; governed_call
+    # then emits llm.fallback.
+    fallback_from: str | None = None
 
 
 class LLMClient(Protocol):
@@ -60,6 +65,19 @@ def governed_call(
     and emits an llm.call event with payload error=<exception type name>.
     Raises Halted / TurnAborted from the gate or the reservation.
     """
+    from aicorp.observability import tracing
+
+    with tracing.span("llm.call", run_id=agent.run_id, agent_id=agent.id, model=agent.model):
+        return _governed_call(services, agent, messages, tools, tracing)
+
+
+def _governed_call(
+    services: "Services",
+    agent: AgentSpec,
+    messages: Sequence[BaseMessage],
+    tools: Sequence[dict[str, Any]],
+    tracing: Any,
+) -> LLMResponse:
     services.gate.check(agent)
     estimate = estimate_usage(messages, tools, services.settings.max_tokens_per_call)
     reservation = _reserve(services, agent, services.ledger.cost_of(agent.model, estimate))
@@ -78,6 +96,8 @@ def governed_call(
                     "reserved_usd": reservation.usd,
                 },
             )
+            tracing.after_llm_call(services, agent, model=agent.model, tokens_in=0,
+                                   tokens_out=0, cost_usd=0.0, error=type(exc).__name__)
             raise
         estimated = resp.usage.tokens_in == 0 and resp.usage.tokens_out == 0
         cost = reservation.usd if estimated else services.ledger.cost_of(resp.model, resp.usage)
@@ -90,6 +110,15 @@ def governed_call(
         }
         if estimated:
             payload["estimated"] = True
+        if resp.cached:
+            payload["cached"] = True
+        if resp.fallback_from:
+            payload["fallback_from"] = resp.fallback_from
+            services.store.events.emit(
+                agent.run_id, EventType.LLM_FALLBACK, agent.id,
+                payload={"agent_name": agent.name, "from_model": resp.fallback_from,
+                         "to_model": resp.model},
+            )
         try:
             services.store.events.emit(
                 agent.run_id,
@@ -103,6 +132,8 @@ def governed_call(
         finally:
             # The call happened: charge it even if the event could not be written.
             services.ledger.settle(reservation, resp.model, resp.usage)
+        tracing.after_llm_call(services, agent, model=resp.model, tokens_in=resp.usage.tokens_in,
+                               tokens_out=resp.usage.tokens_out, cost_usd=cost)
         return resp
     finally:
         services.ledger.release(reservation)  # no-op once settled
@@ -255,3 +286,10 @@ class LangChainLLM:
             tokens_out=int(meta.get("output_tokens", 0) or 0),
         )
         return LLMResponse(message=msg, usage=usage, model=agent.model)
+
+
+def make_llm(settings: Any) -> LLMClient:
+    """The real client for build_services (V5 S4 owns this): LangChainLLM with
+    settings.max_tokens_per_call; S4 adds settings.fallback_model and, when
+    settings.llm_cache_dir is set, the response cache (runtime/cache.py)."""
+    return LangChainLLM(max_tokens=settings.max_tokens_per_call)

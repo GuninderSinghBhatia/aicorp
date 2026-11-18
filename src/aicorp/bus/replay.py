@@ -430,11 +430,12 @@ def frames(events: Iterable[Event]) -> Iterator[tuple[Event, CompanySnapshot]]:
 def load_events(settings: Settings, run_id: str) -> list[Event]:
     """Every event of a run from the store, seq order. Opens no LLM client.
     Raises aicorp.errors.NotFound for an unknown run."""
-    from aicorp.bus.store import SqliteStore
+    from aicorp.bus.factory import is_postgres, open_store
 
-    if not settings.db_path.is_file():  # no DB yet: do not create one just to say "unknown"
+    # no SQLite DB yet: do not create one just to say "unknown"
+    if not is_postgres(settings) and not settings.db_path.is_file():
         raise NotFound(f"run {run_id}")
-    store = SqliteStore(settings.db_path)
+    store = open_store(settings)
     try:
         store.get_run(run_id)  # NotFound for an unknown run
         return store.events.query(run_id)
