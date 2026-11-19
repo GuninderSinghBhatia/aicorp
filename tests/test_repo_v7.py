@@ -17,7 +17,7 @@ from aicorp.models.events import EventType
 from aicorp.models.org import utcnow
 from aicorp.models.run import Verdict
 from aicorp.repos.manager import RepoDenied, RepoDisabled, RepoManager, valid_branch
-from aicorp.roles.tester import _with_head
+from aicorp.roles.tester import _head_info, _with_head
 from aicorp.runtime.run_ops import end_run
 from aicorp.tools.base import allowed_tools
 from tests.test_tools import Company
@@ -32,7 +32,10 @@ def rsettings(settings: Settings) -> Settings:
 
 @pytest.fixture
 def co(rsettings: Settings) -> Company:
-    c = Company(rsettings)
+    return enable_repo(Company(rsettings), rsettings)
+
+
+def enable_repo(c: Company, rsettings: Settings) -> Company:
     c.services.repos = RepoManager(rsettings, c.store)
     for a in c.store.list_agents(c.run.id):  # offer the repo tools like a switched-on run
         extra = [t for t in allowed_tools(a.role, rsettings) if t.startswith("repo_")]
@@ -42,9 +45,9 @@ def co(rsettings: Settings) -> Company:
 
 def emit_verdict(co: Company, passed: bool = True) -> Verdict:
     """A test.verdict emitted the way run_tester does (HEAD commit + branch recorded)."""
-    v = _with_head(co.services, co.run.id, Verdict(
+    v = _with_head(Verdict(
         passed=passed, exit_code=0 if passed else 1, test_command="pytest", output_tail="",
-        review_passed=passed, attempt=1))
+        review_passed=passed, attempt=1), _head_info(co.services, co.run.id))
     co.store.events.emit(co.run.id, EventType.TEST_VERDICT, co.tester.id,
                          payload=v.model_dump(mode="json"))
     return v
@@ -70,7 +73,7 @@ def test_end_to_end_merge_after_passing_verdict(co: Company) -> None:
     r = co.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "Add app", "body": "b"})
     assert r.ok, r.output
     v = emit_verdict(co)
-    assert v.commit and v.branch == "feature/add"
+    assert v.commit and v.tree and v.branch == "feature/add"
     m = co.call("ceo", "repo_merge", {"pr": 1})
     assert m.ok, m.output
     repo = co.events(EventType.REPO_CREATED)[-1].payload["repo"]
@@ -114,18 +117,161 @@ def test_push_after_verdict_makes_approval_stale_and_needs_a_new_one(co: Company
     assert co.call("ceo", "repo_merge", {"pr": 1}).ok
 
 
-def test_verdict_for_another_commit_is_not_accepted(co: Company) -> None:
+def test_unchanged_tree_with_a_moved_head_is_approved(co: Company) -> None:
+    ship(co)
+    co.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "t"})
+    v = emit_verdict(co)
+    co.ws.switch_branch("another-branch")  # HEAD / branch name differ from the verdict's
+    assert co.ws.current_branch() != v.branch
+    assert co.call("ceo", "repo_merge", {"pr": 1}).ok
+
+
+def test_auto_commits_do_not_matter_only_the_content(co: Company) -> None:
+    ship(co)
+    co.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "t"})
+    pushed = co.events(EventType.REPO_PUSHED)[-1].payload["sha"]
+    # a runtime auto-commit of a new file moves HEAD and changes the tree: not approved
+    co.ws.write_text("extra.py", "1\n")
+    co.ws.commit("auto", author="x")
+    assert co.ws.head_sha() != pushed
+    emit_verdict(co)
+    assert not co.call("ceo", "repo_merge", {"pr": 1}).ok
+    # push that tree, re-test; later auto-commit and tester commits (no content change)
+    assert co.call("builder", "repo_commit_push", {"branch": "feature/add", "message": "m"}).ok
+    emit_verdict(co)
+    co.ws.commit("tester: nothing", author="t")
+    assert co.call("ceo", "repo_merge", {"pr": 1}).ok
+
+
+@pytest.mark.parametrize("commit_edit", [True, False])
+def test_work_tree_edited_after_the_push_is_not_approved(co: Company, commit_edit: bool) -> None:
+    """Builder pushes A, edits (committed or not), the tester passes the EDITED tree: the
+    verdict tree differs from A's tree, so A never merges."""
+    ship(co)
+    co.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "t"})
+    co.ws.write_text("app.py", "x = 'edited'\n")
+    if commit_edit:
+        co.ws.commit("auto", author="x")
+    emit_verdict(co)
+    r = co.call("ceo", "repo_merge", {"pr": 1})
+    assert not r.ok and "tester approval missing/stale" in r.output
+    assert not co.events(EventType.REPO_MERGED)
+
+
+def test_verdict_without_a_tree_is_refused(co: Company) -> None:
     ship(co)
     co.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "t"})
     co.store.events.emit(co.run.id, EventType.TEST_VERDICT, co.tester.id, payload={
         "passed": True, "exit_code": 0, "test_command": "x", "output_tail": "",
-        "review_passed": True, "attempt": 1, "commit": "0" * 40})
+        "review_passed": True, "attempt": 1, "commit": co.ws.head_sha()})
     assert not co.call("ceo", "repo_merge", {"pr": 1}).ok
-    # an old verdict without a commit (pre-V7) never approves a merge either
     co.store.events.emit(co.run.id, EventType.TEST_VERDICT, co.tester.id, payload={
         "passed": True, "exit_code": 0, "test_command": "x", "output_tail": "",
-        "review_passed": True, "attempt": 2})
+        "review_passed": True, "attempt": 2, "tree": "0" * 40})
     assert not co.call("ceo", "repo_merge", {"pr": 1}).ok
+
+
+def test_the_real_tester_path_then_merge(rsettings: Settings) -> None:
+    from aicorp.roles.tester import prepare_tests, run_tester
+    from tests.test_tester_v3 import GOOD_ACC, _co, _split, _write_tests
+
+    def setup() -> Company:
+        c = enable_repo(_co(rsettings), rsettings)
+        hidden, visible = _split(c)
+        c.services.llm.add("tester@prepare", _write_tests(  # type: ignore[attr-defined]
+            {hidden: GOOD_ACC.replace("acc_add", "acc_hidden"), visible: GOOD_ACC}))
+        prepare_tests(c.services, c.run.id)
+        ship(c, fname="extra.py")
+        assert c.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "t"}).ok
+        return c
+
+    c = setup()
+    v = run_tester(c.services, c.run.id)
+    assert v.passed and v.tree
+    assert c.call("ceo", "repo_merge", {"pr": 1}).ok
+
+    # a work tree edited after the push: the tester passes the edited tree, which was never
+    # pushed, so the pushed commit does not merge
+    c2 = setup()
+    c2.ws.write_text("extra.py", "y = 2\n")  # uncommitted edit
+    assert run_tester(c2.services, c2.run.id).passed
+    assert not c2.call("ceo", "repo_merge", {"pr": 1}).ok
+
+
+def test_merge_is_pinned_to_the_approved_head(co: Company) -> None:
+    ship(co)
+    co.call("builder", "repo_open_pr", {"branch": "feature/add", "title": "t"})
+    emit_verdict(co)
+    b = backend(co)
+    real_tree_of = b.tree_of
+
+    def moving(repo: str, sha: str) -> str:  # the branch tip moves between gate and merge
+        from aicorp.repos.local import run_git
+
+        out = real_tree_of(repo, sha)
+        gd = b._git_dir(repo)
+        blob = run_git(gd, "hash-object", "-w", "--stdin", input_text="evil\n").strip()
+        tree = run_git(gd, "mktree", input_text=f"100644 blob {blob}\tevil.py\n").strip()
+        c = run_git(gd, "commit-tree", tree, "-p", sha, "-m", "late").strip()
+        run_git(gd, "update-ref", "refs/heads/feature/add", c)
+        return out
+
+    b.tree_of = moving  # type: ignore[method-assign]
+    r = co.call("ceo", "repo_merge", {"pr": 1})
+    assert not r.ok and "moved" in r.output
+    repo = co.events(EventType.REPO_CREATED)[-1].payload["repo"]
+    assert "evil.py" not in b.list_files(repo, "main")
+
+
+def test_github_backend_is_refused_when_agent_code_runs_on_the_host(
+        co: Company, rsettings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aicorp.workspace import sandbox as sb
+
+    co.services.repos.settings = rsettings.model_copy(
+        update={"repo_backend": "github", "sandbox": "subprocess"})
+    r = co.call("ceo", "repo_create", {"project_name": "p"})
+    assert not r.ok and "use Docker" in r.output
+    assert co.events(EventType.REPO_DENIED)[-1].payload["tool"] == "repo_create"
+    monkeypatch.setattr(sb, "docker_available", lambda *a, **k: False)
+    co.services.repos.settings = rsettings.model_copy(
+        update={"repo_backend": "github", "sandbox": "auto"})
+    assert not co.call("ceo", "repo_create", {"project_name": "p"}).ok
+    monkeypatch.setattr(sb, "docker_available", lambda *a, **k: True)
+    r = co.call("ceo", "repo_create", {"project_name": "p"})
+    assert "use Docker" not in r.output  # allowed to proceed (then fails: no real GitHub)
+    # the local backend is never affected
+    co.services.repos.settings = rsettings
+    co.services.repos.backend = None
+    assert co.call("ceo", "repo_create", {"project_name": "p"}).ok
+
+
+def test_secret_content_is_never_pushed(co: Company) -> None:
+    co.call("ceo", "repo_create", {"project_name": "p"})
+    co.call("builder", "repo_branch", {"branch": "feature/s"})
+    co.ws.write_text("config.py", f'KEY = "{FAKE_TOKEN}"\n')
+    r = co.call("builder", "repo_commit_push", {"branch": "feature/s", "message": "m"})
+    assert not r.ok and "config.py" in r.output and FAKE_TOKEN not in r.output
+    d = co.events(EventType.REPO_DENIED)[-1].payload
+    assert d["files"] == ["config.py"] and FAKE_TOKEN not in json.dumps(d)
+    assert not co.events(EventType.REPO_PUSHED)
+    co.ws.write_text("config.py", "KEY = None\n")
+    assert co.call("builder", "repo_commit_push", {"branch": "feature/s", "message": "m"}).ok
+
+
+def test_a_kill_from_another_process_denies_before_end_run(co: Company) -> None:
+    co.call("ceo", "repo_create", {"project_name": "p"})
+    co.store.set_killed(co.run.id, actor_id="owner", reason="x")  # no end_run yet
+    mgr: RepoManager = co.services.repos
+    with pytest.raises(RepoDenied, match="killed"):
+        mgr.create_branch(co.run.id, co.agent("builder"), "", "feature/x")
+    assert co.events(EventType.REPO_DENIED)[-1].payload["tool"] == "repo_branch"
+
+
+def test_revoke_without_a_repo_emits_once(co: Company) -> None:
+    co.services.repos.revoke_run(co.run.id, "end")
+    co.services.repos.revoke_run(co.run.id, "end")
+    ev = co.events(EventType.REPO_TOKEN_REVOKED)
+    assert len(ev) == 1 and ev[0].payload["repo"] is None
 
 
 def test_role_denials(co: Company) -> None:

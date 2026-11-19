@@ -174,9 +174,13 @@ class GitHubBackend:
     def get_pr(self, repo: str, number: int) -> PullRequest:
         return self._pr_from(self._call("GET", f"{self._repo_path(repo)}/pulls/{int(number)}"))
 
-    def merge_pr(self, repo: str, number: int) -> str:
-        # pin the merge to the head we just read: GitHub refuses (409) if the branch moved
-        head = self.get_pr(repo, number).head_sha
+    def tree_of(self, repo: str, sha: str) -> str:
+        d = self._call("GET", f"{self._repo_path(repo)}/git/commits/{sha}")
+        return str(d["tree"]["sha"])
+
+    def merge_pr(self, repo: str, number: int, expected_sha: str | None = None) -> str:
+        # pinned to the approved head: GitHub answers 409 if the branch moved, and we refuse
+        head = expected_sha or self.get_pr(repo, number).head_sha
         d = self._call("PUT", f"{self._repo_path(repo)}/pulls/{int(number)}/merge",
                        {"sha": head, "merge_method": "merge"})
         return str((d or {}).get("sha", ""))
