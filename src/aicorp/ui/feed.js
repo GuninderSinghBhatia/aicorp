@@ -15,7 +15,8 @@ function slim(ev) {
   const p = ev.payload || {};
   const keep = {};
   for (const k of ["name", "role", "subject", "kind", "tool", "reason", "path", "passed", "attempt", "agenda", "trigger",
-    "decision", "scope", "template", "status", "approved", "skipped", "model", "from_model", "level", "message"]) {
+    "decision", "scope", "template", "status", "approved", "skipped", "model", "from_model", "level", "message",
+    "repo", "branch", "number", "pr", "owner", "limit", "sha", "reason", "agent_name", "seconds", "usd"]) {
     if (p[k] !== undefined && (typeof p[k] !== "object" || p[k] === null)) keep[k] = p[k];
   }
   return { seq: ev.seq, ts: typeof ev.ts === "string" ? ev.ts : "", type: ev.type, actor: ev.actor_id, target: ev.target_id, p: keep };
@@ -36,6 +37,7 @@ export function reduceExtras(x, ev) {
       break;
     case "sandbox.closed":
     case "sandbox.killed":
+    case "sandbox.destroyed":
       n.sandboxes = Math.max(0, x.sandboxes - 1);
       break;
     case "test.started":
@@ -62,6 +64,8 @@ export function reduceExtras(x, ev) {
 export function feedLevel(item) {
   const t = item.type;
   if (["killswitch.engaged", "run.failed", "security.flagged", "budget.exceeded", "sandbox.killed"].includes(t)) return "alert";
+  if (t === "repo.merged") return "good";
+  if (["repo.denied", "sandbox.limit_hit"].includes(t)) return "warn";
   if (t === "test.verdict") return item.p.passed ? "good" : "alert";
   if (["tool.denied", "budget.warning", "freeze.on", "alert.raised", "llm.fallback", "org.rejected", "tool.approval_requested"].includes(t)) return "warn";
   if (["human.interrupt", "human.reply", "org.approved", "run.started"].includes(t)) return "owner";
@@ -105,6 +109,16 @@ export function feedText(item, name) {
     case "sandbox.started": return `Sandbox started${p.kind ? ` (${p.kind})` : ""}`;
     case "sandbox.closed": return "Sandbox closed";
     case "sandbox.killed": return "Sandbox killed";
+    case "sandbox.destroyed": return `${p.agent_name || p.owner ? `${p.agent_name || p.owner}'s sandbox` : "A sandbox"} was destroyed${p.reason ? ` (${p.reason})` : ""}`;
+    case "sandbox.limit_hit": return `${a} hit a sandbox limit${p.limit ? `: ${p.limit}` : ""}`;
+    case "sandbox.charged": return `${a} billed for sandbox time`;
+    case "repo.created": return `Repo created${p.repo ? `: ${p.repo}` : ""}`;
+    case "repo.branch_created": return `${a} opened branch ${p.branch || ""}`.trim();
+    case "repo.pushed": return `${a} pushed${p.branch ? ` to ${p.branch}` : ""}${p.sha ? ` (${String(p.sha).slice(0, 7)})` : ""}`;
+    case "repo.pr_opened": return `${a} opened a pull request${p.number || p.pr ? ` #${p.number || p.pr}` : ""}`;
+    case "repo.merged": return `Pull request${p.number || p.pr ? ` #${p.number || p.pr}` : ""} merged after the tester passed it`;
+    case "repo.denied": return `Repo action refused${p.reason ? `: ${p.reason}` : ""}`;
+    case "repo.token_revoked": return "Repo access revoked";
     case "hr.report": return "HR filed a payroll report";
     case "template.saved": return "Org saved as a template";
     case "eval.hidden_tests": return "Hidden tests ran";
