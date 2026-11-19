@@ -51,9 +51,12 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import hashlib
+import ipaddress
 import logging
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -159,18 +162,78 @@ def scan_limits(res: ShellResult, *, timeout_s: float, owner: str | None, kind: 
     return res
 
 
+def dir_size_mb(root: Path) -> float:
+    """Total size of the files under `root`, in MB (symlinks are not followed)."""
+    total = 0
+    for dp, _dn, fns in os.walk(root):
+        for f in fns:
+            try:
+                total += os.lstat(os.path.join(dp, f)).st_size
+            except OSError:
+                continue
+    return total / (1024 * 1024)
+
+
+_FREEING = re.compile(r"^\s*(rm|rmdir|git\s+clean|find\b.*-delete)\b")
+
+
+class WorkspaceGuard:
+    """The disk limit also covers the shared project workspace: after each command of a
+    per-agent sandbox the workspace size is measured; over `limit_mb` it emits
+    sandbox.limit_hit (limit "disk") and further commands are refused until the workspace is
+    under the limit again. Commands that only delete files (rm, rmdir, git clean) are still
+    allowed, otherwise the agent could never get back under the limit."""
+
+    def __init__(self, root: Path, limit_mb: float, size_fn: Callable[[Path], float] | None,
+                 owner: str, emit: Callable[[str, dict[str, Any]], None]) -> None:
+        self.root, self.limit_mb, self.owner, self.emit = root, limit_mb, owner, emit
+        self.size_fn = size_fn or dir_size_mb
+        self.over = False
+
+    def before(self, cmd: str) -> ShellResult | None:
+        if not self.over or _FREEING.match(cmd):
+            return None
+        size = self.size_fn(self.root)
+        if size > self.limit_mb:
+            return ShellResult(
+                exit_code=125, timed_out=False,
+                output=(f"[refused: the project workspace is {size:.0f} MB, over the "
+                        f"{self.limit_mb:g} MB limit; delete files (rm) before running "
+                        "other commands]"))
+        self.over = False
+        return None
+
+    def after(self, res: ShellResult) -> ShellResult:
+        size = self.size_fn(self.root)
+        if size <= self.limit_mb:
+            self.over = False
+            return res
+        self.over = True
+        self.emit("sandbox.limit_hit", {"limit": "disk", "agent": self.owner,
+                                        "scope": "workspace", "size_mb": round(size, 1),
+                                        "limit_mb": self.limit_mb})
+        return dataclasses.replace(
+            res, output=res.output + f"\n[disk limit: the project workspace is {size:.0f} MB, "
+            f"over the {self.limit_mb:g} MB limit; further commands are refused until you "
+            "free space (rm)]")
+
+
 class SubprocessSandbox:
     kind = "subprocess"
 
     def __init__(self, workspace_root: Path, *, owner: str | None = None,
                  scratch: Path | None = None, wall_s: float | None = None,
-                 on_event: Callable[[str, dict[str, Any]], None] | None = None) -> None:
+                 on_event: Callable[[str, dict[str, Any]], None] | None = None,
+                 workspace_mb: float | None = None,
+                 size_fn: Callable[[Path], float] | None = None) -> None:
         self.root = Path(workspace_root)
         self.owner = owner
         self.scratch = Path(scratch) if scratch is not None else None
         self.wall_s = wall_s
         self._on_event = on_event or (lambda _t, _p: None)
         self._mounts: dict[str, Path] = {}
+        self.guard = (WorkspaceGuard(self.root, workspace_mb, size_fn, owner, self._on_event)
+                      if owner and workspace_mb else None)
 
     def run(self, cmd: str, *, timeout_s: float, output_cap: int,
             should_stop: Callable[[], bool] | None = None,
@@ -179,11 +242,14 @@ class SubprocessSandbox:
         where = self.root / cwd if cwd else self.root
         if self.wall_s:
             timeout_s = min(timeout_s, self.wall_s)
+        if self.guard is not None and (refused := self.guard.before(cmd)) is not None:
+            return refused
         res = run_command(cmd, where, timeout_s, output_cap, should_stop=should_stop)
         if self.owner is None:
             return res
-        return scan_limits(res, timeout_s=timeout_s, owner=self.owner, kind=self.kind,
-                           emit=self._on_event)
+        res = scan_limits(res, timeout_s=timeout_s, owner=self.owner, kind=self.kind,
+                          emit=self._on_event)
+        return self.guard.after(res) if self.guard is not None else res
 
     def mount_path(self, name: str) -> str:
         return str(self._mounts[name])
@@ -226,10 +292,15 @@ class SandboxManager:
     def __init__(self, settings: Settings, store: Any = None) -> None:
         self.settings = settings
         self.store = store  # V3: when given, sandbox lifecycle changes become events
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._by_run: dict[str, Sandbox] = {}
         self._by_owner: dict[tuple[str, str], Sandbox] = {}  # V7 per-agent
         self._proxy: Any = None  # V7 egress proxy (workspace/egress.py), started lazily
+        self._proxy_url_str: str | None = None
+        self._proxy_cred = "aicorp:" + secrets.token_urlsafe(18)  # per manager, random
+        self._gc_done = False
+        self._billed: dict[tuple[str, str], float | None] = {}  # container-lifetime billing
+        self._bill_lock = threading.RLock()
         self.ledger: Any = None  # V7: bound by sandbox_for / lazily built; bills sandbox time
 
     def _emit(self, run_id: str, type_: str, payload: dict[str, Any]) -> None:
@@ -275,8 +346,10 @@ class SandboxManager:
             return sb
 
     def _docker(self, run_id: str, workspace_root: Path) -> Sandbox:
+        self._maybe_gc()
         return DockerSandbox(run_id, workspace_root, self.settings,
-                             on_event=lambda t, p: self._emit(run_id, t, p))
+                             on_event=lambda t, p: self._emit(run_id, t, p),
+                             proxy_url=self._proxy_url())
 
     # ---- V7: per-agent sandboxes (docs/sandbox-and-github.md) ----
 
@@ -313,8 +386,28 @@ class SandboxManager:
                 f"{self.settings.sandbox_image!r} (see docker/README.md), or set "
                 "AICORP_SANDBOX=auto or subprocess.")
 
+    def _ensure_network(self) -> str | None:
+        """Create the internal egress network (icc off) and return its gateway address, or
+        None when unknown (no daemon, Docker Desktop without a visible gateway)."""
+        name = getattr(self.settings, "sandbox_network_name", "") or "aicorp-egress"
+        try:
+            subprocess.run(network_create_argv(name), capture_output=True, text=True,
+                           timeout=60, check=False)
+            res = subprocess.run(network_gateway_argv(name), capture_output=True, text=True,
+                                 timeout=30, check=False)
+            gw = (res.stdout or "").strip()
+            ipaddress.ip_address(gw)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        return gw if res.returncode == 0 else None
+
     def _proxy_url(self) -> str | None:
-        """Start the egress proxy on first use; None when no allowlist is configured."""
+        """Start the egress proxy on first use; None when no allowlist is configured.
+
+        The proxy requires a random per-manager credential (Basic), carried in the
+        HTTP(S)_PROXY URL. It binds to the egress network's gateway address when that is
+        known (so only containers on that network, and the host, can reach it), else to
+        loopback and containers reach it as host.docker.internal (Docker Desktop)."""
         allow = [h for h in self.settings.sandbox_network_allow if h and h.strip()]
         if not allow:
             return None
@@ -322,9 +415,14 @@ class SandboxManager:
             if self._proxy is None:
                 from aicorp.workspace.egress import EgressProxy
 
-                self._proxy = EgressProxy(allow, host="0.0.0.0").start()  # noqa: S104
-                _log.info("egress proxy listening on port %s allow=%s", self._proxy.port, allow)
-            return f"http://host.docker.internal:{self._proxy.port}"
+                gateway = self._ensure_network()
+                self._proxy = EgressProxy(allow, host=gateway or "127.0.0.1",
+                                          auth=self._proxy_cred).start()
+                self._proxy_url_str = (f"http://{self._proxy_cred}@"
+                                       f"{gateway or 'host.docker.internal'}:{self._proxy.port}")
+                _log.info("egress proxy on %s:%s allow=%s", gateway or "127.0.0.1",
+                          self._proxy.port, allow)
+            return self._proxy_url_str
 
     def stop_proxy(self) -> None:
         with self._lock:
@@ -334,10 +432,12 @@ class SandboxManager:
 
     def _docker_owner(self, run_id: str, workspace_root: Path, owner: str,
                       limits: dict[str, Any]) -> Sandbox:
+        self._maybe_gc()
         return DockerSandbox(run_id, workspace_root, self.settings,
                              on_event=lambda t, p: self._emit(
                                  run_id, t, {"kind": "docker", **p, "owner": owner}),
-                             owner=owner, limits=limits, proxy_url=self._proxy_url())
+                             owner=owner, limits=limits, proxy_url=self._proxy_url(),
+                             workspace_mb=self.settings.sandbox_workspace_mb)
 
     def _owner_sandbox(self, run_id: str, workspace_root: Path, owner: str,
                        limits: dict[str, Any] | None = None) -> Sandbox:
@@ -348,15 +448,19 @@ class SandboxManager:
                 return sb
             self._require_docker()
             lim = self.effective_limits(limits)
+            if owner == "tester" and not self.settings.sandbox_per_agent:
+                lim["wall_s"] = 0  # the tester's own box, but its callers set their timeouts
             if self.kind() == "docker":
                 sb = self._docker_owner(run_id, workspace_root, owner, lim)
                 self._by_owner[key] = sb
+                self.mark_started(run_id, owner)  # container lifetime is billed from here
                 return sb  # sandbox.started is emitted when the container actually starts
             from aicorp.tools.test_runner import scratch_mkdtemp
 
             scratch = Path(scratch_mkdtemp(f"aicorp-scratch-{owner[:12]}-"))
             sb = SubprocessSandbox(
                 workspace_root, owner=owner, scratch=scratch, wall_s=lim["wall_s"],
+                workspace_mb=self.settings.sandbox_workspace_mb,
                 on_event=lambda t, p: self._emit(
                     run_id, t, {"kind": "subprocess", **p, "owner": owner}))
             self._by_owner[key] = sb
@@ -367,17 +471,144 @@ class SandboxManager:
         return sb
 
     def for_owner(self, run_id: str, workspace_root: Path, owner: str | None) -> Sandbox:
-        """The sandbox of an agent id or "tester". settings.sandbox_per_agent off (or no
-        owner): the run's single sandbox, as before. On: one sandbox per (run, owner); the
-        tester is separate from every team sandbox. Docker sandboxes come back wrapped so
-        their runtime is billed to the owner."""
-        if not self.settings.sandbox_per_agent or not owner:
-            sb = self.for_run(run_id, workspace_root)
+        """The sandbox of an agent id or "tester". The tester ("tester") ALWAYS gets its own
+        sandbox, never the team's. Other owners: settings.sandbox_per_agent off (or no
+        owner) -> the run's single sandbox, as before; on -> one sandbox per (run, owner).
+        Docker sandboxes come back wrapped so their runtime is billed to the owner."""
+        if owner == "tester" or (self.settings.sandbox_per_agent and owner):
+            sb = self._owner_sandbox(run_id, workspace_root, owner)  # type: ignore[arg-type]
         else:
-            sb = self._owner_sandbox(run_id, workspace_root, owner)
+            sb = self.for_run(run_id, workspace_root)
         if owner and getattr(sb, "kind", "") == "docker":
             return MeteredSandbox(sb, self, run_id, owner)  # type: ignore[return-value]
         return sb
+
+    # ---- container-lifetime billing (docker owner sandboxes) ----
+
+    def lifetime_billed(self, run_id: str, owner: str) -> bool:
+        with self._lock:
+            return (run_id, owner) in self._by_owner
+
+    def mark_started(self, run_id: str, owner: str) -> None:
+        with self._bill_lock:
+            self._billed[(run_id, owner)] = time.monotonic()
+
+    def set_billed(self, run_id: str, owner: str, at: float | None) -> None:
+        """Move the billing point (None: the container is down, nothing accrues)."""
+        with self._bill_lock:
+            self._billed[(run_id, owner)] = at
+
+    def _billing_agent(self, run_id: str, owner: str) -> str | None:
+        if self.store is None:
+            return None
+        try:
+            if owner == "tester":
+                return next((a.id for a in self.store.list_agents(run_id)
+                             if a.role == "tester"), None)
+            return self.store.get_agent(owner).id
+        except Exception:  # noqa: BLE001 - an unknown owner is simply not billed
+            return None
+
+    def free_usd(self, run_id: str, agent_id: str) -> float:
+        ledger = self._billing_ledger()
+        spec = self.store.get_agent(agent_id)
+        return min(ledger.agent_remaining(spec) - ledger.agent_reserved(agent_id),
+                   ledger.company_remaining(run_id) - ledger.reserved(run_id))
+
+    def bill_lifetime(self, run_id: str, owner: str, *, until: float | None = None,
+                      destroy_on_exhaust: bool = True) -> bool:
+        """Bill the wall-clock a docker container has been up since the last billing point
+        (background processes included). Never charges more than the agent and the company
+        can still afford; when that runs out the sandbox is destroyed (its background
+        processes die with it) and False is returned."""
+        ledger = self._billing_ledger()
+        rate = self.settings.sandbox_usd_per_second
+        agent_id = self._billing_agent(run_id, owner)
+        if ledger is None or agent_id is None or rate <= 0:
+            return True
+        now = time.monotonic() if until is None else until
+        key = (run_id, owner)
+        ok = True
+        with self._bill_lock:
+            last = self._billed.get(key)
+            if last is None or now <= last:
+                if last is None:
+                    self._billed[key] = now
+                return True
+            seconds = now - last
+            free = max(self.free_usd(run_id, agent_id), 0.0)
+            if seconds * rate > free:
+                seconds, ok = free / rate, False
+            self._billed[key] = now
+            if seconds > 0:
+                ledger.charge_sandbox(agent_id, seconds, run_id=run_id)
+        if not ok and destroy_on_exhaust:
+            self._emit(run_id, "sandbox.limit_hit", {"limit": "budget", "agent": owner})
+            self.destroy_owner(run_id, owner, "budget exhausted")
+        return ok
+
+    def _final_bill(self, run_id: str, owner: str | None, sb: Sandbox) -> None:
+        if owner is None or sb.kind != "docker":
+            return
+        try:
+            self.bill_lifetime(run_id, owner, destroy_on_exhaust=False)
+        except Exception:  # noqa: BLE001 - billing must never block a destroy
+            _log.warning("final sandbox billing failed run=%s owner=%s", run_id, owner,
+                         exc_info=True)
+        with self._bill_lock:
+            self._billed.pop((run_id, owner), None)
+
+    # ---- orphaned containers ----
+
+    def _maybe_gc(self) -> None:
+        if self._gc_done:
+            return
+        self._gc_done = True
+        try:
+            self.gc_orphans()
+        except Exception:  # noqa: BLE001
+            _log.warning("sandbox gc failed", exc_info=True)
+
+    def gc_orphans(self) -> int:
+        """Remove labelled containers (of THIS home) whose run is terminal or unknown to the
+        store: left behind by a crash or kill -9. Docker only; a no-op returning 0 without a
+        daemon or a store. Call it when a worker / server starts (it also runs once, lazily,
+        when this manager first starts a container)."""
+        if self.store is None or not docker_available():
+            return 0
+        try:
+            res = subprocess.run(
+                ["docker", "ps", "-a", "--filter", "label=aicorp.run",
+                 "--filter", f"label=aicorp.home={home_label(self.settings)}",
+                 "--format", '{{.ID}} {{.Label "aicorp.run"}}'],
+                capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        from aicorp.errors import NotFound
+
+        with self._lock:
+            live = {r for r, _ in self._by_owner} | set(self._by_run)
+        removed = 0
+        for line in (res.stdout or "").splitlines():
+            cid, _, run_id = line.strip().partition(" ")
+            if not cid or not run_id or run_id in live:
+                continue
+            try:
+                orphan = self.store.get_run(run_id).status in ("finished", "failed", "halted")
+            except NotFound:
+                orphan = True
+            except Exception:  # noqa: BLE001 - when unsure, leave it alone
+                orphan = False
+            if not orphan:
+                continue
+            try:
+                subprocess.run(["docker", "rm", "-f", cid], capture_output=True, text=True,
+                               timeout=60, check=False)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            removed += 1
+            _log.info("sandbox.gc removed orphan container %s of run %s", cid, run_id)
+        return removed
 
     def create(self, run_id: str, workspace_root: Path, owner: str,
                limits: dict[str, Any] | None = None) -> tuple[Sandbox, str]:
@@ -420,6 +651,7 @@ class SandboxManager:
         return True
 
     def _destroy(self, run_id: str, owner: str | None, sb: Sandbox, reason: str) -> None:
+        self._final_bill(run_id, owner, sb)
         try:
             sb.close()
         except Exception:  # noqa: BLE001 - destroying must always finish
@@ -463,16 +695,21 @@ class SandboxManager:
             if sb.kind == "subprocess":
                 self._emit(run_id, "sandbox.closed", {"kind": "subprocess"})
         for owner, osb in owned:
+            self._final_bill(run_id, owner, osb)
             osb.close()
             if osb.kind == "subprocess":
                 self._emit(run_id, "sandbox.closed", {"kind": "subprocess", "owner": owner})
 
 
 class MeteredSandbox:
-    """A docker sandbox seen by one owner: every command is billed to that agent at
-    settings.sandbox_usd_per_second, and its timeout is capped by what the agent and the
-    company can still afford, so the hard budget cap holds (V1-V5 reservation rules). All
-    other attributes (kind, root, mount_path, close, ...) delegate to the real sandbox."""
+    """A docker sandbox seen by one owner. Owner containers (per-agent mode, and the tester's
+    own) are billed for their whole LIFETIME: the wall-clock since the last billing point is
+    charged at every command start and finish, at scratch reads and writes, and when the
+    container is destroyed, so a background process cannot run for free. A command's timeout
+    is capped by what the agent and the company can still afford (reserved through the
+    ledger), and the container is destroyed when the budget runs out, so the hard cap holds.
+    The shared run container (per-agent off) has no single owner: there each command's own
+    duration is billed to its caller. All other attributes delegate to the real sandbox."""
 
     def __init__(self, inner: Sandbox, mgr: SandboxManager, run_id: str, owner: str) -> None:
         self._inner = inner
@@ -483,17 +720,12 @@ class MeteredSandbox:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
-    def _agent_id(self) -> str | None:
-        store = self._mgr.store
-        if store is None:
-            return None
-        try:
-            if self._owner == "tester":
-                return next((a.id for a in store.list_agents(self._run_id)
-                             if a.role == "tester"), None)
-            return store.get_agent(self._owner).id
-        except Exception:  # noqa: BLE001 - an unknown owner is simply not billed
-            return None
+    def _refused(self) -> ShellResult:
+        self._mgr._emit(self._run_id, "sandbox.limit_hit",
+                        {"limit": "budget", "agent": self._owner})
+        return ShellResult(
+            exit_code=125, timed_out=False,
+            output="[sandbox refused: not enough budget left to pay for sandbox time]")
 
     def run(self, cmd: str, *, timeout_s: float, output_cap: int,
             should_stop: Callable[[], bool] | None = None,
@@ -501,7 +733,7 @@ class MeteredSandbox:
         mgr = self._mgr
         rate = mgr.settings.sandbox_usd_per_second
         ledger = mgr._billing_ledger()
-        agent_id = self._agent_id()
+        agent_id = mgr._billing_agent(self._run_id, self._owner)
 
         def go(t: float) -> ShellResult:
             return self._inner.run(cmd, timeout_s=t, output_cap=output_cap,
@@ -509,40 +741,54 @@ class MeteredSandbox:
 
         if ledger is None or agent_id is None or rate <= 0:
             return go(timeout_s)
-        store = mgr.store
-        spec = store.get_agent(agent_id)
-        free = min(ledger.agent_remaining(spec) - ledger.agent_reserved(agent_id),
-                   ledger.company_remaining(self._run_id) - ledger.reserved(self._run_id))
-        affordable = int(max(free, 0.0) / rate)
+        life = mgr.lifetime_billed(self._run_id, self._owner)
+        t_start = time.monotonic()
+        if life and not mgr.bill_lifetime(self._run_id, self._owner, until=t_start):
+            return self._refused()
+        affordable = int(max(mgr.free_usd(self._run_id, agent_id), 0.0) / rate)
         timeout = min(timeout_s, float(affordable))
         if timeout < 1:
-            mgr._emit(self._run_id, "sandbox.limit_hit",
-                      {"limit": "budget", "agent": self._owner})
-            return ShellResult(
-                exit_code=125, timed_out=False,
-                output="[sandbox refused: not enough budget left to pay for sandbox time]")
+            if life:
+                mgr.destroy_owner(self._run_id, self._owner, "budget exhausted")
+            return self._refused()
         try:
             hold = ledger.reserve(self._run_id, agent_id, timeout * rate)
         except (TurnAborted, Halted):
-            mgr._emit(self._run_id, "sandbox.limit_hit",
-                      {"limit": "budget", "agent": self._owner})
-            return ShellResult(
-                exit_code=125, timed_out=False,
-                output="[sandbox refused: not enough budget left to pay for sandbox time]")
-        t0 = time.monotonic()
+            return self._refused()
         try:
             res = go(timeout)
         except BaseException:
-            ledger.charge_sandbox(agent_id, time.monotonic() - t0, run_id=self._run_id,
+            ledger.charge_sandbox(agent_id, time.monotonic() - t_start, run_id=self._run_id,
                                   reservation=hold)
             raise
-        ledger.charge_sandbox(agent_id, time.monotonic() - t0, run_id=self._run_id,
-                              reservation=hold)
+        t_end = time.monotonic()
+        ledger.charge_sandbox(agent_id, t_end - t_start, run_id=self._run_id, reservation=hold)
+        if life:
+            # A killed run container is down until the next command: nothing accrues.
+            down = (res.timed_out or res.killed) and not ro_mounts
+            mgr.set_billed(self._run_id, self._owner, None if down else t_end)
         if timeout < timeout_s and res.timed_out:
             res = dataclasses.replace(
                 res, output=res.output + "\n[the time limit was cut to what your budget "
                                          "can pay for]")
         return res
+
+    def _scratch(self, fn: Callable[[], Any]) -> Any:
+        mgr = self._mgr
+        if not mgr.lifetime_billed(self._run_id, self._owner):
+            return fn()
+        if not mgr.bill_lifetime(self._run_id, self._owner):
+            raise ToolDenied("sandbox destroyed: not enough budget left to pay for it")
+        try:
+            return fn()
+        finally:
+            mgr.bill_lifetime(self._run_id, self._owner)
+
+    def read_scratch(self, rel: str) -> str:
+        return self._scratch(lambda: self._inner.read_scratch(rel))  # type: ignore[attr-defined]
+
+    def write_scratch(self, rel: str, content: str) -> None:
+        self._scratch(lambda: self._inner.write_scratch(rel, content))  # type: ignore[attr-defined]
 
 
 def sandbox_for(services: object, run_id: str, owner: str | None = None) -> Sandbox:
@@ -614,6 +860,23 @@ CONTAINER_ENV: dict[str, str] = {
 }
 
 
+def network_create_argv(name: str) -> list[str]:
+    """The egress network: internal (no route out) and with inter-container communication
+    off, so one agent's container cannot reach another's (or the tester's); the only thing
+    reachable from it is the allowlisting proxy on the network's gateway."""
+    return ["docker", "network", "create", "--internal",
+            "-o", "com.docker.network.bridge.enable_icc=false", name]
+
+
+def network_gateway_argv(name: str) -> list[str]:
+    return ["docker", "network", "inspect", "-f",
+            "{{(index .IPAM.Config 0).Gateway}}", name]
+
+
+def home_label(settings: Settings) -> str:
+    return hashlib.sha1(str(settings.home).encode()).hexdigest()[:12]  # noqa: S324
+
+
 def container_name(run_id: str, owner: str | None = None) -> str:
     """`aicorp-<run_id lowercased>`, with characters docker rejects replaced by '-'; with an
     owner (V7, per-agent sandboxes) `aicorp-<run>-<owner>`."""
@@ -648,7 +911,8 @@ class DockerSandbox:
     def __init__(self, run_id: str, workspace_root: Path, settings: Settings,
                  on_event: Callable[[str, dict[str, Any]], None] | None = None, *,
                  owner: str | None = None, limits: dict[str, Any] | None = None,
-                 proxy_url: str | None = None) -> None:
+                 proxy_url: str | None = None, workspace_mb: float | None = None,
+                 size_fn: Callable[[Path], float] | None = None) -> None:
         self._on_event = on_event or (lambda _t, _p: None)
         self.run_id = run_id
         self.root = Path(workspace_root)
@@ -658,6 +922,9 @@ class DockerSandbox:
         self.proxy_url = proxy_url  # V7: set -> egress through the allowlisting proxy
         self.wall_s: float | None = self.limits.get("wall_s") if owner else None
         self.name = container_name(run_id, owner)
+        self._oneshots: set[str] = set()
+        self.guard = (WorkspaceGuard(self.root, workspace_mb, size_fn, owner, self._on_event)
+                      if owner and workspace_mb else None)
         self._lock = threading.Lock()
         self._started = False
         self._closed = False
@@ -682,8 +949,9 @@ class DockerSandbox:
         if self.proxy_url:
             # Deny by default stays true: the internal network has no route out, only the
             # allowlisting proxy on the host is reachable (via host.docker.internal).
-            net = ["--network", self.network_name(),
-                   "--add-host", "host.docker.internal:host-gateway"]
+            net = ["--network", self.network_name()]
+            if "host.docker.internal" in self.proxy_url:
+                net += ["--add-host", "host.docker.internal:host-gateway"]
         else:
             net = ["--network", "none"]
         args = [
@@ -744,8 +1012,14 @@ class DockerSandbox:
             out += ["-e", f"{k}={v}"]
         return out
 
+    def _labels(self) -> list[str]:
+        """Every container is labelled so orphans can be found and removed (gc_orphans)."""
+        return ["--label", f"aicorp.run={self.run_id}",
+                "--label", f"aicorp.owner={self.owner or ''}",
+                "--label", f"aicorp.home={home_label(self.settings)}"]
+
     def start_argv(self) -> list[str]:
-        return ["docker", "run", "-d", "--name", self.name, *self._limits(),
+        return ["docker", "run", "-d", "--name", self.name, *self._labels(), *self._limits(),
                 "-v", f"{host_path(self.root)}:/workspace", "-w", "/workspace",
                 self.settings.sandbox_image, "sleep", "infinity"]
 
@@ -762,7 +1036,8 @@ class DockerSandbox:
             if not _MOUNT_NAME.match(mname):
                 raise AicorpError(f"invalid ro_mount name {mname!r}")
             mounts += ["-v", f"{host_path(hpath)}:{self.mount_path(mname)}:ro"]
-        return ["docker", "run", "--rm", "--name", name, *self._limits(), *mounts,
+        return ["docker", "run", "--rm", "--name", name, *self._labels(), *self._limits(),
+                *mounts,
                 *self._env_args(), "-w", self._workdir(cwd), self.settings.sandbox_image,
                 "sh", "-c", cmd]
 
@@ -782,7 +1057,8 @@ class DockerSandbox:
                 return None
             try:
                 if self.proxy_url:  # idempotent: "already exists" is fine
-                    self._docker("network", "create", "--internal", self.network_name())
+                    subprocess.run(network_create_argv(self.network_name()),
+                                   capture_output=True, text=True, timeout=60, check=False)
                 self._docker("rm", "-f", self.name)  # a stale container (crash, kill)
                 res = subprocess.run(self.start_argv(), capture_output=True, text=True,
                                      timeout=120, check=False)
@@ -822,12 +1098,15 @@ class DockerSandbox:
             ro_mounts: dict[str, Path] | None = None, cwd: str = "") -> ShellResult:
         if self.wall_s:
             timeout_s = min(timeout_s, self.wall_s)
+        if self.guard is not None and (refused := self.guard.before(cmd)) is not None:
+            return refused
         res = self._run(cmd, timeout_s=timeout_s, output_cap=output_cap,
                         should_stop=should_stop, ro_mounts=ro_mounts, cwd=cwd)
         if self.owner is None:
             return res
-        return scan_limits(res, timeout_s=timeout_s, owner=self.owner, kind=self.kind,
-                           emit=self._on_event)
+        res = scan_limits(res, timeout_s=timeout_s, owner=self.owner, kind=self.kind,
+                          emit=self._on_event)
+        return self.guard.after(res) if self.guard is not None else res
 
     # -- private scratch area (/scratch tmpfs; reached through docker exec) --
 
@@ -866,10 +1145,15 @@ class DockerSandbox:
             with self._lock:
                 self._seq += 1
                 oneshot = f"{self.name}-x{self._seq}"
+                self._oneshots.add(oneshot)
             argv = self.oneshot_argv(oneshot, cmd, ro_mounts, cwd)
         else:
             argv = self.exec_argv(cmd, cwd)
-        return self._run_argv(argv, oneshot, timeout_s, output_cap, should_stop)
+        try:
+            return self._run_argv(argv, oneshot, timeout_s, output_cap, should_stop)
+        finally:
+            if oneshot is not None:
+                self._oneshots.discard(oneshot)
 
     def _run_argv(self, argv: list[str], oneshot: str | None, timeout_s: float,
                   output_cap: int, should_stop: Callable[[], bool] | None) -> ShellResult:
@@ -948,6 +1232,8 @@ class DockerSandbox:
             self._closed = True
             self._started = False
         try:
+            for extra in list(self._oneshots):  # in-flight one-shot containers too
+                self._docker("rm", "-f", extra)
             self._docker("rm", "-f", self.name)
         except (OSError, subprocess.SubprocessError):
             _log.warning("sandbox.close failed run=%s container=%s", self.run_id,

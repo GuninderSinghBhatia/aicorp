@@ -202,9 +202,13 @@ def test_per_agent_off_keeps_the_single_run_sandbox(settings: Settings) -> None:
     w = World(settings)
     root = w.svc.workspaces.get(w.run.id).root
     s1 = w.mgr.for_owner(w.run.id, root, "x")
-    assert s1 is w.mgr.for_owner(w.run.id, root, "tester")
+    assert s1 is w.mgr.for_owner(w.run.id, root, "y")  # the team shares the run's sandbox
     assert s1 is w.mgr.for_run(w.run.id, root)
     assert w.mgr.destroy_owner(w.run.id, "x", "r") is False
+    # ...but the tester ALWAYS has its own, even with per-agent mode off
+    t = w.mgr.for_owner(w.run.id, root, "tester")
+    assert t is not s1 and t is w.mgr.for_owner(w.run.id, root, "tester")
+    assert t.owner == "tester" and not t.wall_s  # its callers set their own timeouts
 
 
 def test_workspace_is_shared_scratch_is_private(world: World) -> None:
