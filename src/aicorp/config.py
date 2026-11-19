@@ -145,16 +145,23 @@ class Settings(BaseModel):
     def from_env(cls) -> "Settings":
         """Env vars: AICORP_HOME, AICORP_BUDGET_USD, AICORP_MODEL_STRONG (ceo, tester),
         AICORP_MODEL_CHEAP (everyone else), AICORP_PRICES (JSON); V5: AICORP_DATABASE_URL,
-        AICORP_MODEL_FALLBACK, AICORP_LLM_CACHE."""
+        AICORP_MODEL_FALLBACK, AICORP_LLM_CACHE. V6: <home>/routing.json (per-role models
+        from `aicorp routing apply`) applies below AICORP_MODEL_STRONG / _CHEAP."""
         home = Path(os.environ.get("AICORP_HOME", Path.cwd() / ".aicorp"))
         s = cls(home=home)
         if b := os.environ.get("AICORP_BUDGET_USD"):
             s.limits = s.limits.model_copy(update={"company_budget_usd": float(b)})
+        # V6 S2: <home>/routing.json (`aicorp routing apply`) sets per-role models, below
+        # the explicit AICORP_MODEL_* env vars that follow.
+        routed = _load_routed_models(s)
+        s.role_models.update(routed)
         if strong := os.environ.get("AICORP_MODEL_STRONG"):
             s.role_models["ceo"] = strong
             s.role_models["tester"] = strong
         if cheap := os.environ.get("AICORP_MODEL_CHEAP"):
             s.role_models["default"] = cheap
+            for role in set(routed) - {"ceo", "tester", "default"}:
+                s.role_models.pop(role, None)  # "everyone else" means the routed roles too
         # Runs from the CLI / serve isolate agent code in Docker when it is available
         # ("auto"); the dataclass default stays "subprocess" for unit tests.
         s.sandbox = os.environ.get("AICORP_SANDBOX") or "auto"
@@ -178,3 +185,16 @@ class Settings(BaseModel):
     def ensure_dirs(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
         self.workspaces_dir.mkdir(parents=True, exist_ok=True)
+
+
+def _load_routed_models(settings: Settings) -> dict[str, str]:
+    """role -> model from <home>/routing.json; {} when there is none or it is unreadable."""
+    try:
+        from aicorp.economics.routing import load_routing
+
+        table = load_routing(settings)
+    except Exception:  # noqa: BLE001 - a broken routing file must never stop the CLI
+        return {}
+    if table is None:
+        return {}
+    return {role: model for role, model in table.role_models().items() if role and model}

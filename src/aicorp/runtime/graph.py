@@ -81,6 +81,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                     name, why = "code_company", "default (selection not available)"
                 run = store.set_run_template(run_id, name, actor_id=ceo.id, reason=why)
             template = templates_store.resolve_template(services, run.template)
+            template = {**template, "handbook_lessons": _lessons(run)}  # V6 S3 hook
             base: list[BaseMessage] = list(ceo_role.build_plan_messages(run.goal, template))
             tools = [ceo_role.propose_org_tool_schema()]
             messages = base
@@ -107,9 +108,30 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         if proposal is None:
             return _fail(run_id, "invalid_proposal")
         store.events.emit(run_id, EventType.ORG_PROPOSED, ceo.id, payload=proposal.model_dump())
+        _emit_forecast(run, proposal)  # V6 S2 hook: org.forecast, shown at approval
         # No event of its own: org.proposed covers this transition (store contract).
         store.set_run_status(run_id, "awaiting_approval", actor_id=ceo.id)
         return Command(goto="human_gate", update={"phase": "planning"})
+
+    def _lessons(run: Any) -> list[str]:
+        try:
+            from aicorp.roles import handbook
+
+            return list(handbook.lessons_for(services, run.goal, run.template))
+        except Exception:  # noqa: BLE001 - the handbook must never block planning
+            _log.warning("handbook lookup failed for run %s", run.id, exc_info=True)
+            return []
+
+    def _emit_forecast(run: Any, proposal: OrgProposal) -> None:
+        try:
+            from aicorp.economics.forecast import forecast_org
+
+            fc = forecast_org(services, run, proposal)
+            if fc is not None:
+                store.events.emit(run.id, EventType.ORG_FORECAST, SYSTEM,
+                                  payload=fc.model_dump())
+        except Exception:  # noqa: BLE001 - a forecast must never block approval
+            _log.warning("forecast failed for run %s", run.id, exc_info=True)
 
     # ---- human_gate ---------------------------------------------------------------
     def human_gate(state: CompanyState) -> Command:
@@ -121,12 +143,16 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         asked = store.events.query(
             run_id, types=[EventType.HUMAN_INTERRUPT], after_seq=proposed.seq or 0
         )
+        forecast = latest_event(services, run_id, EventType.ORG_FORECAST)
         if not asked:
+            payload: dict[str, Any] = {"kind": "org_approval", "proposal_event_id": proposed.id}
+            if forecast is not None:  # V6: the UI shows it in the approval dialog
+                payload["forecast"] = forecast.payload
             store.events.emit(
-                run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER,
-                payload={"kind": "org_approval", "proposal_event_id": proposed.id},
+                run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER, payload=payload,
             )
-        answer = interrupt({"kind": "org_approval", "proposal": proposed.payload})
+        answer = interrupt({"kind": "org_approval", "proposal": proposed.payload,
+                            "forecast": forecast.payload if forecast else None})
         if isinstance(answer, dict):
             approved = bool(answer.get("approved", False))
             note = str(answer.get("note", "") or "")
@@ -335,6 +361,13 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             services.workspaces.get(run_id).commit(f"run {run.status}", author=SYSTEM)
         except Exception:  # noqa: BLE001 - a missing workspace must not crash finish
             _log.warning("final workspace commit failed for run %s", run_id, exc_info=True)
+        # V6: lessons learned for the company handbook (never fails finish).
+        try:
+            from aicorp.roles import handbook
+
+            handbook.write_lessons(services, run_id)
+        except Exception:  # noqa: BLE001 - Halted/TurnAborted included
+            _log.warning("handbook lessons failed for run %s", run_id, exc_info=True)
         # V2: the final HR payroll report (once per run; never fails finish).
         try:
             hr_role.maybe_payroll_report(services, run_id, run.superstep, final=True)

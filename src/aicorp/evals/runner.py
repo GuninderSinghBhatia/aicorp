@@ -202,11 +202,11 @@ def run_hidden_suite(root: Path, hidden_tests: dict[str, str], *, dirname: str,
     with the isolated runner (JUnit cross-check). The solution is imported from root (the
     bootstrap appends the workspace to sys.path). The host dir is always removed. Use
     `.verdict_ok`: exit code, summary line and JUnit report must all say green."""
-    from aicorp.tools.test_runner import run_tests
+    from aicorp.tools.test_runner import run_tests, scratch_mkdtemp
     from aicorp.workspace.manager import Workspace
     from aicorp.workspace.sandbox import SubprocessSandbox
 
-    holder = Path(tempfile.mkdtemp(prefix="aicorp-eval-hidden-"))
+    holder = Path(scratch_mkdtemp("aicorp-eval-hidden-"))
     target = holder / dirname
     try:
         for rel, content in hidden_tests.items():

@@ -105,11 +105,54 @@ async function loadRuns() {
   }
 }
 
+// V6: company library on the home screen (template library + handbook lessons).
+async function loadLibrary() {
+  const tl = $("template-list");
+  const ll = $("lesson-list");
+  try {
+    const templates = await api.templates();
+    const list = Array.isArray(templates) ? templates : [];
+    const sel = $("template");
+    for (const t of list) {
+      const name = String(t.name || "");
+      if (!name || [...sel.options].some((o) => o.value === name)) continue;
+      sel.add(new Option(`${name}${t.builtin ? "" : " (saved)"}`, name));
+    }
+    tl.innerHTML = list.length ? list.map((t) => {
+      const roles = Array.isArray(t.roles) ? t.roles.map((r) => (typeof r === "string" ? r : r && r.name) || "").filter(Boolean) : [];
+      return `<li class="template-item">
+        <div><strong>${esc(String(t.name || ""))}</strong>
+          <span class="chip chip-line">${esc(t.builtin ? "built-in" : "saved")}</span>
+          ${t.domain ? `<span class="chip chip-line">${esc(String(t.domain))}</span>` : ""}</div>
+        ${t.description ? `<p>${esc(String(t.description))}</p>` : ""}
+        ${roles.length ? `<p class="hint">Seats: ${esc(roles.join(", "))}</p>` : ""}
+        <button class="pxbtn" type="button" data-use-template="${esc(String(t.name || ""))}">Use</button>
+      </li>`;
+    }).join("") : `<li class="empty">No templates yet.</li>`;
+    tl.querySelectorAll("[data-use-template]").forEach((b) => b.addEventListener("click", () => {
+      $("template").value = b.dataset.useTemplate;
+      $("goal").focus();
+    }));
+  } catch (err) {
+    tl.innerHTML = `<li class="empty">Templates are not available (${esc(errorText(err))}).</li>`;
+  }
+  try {
+    const lessons = await api.handbook();
+    const list = Array.isArray(lessons) ? lessons.slice(0, 12) : [];
+    ll.innerHTML = list.length ? list.map((l) => `<li><p>${esc(String(l.lesson || ""))}</p>
+      <p class="hint">${esc(String(l.template || ""))}${l.status ? ` · run ${esc(String(l.status))}` : ""}</p></li>`).join("")
+      : `<li class="empty">No lessons yet. The company writes some at the end of each run.</li>`;
+  } catch (err) {
+    ll.innerHTML = `<li class="empty">The handbook is not available (${esc(errorText(err))}).</li>`;
+  }
+}
+
 function initHome() {
   $("home").hidden = false;
   $("hero-art").innerHTML = buildingSvg();
   loadRuns();
   setInterval(loadRuns, 5000);
+  loadLibrary();
   $("new-run-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const goal = $("goal").value.trim();
@@ -118,7 +161,7 @@ function initHome() {
     $("start-btn").disabled = true;
     $("start-btn").textContent = "Starting…";
     try {
-      const res = await api.startRun(goal, Number.isFinite(budget) ? budget : 0);
+      const res = await api.startRun(goal, Number.isFinite(budget) ? budget : 0, $("template").value);
       location.search = `?run=${encodeURIComponent(res.run_id)}`;
     } catch (err) {
       toast(errorText(err), "error");
@@ -552,6 +595,27 @@ function listHtml(items) {
   return Array.isArray(items) && items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="empty">None given.</p>`;
 }
 
+/** V6: the cost forecast for the proposed org (org.forecast, carried on the approval
+ *  human.interrupt). Missing or malformed = nothing shown. */
+function forecastHtml(f) {
+  if (!f || typeof f !== "object" || typeof f.expected_usd !== "number") return "";
+  const n = (x) => (typeof x === "number" && isFinite(x) ? x : 0);
+  const cap = n(f.cap_usd);
+  const pct = cap > 0 ? Math.min(100, Math.round((n(f.high_usd) / cap) * 100)) : 0;
+  const seats = Array.isArray(f.seats) ? f.seats : [];
+  return `
+    <div class="forecast">
+      <h3>Estimated cost</h3>
+      <p class="forecast-big"><strong>${esc(usd(n(f.expected_usd)))}</strong>
+        <span>likely ${esc(usd(n(f.low_usd)))} to ${esc(usd(n(f.high_usd)))} of the ${esc(usd(cap))} cap</span></p>
+      <div class="forecast-bar" role="img" aria-label="Forecast high end is ${pct}% of the cap"><span style="width:${pct}%"></span></div>
+      <p class="hint">${esc(typeof f.basis === "string" ? f.basis : "")}</p>
+      ${seats.length ? `<details><summary>Per seat</summary><div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Model</th><th scope="col">Calls</th><th scope="col">Est.</th></tr></thead>
+        <tbody>${seats.map((s) => `<tr><th scope="row">${esc(String(s.name || ""))}<span>${esc(words(String(s.role || "")))}</span></th>
+          <td>${esc(String(s.model || ""))}</td><td class="num">${esc(String(Math.round(n(s.expected_calls))))}</td><td class="num">${esc(usd(n(s.expected_usd)))}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+    </div>`;
+}
+
 function syncApproval(v) {
   const pend = v.pending;
   const want = route.mode === "live" && pend && pend.kind === "org_approval" && !isEnded(v.status) && approvalHiddenSeq !== pend.seq;
@@ -566,6 +630,7 @@ function syncApproval(v) {
   const p = v.proposal || {};
   const roles = Array.isArray(p.roles) ? p.roles : [];
   $("approval-body").innerHTML = `
+    ${forecastHtml(pend.payload && pend.payload.forecast)}
     <h3>Seats (${roles.length})</h3>
     <div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Team</th><th scope="col">Budget</th><th scope="col">Tools</th></tr></thead>
       <tbody>${roles.map((r) => `<tr><th scope="row">${esc(r.name)}<span>${esc(words(r.role))}${r.can_hire ? ", can hire" : ""}</span></th>

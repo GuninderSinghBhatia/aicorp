@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0] V6 scale and polish (2026-11-19)
+
+### Added
+- Concurrent runs: a durable job queue in the store's database (`aicorp submit`, `aicorp worker [--parallel N]`, `aicorp jobs`). Claims are atomic across processes, one job per run at a time, a lease and heartbeat let another worker take over a dead worker's job and resume from its checkpoint. `job.queued`, `job.claimed` and `job.done` events keep each run's hash chain intact. Concurrent runs keep separate budgets, agents, workspaces and logs (proved by tests, including two worker processes that never double-claim and a kill that stops only its own run).
+- Cost forecast before approval (`org.forecast`): expected cost with a low-to-high band, per seat, from the price table and past runs, with no LLM call. It shows in the approval dialog, the CLI approval screen, `aicorp forecast <run_id>` and `/api/runs/<id>/forecast`. Evals record forecast against actual spend and report the hit rate.
+- Per-role model routing from eval data: `aicorp routing show|suggest|apply` writes `<home>/routing.json`, which later runs use below explicit `AICORP_MODEL_*` variables (`routing.applied` event).
+- Company handbook: at run end HR writes up to three short lessons (one gated, charged call, `handbook.entry` events); the CEO reads relevant ones when planning, shown as untrusted data. `aicorp handbook`.
+- Template export and import with secrets scrubbed (`aicorp template-export`, `template-import`, `aicorp templates`), imported seat prompts treated as untrusted; the office UI has a company library (templates and handbook) and a template picker on the start screen.
+- `docs/GUIDE.md`: a user guide from the first run to concurrent workers.
+
+### Fixed
+- False "stalled" runs on Windows: pytest walks every ancestor directory of its target, so scratch directories created and deleted in `%TEMP%` broke the tester of any run whose workspace was also under `%TEMP%`. Scratch directories now live under `<home>/tmp`.
+- A tooltip overlapped the "Independent" room sign in the office view.
+
 ## [0.5.0] V5 production grade (2026-11-19)
 
 ### Added

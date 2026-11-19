@@ -4,12 +4,14 @@ Templates implements. Part C 2.13. Signatures FROZEN (CLI and runtime call them)
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from aicorp.errors import AicorpError
-from aicorp.models.org import SYSTEM, AgentSpec, Limits
+from aicorp.models.events import EventType
+from aicorp.models.org import OWNER, SYSTEM, AgentSpec, Limits
 from aicorp.redact import redact
 from aicorp.roles import ceo as ceo_role
 from aicorp.runtime.run_ops import run_settings
@@ -254,3 +256,370 @@ def org_tree(services: "Services", run_id: str) -> str:
                      f"/ budget {_usd(services.ledger.team_budget(run_id, team))}")
     lines.append(f"  hiring freeze: {'on' if run.hiring_frozen else 'off'}")
     return "\n".join(lines)
+
+
+# ---- V6: portable template files (FROZEN signatures, Phase 0; stream S3 implements) ----
+#
+# export_template writes one self-contained YAML file (format marker
+# `aicorp_template: 1`) for a built-in or saved template, with secrets scrubbed
+# (aicorp.redact + secret-looking keys dropped) and emits template.exported.
+# import_template validates such a file (schema, name, roles; never a ceo/tester/hr seat
+# prompt override from outside: those sections are dropped and the built-in ones used),
+# scrubs it again, marks seat prompts as untrusted (saved_from_run-style), saves it under
+# <home>/templates/<name>.yaml (refuses an existing name without force) and emits
+# template.imported. Template events go on the pseudo-run id "templates".
+
+
+TEMPLATES_RUN_ID = "templates"  # pseudo-run id for template.* events (V6 Phase 0)
+PORTABLE_FORMAT = 1
+_MAX_FILE_BYTES = 256 * 1024
+_MAX_SEATS = 20
+_MAX_PROMPT_CHARS = 4000
+_MAX_TEXT_CHARS = 500
+_MAX_RUBRIC = 20
+_SECTION_KEYS = ("ceo", "tester", "hr")
+_TOP_KEYS = ("name", "description", "domain", "default_test_command", "rubric", "roles")
+_SEAT_KEYS = ("name", "role", "team", "optional", "hired_by", "budget_share", "can_hire",
+              "max_children", "tools", "system_prompt")
+# Key names that look like they hold a credential: dropped wherever they appear.
+_SECRET_KEY_RE = re.compile(
+    r"(key|token|secret|passw|pwd|credential|auth|cookie|session|dsn|database_url|"
+    r"private|cert|env)", re.I)
+# Credentials redact() leaves alone in prose: "password: hunter2", "token is abc...".
+_LOOSE_SECRET = re.compile(
+    r"(?i)\b(pass(?:word|wd|phrase)?|pwd|secret|token|api[_ -]?key|access[_ -]?key|"
+    r"private[_ -]?key|credentials?)(\s*(?:is|was|=|:|->)\s*)([\"']?)([^\s\"',;]{4,})\3")
+# Any env-style assignment (UPPER_SNAKE=value) inside template text.
+_ENV_ASSIGNMENT = re.compile(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)=(\S+)")
+
+
+def scrub_text(text: str) -> str:
+    """redact() plus the looser rules for template and handbook text: `password: x`,
+    `token is x` and any UPPER_SNAKE=value assignment have their value masked."""
+    from aicorp.redact import MASK
+
+    text = redact(str(text or ""))
+    text = _LOOSE_SECRET.sub(
+        lambda m: m.group(0) if m.group(4) == MASK
+        else f"{m.group(1)}{m.group(2)}{m.group(3)}{MASK}{m.group(3)}", text)
+    return _ENV_ASSIGNMENT.sub(lambda m: f"{m.group(1)}={MASK}", text)
+
+
+_MAX_YAML_NODES = 20_000
+
+
+def _expanded_size(obj: Any) -> int:
+    """Size of obj with YAML aliases expanded, capped just above _MAX_YAML_NODES. A small
+    file with nested anchors (a billion-laughs document) shares objects in memory but
+    expands exponentially when copied; this counts each shared object once (memoised by
+    id) and refuses absurd depth, so it can run before any recursive copy."""
+    memo: dict[int, int] = {}
+    cap = _MAX_YAML_NODES + 1
+
+    def size(o: Any, depth: int) -> int:
+        if not isinstance(o, dict | list):
+            return 1
+        if depth > 100:
+            return cap
+        key = id(o)
+        if key in memo:
+            return memo[key]
+        total = 1
+        for child in (o.values() if isinstance(o, dict) else o):
+            total += size(child, depth + 1)
+            if total >= cap:
+                total = cap
+                break
+        memo[key] = total
+        return total
+
+    return size(obj, 0)
+
+
+def check_structure_size(obj: Any) -> None:
+    """Raise TemplateError for a document that is huge or deeply nested once expanded."""
+    if _expanded_size(obj) > _MAX_YAML_NODES:
+        raise TemplateError("template file is too large or too deeply nested")
+
+
+def _drop_secret_keys(obj: Any, dropped: list[str], where: str = "") -> Any:
+    """Copy of obj without mapping keys that look like credentials (recursively)."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            key = str(k)
+            if _SECRET_KEY_RE.search(key):
+                dropped.append(f"{where}{key}")
+                continue
+            out[key] = _drop_secret_keys(v, dropped, f"{where}{key}.")
+        return out
+    if isinstance(obj, list):
+        return [_drop_secret_keys(v, dropped, where) for v in obj]
+    return obj
+
+
+def _text(value: Any, limit: int = _MAX_TEXT_CHARS) -> str:
+    return scrub_text(" ".join(str(value or "").split()))[:limit]
+
+
+def _portable_seat(raw: Any, i: int) -> dict[str, Any]:
+    """One validated, scrubbed seat. Raises TemplateError."""
+    from aicorp.tools.base import ROLE_TOOLS
+
+    if not isinstance(raw, dict):
+        raise TemplateError(f"roles[{i}] is not a mapping")
+    seat: dict[str, Any] = {}
+    for key in ("name", "role", "team"):
+        val = str(raw.get(key) or ("engineering" if key == "team" else ""))
+        if not _NAME_RE.match(val):
+            raise TemplateError(f"roles[{i}].{key} {val[:64]!r} is not a plain identifier")
+        seat[key] = val
+    optional = bool(raw.get("optional", False))
+    if seat["role"] in _RUNTIME_ROLES or (not optional and seat["role"] not in ROLE_TOOLS):
+        raise TemplateError(f"roles[{i}].role {seat['role']!r} is not a seat role")
+    if seat["name"].lower() in _RUNTIME_ROLES | {"owner", "system"}:
+        raise TemplateError(f"roles[{i}].name {seat['name']!r} is reserved")
+    try:
+        share = float(raw.get("budget_share", 0.0))
+    except (TypeError, ValueError):
+        raise TemplateError(f"roles[{i}].budget_share is not a number") from None
+    if not 0.0 <= share <= 1.0:
+        raise TemplateError(f"roles[{i}].budget_share must be between 0 and 1")
+    allowed = ROLE_TOOLS.get(seat["role"], [])
+    tools = raw.get("tools") or []
+    if not isinstance(tools, list):
+        raise TemplateError(f"roles[{i}].tools is not a list")
+    if optional:
+        seat["optional"] = True
+        hired_by = raw.get("hired_by")
+        seat["hired_by"] = hired_by if isinstance(hired_by, str) and _NAME_RE.match(hired_by) \
+            else None
+        seat["budget_share"] = share
+        seat["tools"] = [t for t in dict.fromkeys(map(str, tools)) if _NAME_RE.match(t)]
+        seat["system_prompt"] = OPTIONAL_SEAT_PROMPT  # never an outside prompt
+        return seat
+    seat["budget_share"] = share
+    if raw.get("can_hire"):
+        try:
+            seat["can_hire"] = True
+            seat["max_children"] = max(0, min(int(raw.get("max_children", 0)), 10))
+        except (TypeError, ValueError):
+            raise TemplateError(f"roles[{i}].max_children is not a number") from None
+    seat["tools"] = [t for t in dict.fromkeys(map(str, tools)) if t in allowed]
+    prompt = raw.get("system_prompt", "")
+    if not isinstance(prompt, str):
+        raise TemplateError(f"roles[{i}].system_prompt is not text")
+    if len(prompt) > _MAX_PROMPT_CHARS:
+        raise TemplateError(f"roles[{i}].system_prompt is longer than {_MAX_PROMPT_CHARS}")
+    seat["system_prompt"] = scrub_text(prompt).strip() + "\n"
+    return seat
+
+
+def _portable_doc(data: dict[str, Any], name: str) -> tuple[dict[str, Any], list[str]]:
+    """The portable form of a template: whitelisted keys only, secret-looking keys dropped,
+    every string scrubbed, ceo/tester/hr sections left out (the importer uses built-in
+    ones). Returns (doc, dropped key paths). Raises TemplateError on an invalid shape."""
+    from aicorp.roles.ceo import CODE_DOMAIN, CONTENT_DOMAIN, validate_test_command
+
+    dropped: list[str] = []
+    check_structure_size(data)  # before any recursive copy (YAML alias bombs)
+    data = _drop_secret_keys(data, dropped)
+    dropped += [k for k in data if k not in _TOP_KEYS and k not in _SECTION_KEYS
+                and k not in ("aicorp_template", "saved_from_run", "limits", "imported",
+                              "handbook_lessons")]
+    domain = str(data.get("domain") or CODE_DOMAIN).strip().lower()
+    if domain not in (CODE_DOMAIN, CONTENT_DOMAIN):
+        raise TemplateError(f"unknown domain {domain!r} (use code or content)")
+    roles = data.get("roles")
+    if not isinstance(roles, list) or not roles:
+        raise TemplateError("the template has no roles")
+    seats = [_portable_seat(r, i) for i, r in enumerate(roles)]
+    staffed = [s for s in seats if not s.get("optional")]
+    if not staffed or len(seats) > _MAX_SEATS:
+        raise TemplateError(f"a template needs 1-{_MAX_SEATS} seats")
+    names = [s["name"] for s in seats]
+    if len(set(names)) != len(names):
+        raise TemplateError("seat names must be unique")
+    if sum(s["budget_share"] for s in staffed) > 1.0 + 1e-9:
+        raise TemplateError("seat budget shares add up to more than 1")
+    doc: dict[str, Any] = {
+        "aicorp_template": PORTABLE_FORMAT,
+        "name": name,
+        "description": _text(data.get("description")),
+        "domain": domain,
+    }
+    test_cmd = data.get("default_test_command")
+    if test_cmd:
+        try:
+            doc["default_test_command"] = validate_test_command(str(test_cmd))
+        except ValueError as exc:
+            raise TemplateError(f"default_test_command: {exc}") from None
+    rubric = data.get("rubric") or []
+    if not isinstance(rubric, list) or len(rubric) > _MAX_RUBRIC:
+        raise TemplateError(f"rubric must be a list of at most {_MAX_RUBRIC} items")
+    rubric = [_text(r, 300) for r in rubric if str(r or "").strip()]
+    if rubric:
+        doc["rubric"] = rubric
+    doc["roles"] = seats
+    return doc, dropped
+
+
+def _builtin_for_domain(domain: str) -> dict[str, Any]:
+    """ceo/tester/hr sections for an imported template come from a built-in template of
+    the same domain (code_company for code)."""
+    if domain == ceo_role.CODE_DOMAIN:
+        return ceo_role.load_template(ceo_role.DEFAULT_TEMPLATE)
+    for n in ceo_role.builtin_templates():
+        t = ceo_role.load_template(n)
+        if ceo_role.template_domain(t) == domain:
+            return t
+    return ceo_role.load_template(ceo_role.DEFAULT_TEMPLATE)
+
+
+def _source_doc(services: "Services", name: str) -> tuple[dict[str, Any], bool]:
+    """(template data, is_builtin) for a saved or built-in template; TemplateError if
+    unknown or unreadable."""
+    validate_template_name(name)
+    text = services.store.get_template(name)
+    if text is not None:
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError:
+            raise TemplateError(f"saved template {name!r} does not parse") from None
+        if not isinstance(data, dict):
+            raise TemplateError(f"saved template {name!r} is not a mapping")
+        return data, False
+    try:
+        return dict(ceo_role.load_template(name)), True
+    except (FileNotFoundError, ValueError):
+        raise TemplateError(f"unknown template {name!r}") from None
+
+
+def export_template(services: "Services", name: str, path: Path, *,
+                    force: bool = False) -> Path:
+    path = Path(path)
+    data, builtin = _source_doc(services, name)
+    if path.exists() and not force:
+        raise TemplateError(f"{path} already exists; pass --force to overwrite it")
+    doc, dropped = _portable_doc(data, name)
+    text = ("# aicorp portable company template (secrets scrubbed). Import with:\n"
+            "#   aicorp template-import <this file> [--name NAME]\n"
+            + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=100))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    services.store.events.emit(
+        TEMPLATES_RUN_ID, EventType.TEMPLATE_EXPORTED, OWNER,
+        payload={"name": name, "builtin": builtin, "file": path.name,
+                 "seats": len(doc["roles"]), "dropped_keys": dropped[:50]})
+    return path
+
+
+def import_template(services: "Services", path: Path, *, name: str | None = None,
+                    force: bool = False) -> str:
+    path = Path(path)
+    if not path.is_file():
+        raise TemplateError(f"no such file: {path}")
+    if path.stat().st_size > _MAX_FILE_BYTES:
+        raise TemplateError(f"{path} is larger than {_MAX_FILE_BYTES // 1024} KB")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise TemplateError(f"{path} is not valid YAML: {type(exc).__name__}") from None
+    if not isinstance(data, dict):
+        raise TemplateError(f"{path} is not a template (not a mapping)")
+    if data.get("aicorp_template") != PORTABLE_FORMAT:
+        raise TemplateError(f"{path} is not an aicorp template file "
+                            f"(expected aicorp_template: {PORTABLE_FORMAT})")
+    target = validate_template_name(name if name is not None else str(data.get("name") or ""))
+    if _is_builtin(target):
+        raise TemplateError(f"{target!r} is a built-in template name; pass --name")
+    file_copy = Path(services.settings.home) / "templates" / f"{target}.yaml"
+    if not force and (services.store.get_template(target) is not None or file_copy.exists()):
+        raise TemplateError(f"template {target!r} already exists; pass --name or --force")
+    dropped = [k for k in _SECTION_KEYS if k in data]  # never an outside ceo/tester/hr
+    doc, more = _portable_doc({k: v for k, v in data.items() if k not in _SECTION_KEYS},
+                              target)
+    dropped += more
+    base = _builtin_for_domain(doc["domain"])
+    saved: dict[str, Any] = {
+        "name": target,
+        "description": doc["description"],
+        # Seat prompts came from outside this home: build_plan_messages shows them to the
+        # CEO as untrusted data (the saved_from_run rule).
+        "saved_from_run": True,
+        "imported": True,
+        "domain": doc["domain"],
+    }
+    if "default_test_command" in doc:
+        saved["default_test_command"] = doc["default_test_command"]
+    for key in _SECTION_KEYS:
+        src = dict(base.get(key) or {})
+        sec = {k: src[k] for k in ("name", "team", "budget_share") if k in src}
+        sec["system_prompt"] = str(src.get("system_prompt", ""))
+        saved[key] = sec
+    saved["roles"] = doc["roles"]
+    if "rubric" in doc:
+        saved["rubric"] = doc["rubric"]
+    text = ("# Company template imported from a portable file (secrets scrubbed).\n"
+            + yaml.safe_dump(saved, sort_keys=False, allow_unicode=True, width=100))
+    file_copy.parent.mkdir(parents=True, exist_ok=True)
+    file_copy.write_text(text, encoding="utf-8")
+    services.store.save_template(target, text, run_id=TEMPLATES_RUN_ID, actor_id=OWNER)
+    services.store.events.emit(
+        TEMPLATES_RUN_ID, EventType.TEMPLATE_IMPORTED, OWNER,
+        payload={"name": target, "file": path.name, "seats": len(doc["roles"]),
+                 "overwrote": bool(force), "dropped_keys": dropped[:50]})
+    return target
+
+
+def _seat_summary(r: Any) -> dict[str, Any] | None:
+    """Code-shaped seat fields only (never a prompt) for the library view."""
+    if not isinstance(r, dict):
+        return None
+    vals = {k: str(r.get(k) or "") for k in ("name", "role", "team")}
+    if not all(_NAME_RE.match(v) for v in vals.values()):
+        return None
+    try:
+        share = float(r.get("budget_share", 0.0))
+    except (TypeError, ValueError):
+        share = 0.0
+    return {**vals, "budget_share": share, "can_hire": bool(r.get("can_hire", False)),
+            "optional": bool(r.get("optional", False))}
+
+
+def template_library(services: "Services") -> list[dict[str, Any]]:
+    """Built-in and saved templates for `aicorp templates` and the UI library:
+    [{"name", "builtin", "domain", "roles": [...], "description", "saved_from_run"}]."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def entry(name: str, t: dict[str, Any], builtin: bool, source: str,
+              source_run_id: str | None = None) -> dict[str, Any]:
+        roles = [s for s in (_seat_summary(r) for r in (t.get("roles") or [])) if s]
+        return {"name": name, "builtin": builtin, "source": source,
+                "domain": ceo_role.template_domain(t), "roles": roles,
+                "description": _text(t.get("description"), 300),
+                "saved_from_run": not builtin, "source_run_id": source_run_id}
+
+    for name in ceo_role.builtin_templates():
+        try:
+            out.append(entry(name, ceo_role.load_template(name), True, "built-in"))
+            seen.add(name)
+        except (FileNotFoundError, ValueError, yaml.YAMLError):
+            continue
+    for row in services.store.list_templates():
+        name = str(row.get("name") or "")
+        if name in seen or not _NAME_RE.match(name):
+            continue
+        try:
+            t = yaml.safe_load(services.store.get_template(name) or "")
+        except yaml.YAMLError:
+            continue
+        if not isinstance(t, dict):
+            continue
+        run_id = row.get("source_run_id")
+        source = "imported" if t.get("imported") or run_id == TEMPLATES_RUN_ID else "saved"
+        out.append(entry(name, t, False, source,
+                         None if run_id == TEMPLATES_RUN_ID else run_id))
+        seen.add(name)
+    return out

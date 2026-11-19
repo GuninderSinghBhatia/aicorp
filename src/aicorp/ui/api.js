@@ -33,8 +33,13 @@ const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
 
 export const api = {
   runs: () => call("GET", "/api/runs"),
-  startRun: (goal, budgetUsd) =>
-    call("POST", "/api/runs", { goal, budget_usd: budgetUsd > 0 ? budgetUsd : null }),
+  startRun: (goal, budgetUsd, template) =>
+    call("POST", "/api/runs", template
+      ? { goal, budget_usd: budgetUsd > 0 ? budgetUsd : null, template }
+      : { goal, budget_usd: budgetUsd > 0 ? budgetUsd : null }),
+  // V6: company library (template library + handbook lessons).
+  templates: () => call("GET", "/api/templates"),
+  handbook: () => call("GET", "/api/handbook"),
   // Every event of the run, paged by after_seq (a long real run has more than one page).
   events: async (id) => {
     const all = [];
