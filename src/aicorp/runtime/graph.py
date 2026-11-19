@@ -143,12 +143,14 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         asked = store.events.query(
             run_id, types=[EventType.HUMAN_INTERRUPT], after_seq=proposed.seq or 0
         )
-        if not asked:
-            store.events.emit(
-                run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER,
-                payload={"kind": "org_approval", "proposal_event_id": proposed.id},
-            )
         forecast = latest_event(services, run_id, EventType.ORG_FORECAST)
+        if not asked:
+            payload: dict[str, Any] = {"kind": "org_approval", "proposal_event_id": proposed.id}
+            if forecast is not None:  # V6: the UI shows it in the approval dialog
+                payload["forecast"] = forecast.payload
+            store.events.emit(
+                run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER, payload=payload,
+            )
         answer = interrupt({"kind": "org_approval", "proposal": proposed.payload,
                             "forecast": forecast.payload if forecast else None})
         if isinstance(answer, dict):

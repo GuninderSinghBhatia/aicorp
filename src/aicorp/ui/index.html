@@ -58,6 +58,13 @@
             <label for="goal">Goal</label>
             <textarea id="goal" name="goal" rows="3" required maxlength="4000" placeholder="Build a CLI todo app in Python with add, list, done"></textarea>
             <div class="row">
+              <div class="field-template">
+                <label for="template">Template</label>
+                <select id="template" name="template">
+                  <option value="">Default</option>
+                  <option value="auto">Let the CEO pick</option>
+                </select>
+              </div>
               <div class="field-budget">
                 <label for="budget">Budget cap (USD)</label>
                 <input id="budget" name="budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
@@ -71,6 +78,20 @@
     <section class="runs window" aria-labelledby="runs-h">
       <h2 class="window-title" id="runs-h">Runs</h2>
       <ul class="run-list" id="run-list"><li class="empty">Loading runs…</li></ul>
+    </section>
+    <section class="library window" aria-labelledby="library-h">
+      <h2 class="window-title" id="library-h">Company library</h2>
+      <div class="window-body library-body">
+        <div>
+          <h3>Templates</h3>
+          <ul class="template-list" id="template-list"><li class="empty">Loading templates…</li></ul>
+        </div>
+        <div>
+          <h3>Handbook</h3>
+          <p class="hint">Lessons the company wrote down at the end of past runs. The CEO reads the relevant ones when it plans.</p>
+          <ul class="lesson-list" id="lesson-list"><li class="empty">Loading lessons…</li></ul>
+        </div>
+      </div>
     </section>
   </main>
 

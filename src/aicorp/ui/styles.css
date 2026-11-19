@@ -596,3 +596,26 @@ body.replaying .toast { bottom: 96px; }
   .run-item { flex-direction: column; align-items: stretch; }
   .replay { padding: 8px 10px; }
 }
+
+/* ---- V6: cost forecast in the approval dialog ---- */
+.forecast { border: var(--line); background: var(--paper-2); padding: 8px 12px 10px; margin-bottom: 12px; }
+.forecast h3 { margin-top: 0; }
+.forecast-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 0 8px; }
+.forecast-big strong { font-family: var(--font-pixel, inherit); font-size: 1.5rem; }
+.forecast-big span { color: var(--ink-soft); }
+.forecast-bar { height: 12px; border: var(--line); background: var(--paper); }
+.forecast-bar span { display: block; height: 100%; background: var(--working); }
+.forecast details { margin-top: 6px; }
+.forecast summary { cursor: pointer; font-weight: 600; }
+
+/* ---- V6: company library on the home screen ---- */
+.library-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.library-body h3 { margin: 0 0 6px; }
+.template-list, .lesson-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.template-item, .lesson-list li { border: var(--line); background: var(--paper-2); padding: 8px 10px; }
+.template-item p, .lesson-list p { margin: 4px 0; }
+.template-item .pxbtn { margin-top: 4px; }
+.field-template { flex: 0 1 200px; }
+
+/* V6 polish: a room sign stays readable above memo bubbles from the desks below it */
+.sign { position: relative; z-index: 5; }
