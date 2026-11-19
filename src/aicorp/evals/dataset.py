@@ -9,6 +9,8 @@ Layout, one directory per eval run (one `aicorp eval` invocation):
         results.jsonl            one EvalResult per line (+ task kind and difficulty)
         traces/<task>.events.jsonl   the task run's full event log, one Event per line,
                                  in seq order (hash-chain fields included when present)
+        forecast.jsonl           V6: per task, the cost forecast shown at approval next to
+                                 the actual spend (manifest "forecast": hit rate, error)
 
 The dataset dir is $AICORP_EVAL_DATASET_DIR, else <AICORP_HOME>/eval_dataset. `run_evals`
 exports every eval run automatically; export again (or elsewhere) with:
@@ -102,12 +104,21 @@ def export_eval_run(services: Services, eval_run_id: str, out_dir: Path, *,
                 for e in services.store.events.query(r.run_id):
                     tf.write(json.dumps(e.model_dump(mode="json"), sort_keys=True) + "\n")
             trace_files[r.task] = rel
+    # V6 S2: each task's forecast (org.forecast at approval) next to its actual spend.
+    from aicorp.evals.forecast_check import forecast_rows, summarize_forecasts
+
+    fc_rows = forecast_rows(services, results)
+    with (root / "forecast.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+        for row in fc_rows:
+            fh.write(json.dumps({**row.model_dump(mode="json"), "inside": row.inside},
+                                sort_keys=True) + "\n")
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "eval_run_id": eval_run_id,
         "git_commits": sorted({r.git_commit for r in results if r.git_commit}),
         "exported_at": datetime.now(UTC).isoformat(),
         "summary": summarize(results),
+        "forecast": summarize_forecasts(fc_rows),
         "tasks": [r.task for r in results],
         "traces": trace_files,
     }
