@@ -132,25 +132,28 @@ def build_turn_messages(
         "requested' in its thread.",
     ]
 
+    # V5: memo bodies that look like an injection, and agent-chosen file names, are
+    # shown as data (security.untrusted).
+    from aicorp.security.untrusted import UNTRUSTED_RULE, render_memo_body, safe_file_name
+
     if inbox:
         memo_lines = []
         for m in inbox:
             refs = f"\n  refs: {', '.join(m.artifact_refs)}" if m.artifact_refs else ""
             reply = " | reply requested" if m.requires_response else ""
             memo_lines.append(
-                f"- from {_name_of(m.from_id, roster)} [{m.kind}] {m.subject}\n  {m.body}{refs}"
+                f"- from {_name_of(m.from_id, roster)} [{m.kind}] {m.subject}\n"
+                f"  {render_memo_body(m.id, m.body)}{refs}"
                 f"\n  memo: {m.id} | thread: {m.thread_id}{reply}"
             )
         inbox_text = "Inbox:\n" + "\n".join(memo_lines)
     else:
         inbox_text = "Inbox: (empty)"
-    files = workspace_files[:_MAX_FILES_LISTED]
+    files = [safe_file_name(f) for f in workspace_files[:_MAX_FILES_LISTED]]
     more = len(workspace_files) - len(files)
     files_text = "Workspace files:\n" + ("\n".join(files) if files else "(empty)")
     if more > 0:
         files_text += f"\n... and {more} more"
-    from aicorp.security.untrusted import UNTRUSTED_RULE  # V5 (S2 writes the rule)
-
     if UNTRUSTED_RULE:
         lines.append(UNTRUSTED_RULE)
     return [SystemMessage(content="\n".join(lines)), HumanMessage(content=f"{inbox_text}\n\n{files_text}")]

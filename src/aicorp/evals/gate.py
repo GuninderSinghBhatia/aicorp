@@ -132,7 +132,8 @@ def resolve_thresholds(baseline: dict[str, Any],
 
 
 def check(results: Sequence[EvalResult], baseline: dict[str, Any],
-          thresholds: Mapping[str, float | None] | None = None) -> GateReport:
+          thresholds: Mapping[str, float | None] | None = None, *,
+          require_all: bool = False) -> GateReport:
     """Compare `results` (one eval run) with `baseline`; see the module doc for the rules."""
     if not results:
         raise GateError("no eval results to check")
@@ -152,6 +153,10 @@ def check(results: Sequence[EvalResult], baseline: dict[str, Any],
         current = summarize(list(results))
         base = {k: float(baseline[k]) for k in ("pass_rate", "mean_usd", "mean_tokens")}
     failures = []
+    if require_all and per:
+        missing = sorted(set(per) - set(by_task))
+        if missing:  # e.g. a newly failing task deleted to get past the gate
+            failures.append(f"baseline task(s) missing from this run: {', '.join(missing)}")
     if current["pass_rate"] < base["pass_rate"] - t["max_pass_rate_drop"] - _EPS:
         failures.append(f"pass rate dropped: {current['pass_rate']:.3f} < "
                         f"{base['pass_rate']:.3f} - {t['max_pass_rate_drop']:.3f}")
@@ -209,6 +214,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--write-baseline", action="store_true",
                     help="write the current results as the baseline instead of checking")
     ap.add_argument("--note", default="", help="note stored with --write-baseline")
+    ap.add_argument("--require-all", action="store_true",
+                    help="fail when a baseline task is missing from the run (CI full runs)")
     args = ap.parse_args(argv)
     overrides: dict[str, float | None] = {"max_pass_rate_drop": args.max_pass_rate_drop,
                                           "max_cost_increase": args.max_cost_increase,
@@ -229,7 +236,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"{doc['pass_rate']:.3f}, mean $ {doc['mean_usd']:.6f}, "
                   f"mean tokens {doc['mean_tokens']:.1f}")
             return EXIT_PASS
-        report = check(results, load_baseline(Path(args.baseline)), overrides)
+        report = check(results, load_baseline(Path(args.baseline)), overrides,
+                       require_all=args.require_all)
     except (GateError, OSError, ValueError) as e:
         print(f"eval gate: error: {e}", file=sys.stderr)
         return EXIT_USAGE

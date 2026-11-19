@@ -8,8 +8,9 @@ Built in Python on [LangGraph](https://github.com/langchain-ai/langgraph), with 
 event-first core: every action is an immutable event on one log, and everything else
 (budgets, the kill switch, the tester, later the UI and replay) reads from it.
 
-> **Status: V2 (living org) released; V3 (meetings, stricter tester, second domain, Docker
-> sandbox) in progress.** See [CHANGELOG.md](CHANGELOG.md).
+> **Status: V5 (production grade: Postgres, security, observability, caching, reliability,
+> 33 golden evals with a CI regression gate) released; V6 (scale and polish) next.**
+> See [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -76,15 +77,23 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget
 | `aicorp approve <run_id> [--reject]` | Approve or reject a proposed org chart (resumes from the checkpoint) |
 | `aicorp kill <run_id>` | Stop a live run, from any terminal |
 | `aicorp say <run_id> "<words>" \| --skip [--skip-meetings]` | Speak (or skip) in the meeting a run is waiting on |
-| `aicorp serve [--fake] [--demo todo\|shortener\|content] [--port 8765]` | Office UI and API on 127.0.0.1 (no auth until V5): live office, org chart, costs, approvals, meetings with push-to-talk voice, kill button, replay |
+| `aicorp serve [--fake] [--demo todo\|shortener\|content] [--port 8765]` | Pixel-art office UI and API: live office, org chart, costs, approvals, meetings with push-to-talk voice, kill button, replay; metrics dashboard at `/dashboard/`. Off-loopback binds need `AICORP_API_TOKEN` (open `/?token=<t>` once) |
 | `aicorp replay <run_id> [--at SEQ] [--json] [--step]` | The company as it was at any event, rebuilt from the log with no LLM call |
 | `aicorp events <run_id> [--follow] [--json]` | Print the run's event log |
 | `aicorp org <run_id>` | Org tree with budgets, status and spend |
 | `aicorp save-template <run_id> <name> [--force]` / `aicorp templates` | Save and list company templates; start from one with `run --template <name>` |
 | `aicorp eval [--fake] [--task NAME]` / `aicorp eval-results` | Run the golden eval tasks and show stored results |
+| `python -m aicorp.evals.gate [--write-baseline]` | Regression gate: exit 1 if pass rate drops or cost/tokens rise past the thresholds in `evals/baseline.json` |
+| `aicorp resume <run_id> [--fake]` | Continue a run from its checkpoint after a crash or restart |
+| `aicorp metrics [run_id] [--json]` | Tokens, dollars, calls, retries, hires and alerts, folded from the event log |
+| `aicorp audit <run_id>` | Verify the run's hash-chained event log (exit 1 if tampered) |
 
 Environment: `AICORP_HOME` (data dir, default `./.aicorp`), `AICORP_BUDGET_USD`,
 `AICORP_MODEL_STRONG`, `AICORP_MODEL_CHEAP`, `AICORP_PRICES` (JSON price table override).
+V5: `AICORP_DATABASE_URL` (Postgres for the store and checkpointer), `AICORP_API_TOKEN`,
+`AICORP_MODEL_FALLBACK`, `AICORP_LLM_CACHE` (tests/evals only), `AICORP_OTEL_EXPORTER`
+(none|console|otlp), `AICORP_SPEND_ALERT_FRACTION`, `AICORP_SANDBOX_SECCOMP`,
+`AICORP_SANDBOX_RUNTIME` (e.g. runsc).
 
 ## Repository layout
 

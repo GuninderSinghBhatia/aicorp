@@ -74,3 +74,10 @@ def test_committed_baseline_is_valid() -> None:
     path = Path(__file__).resolve().parents[1] / "evals" / "baseline.json"
     data = gate.load_baseline(path)
     assert len(data["per_task"]) >= 30
+
+
+def test_require_all_blocks_a_deleted_task(baseline: dict) -> None:
+    fewer = _results()[1:]  # t0 removed from the task set
+    assert gate.check(fewer, baseline).ok  # subset smoke runs stay allowed
+    rep = gate.check(fewer, baseline, require_all=True)
+    assert not rep.ok and any("missing" in f for f in rep.failures)

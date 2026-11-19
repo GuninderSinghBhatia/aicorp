@@ -48,15 +48,34 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     killswitch = DbKillSwitch(store)
     ledger = BudgetLedger(store, settings)
     gate = GovernanceGate(store, ledger, killswitch)
+    client = llm or make_llm(settings)
+    _wire_fallback_gate(client, gate, settings)
     return Services(
         settings=settings,
         store=store,
         ledger=ledger,
         gate=gate,
         killswitch=killswitch,
-        llm=llm or make_llm(settings),
+        llm=client,
         tools=build_registry(),
         workspaces=WorkspaceManager(settings),
         hiring=HiringManager(store, ledger, settings),
         sandboxes=SandboxManager(settings, store),
     )
+
+
+def _wire_fallback_gate(client: object, gate: object, settings: Settings) -> None:
+    """Give a FallbackLLM anywhere in the client chain (e.g. under the response cache) the
+    governance gate, so the fallback attempt is checked like any other LLM call, and make
+    settings.fallback_model name its model, so governed_call reserves for it."""
+    from aicorp.runtime.llm import FallbackLLM
+
+    seen = 0
+    while client is not None and seen < 5:
+        if isinstance(client, FallbackLLM) and client.before_fallback is None:
+            client.before_fallback = gate.check  # type: ignore[attr-defined]
+        if isinstance(client, FallbackLLM) and not settings.fallback_model:
+            settings.fallback_model = client.fallback_model
+        client = getattr(client, "inner", None) or getattr(client, "primary", None)
+        seen += 1
+

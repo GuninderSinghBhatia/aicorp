@@ -135,3 +135,20 @@ builder's calls: choices the docs left open.
 - builder's call: `runtime.run_ops.end_run` calls `observability.tracing.on_run_end` (accepted CR), and `Settings.from_env` reads `AICORP_OTEL_EXPORTER` and `AICORP_SPEND_ALERT_FRACTION`. The OTLP exporter stays an optional manual install.
 - builder's call: the CI eval gate compares a fake-LLM eval run against `evals/baseline.json` (33 tasks, written from a fake run). Rewrite it with `python -m aicorp.evals.gate --write-baseline` after an intended change in cost.
 
+
+## V5, Phase 4 (review fixes)
+
+- builder's call: `governed_call` reserves the worst case at the dearer of the agent's model and `settings.fallback_model`, and `FallbackLLM` runs the governance gate before the fallback attempt (wired by `build_services`). A pricier fallback can no longer overshoot the cap, and a kill between the two attempts stops the fallback.
+- builder's call: runs started from the CLI or `aicorp serve` default to `AICORP_SANDBOX=auto` (Docker when the daemon answers). A run that falls back to the subprocess sandbox records `isolated: false` on `sandbox.started` and prints one warning that agent code runs on the host. The `Settings()` default stays `subprocess` for unit tests; CI pins it.
+- builder's call: memo bodies that match the injection heuristics are wrapped as untrusted data and raise `security.flagged` (tool "memo"); benign memos stay plain, because memos are how agents assign work. Workspace file names shown to agents are neutralised.
+- builder's call: untrusted-data block ids are a content hash, not random, so the LLM response cache can hit on repeated requests. Spoofing is stopped by neutralising look-alike delimiters.
+- builder's call: `python -m aicorp.evals.gate --require-all` (used in CI) fails when a baseline task is missing from the run; subset smoke runs without the flag stay allowed.
+- builder's call: a minimal committed ruff config (`E9`, `F`; F811 off in tests for pytest fixture imports) is the CI lint gate.
+
+### Known V5 risks (from the review, not fixed)
+- Subprocess mode is still not a security boundary; only Docker isolates agent code.
+- The hash chain is unkeyed and its head is not anchored outside the store: anyone with write access to the database can rebuild the chain or truncate a run's tail without `aicorp audit` noticing.
+- `aicorp resume` has no single-driver lock: resuming a run whose original process is still alive can double-reserve budget.
+- A timed-out LLM request keeps running on a daemon thread; the provider may bill attempts the ledger does not record.
+- Fake-LLM usage is constant per call, so the CI cost gate measures call counts, not prompt size. No type-check step and no Postgres service in CI yet (the Postgres parity tests skip).
+- High-risk tool approvals come from config (`approved_risks` / env), not an interactive owner prompt.

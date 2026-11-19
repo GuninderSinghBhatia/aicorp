@@ -38,6 +38,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -156,7 +157,10 @@ class SandboxManager:
                     sb = SubprocessSandbox(workspace_root)
                 _log.info("sandbox.created run=%s kind=%s", run_id, sb.kind)
                 if sb.kind == "subprocess":
-                    self._emit(run_id, "sandbox.started", {"kind": "subprocess"})
+                    self._emit(run_id, "sandbox.started",
+                               {"kind": "subprocess", "isolated": False,
+                                "warning": HOST_SANDBOX_WARNING})
+                    _warn_host_sandbox_once()
                 self._by_run[run_id] = sb
             return sb
 
@@ -179,6 +183,24 @@ def sandbox_for(services: object, run_id: str) -> Sandbox:
     ws = services.workspaces.get(run_id)  # type: ignore[attr-defined]
     mgr = getattr(services, "sandboxes", None)
     return mgr.for_run(run_id, ws.root) if mgr is not None else SubprocessSandbox(ws.root)
+
+
+HOST_SANDBOX_WARNING = (
+    "agent code runs on the host (subprocess sandbox, no Docker): it can read your files "
+    "and reach the network. Use Docker (AICORP_SANDBOX=docker) for real-model runs.")
+_host_warned = False
+
+
+def _warn_host_sandbox_once() -> None:
+    global _host_warned
+    if _host_warned:
+        return
+    _host_warned = True
+    _log.warning(HOST_SANDBOX_WARNING)
+    try:
+        print(f"WARNING: {HOST_SANDBOX_WARNING}", file=sys.stderr)
+    except Exception:  # noqa: BLE001 - a closed stderr must not break a run
+        pass
 
 
 def docker_available(timeout_s: float = 5.0) -> bool:

@@ -50,3 +50,11 @@ dev = [
     "pip-audit>=2.10.1",
     "pytest>=9.2.0",
 ]
+
+[tool.ruff.lint]
+# CI lint gate: syntax errors and pyflakes. Pytest fixtures imported into test modules
+# read as redefinitions (F811), so that rule is off for tests.
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["F811"]

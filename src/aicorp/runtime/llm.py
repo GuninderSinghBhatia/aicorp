@@ -80,7 +80,15 @@ def _governed_call(
 ) -> LLMResponse:
     services.gate.check(agent)
     estimate = estimate_usage(messages, tools, services.settings.max_tokens_per_call)
-    reservation = _reserve(services, agent, services.ledger.cost_of(agent.model, estimate))
+    # Reserve for the dearest model this call may be answered by: a fallback model
+    # (settings.fallback_model) is priced in too, so a pricier fallback cannot overshoot
+    # the agent budget or the company cap.
+    models = [agent.model]
+    fallback = getattr(services.settings, "fallback_model", None)
+    if fallback and fallback != agent.model:
+        models.append(fallback)
+    worst = max(services.ledger.cost_of(m, estimate) for m in models)
+    reservation = _reserve(services, agent, worst)
     try:
         try:
             resp = services.llm.call(agent, messages, tools)
@@ -448,9 +456,13 @@ class FallbackLLM:
     so governed_call prices it at the fallback's rate and emits llm.fallback.
     When both fail the PRIMARY error is raised (the fallback's is chained as context)."""
 
-    def __init__(self, primary: LLMClient, fallback_model: str) -> None:
+    def __init__(self, primary: LLMClient, fallback_model: str,
+                 before_fallback: Callable[[AgentSpec], None] | None = None) -> None:
         self.primary = primary
         self.fallback_model = fallback_model
+        # build_services sets this to the governance gate, so a kill (or an exhausted
+        # budget) between the failed primary and the fallback stops the fallback call.
+        self.before_fallback = before_fallback
 
     def call(
         self,
@@ -465,6 +477,8 @@ class FallbackLLM:
                 raise
             _log.warning("model %s failed (%s); falling back to %s", agent.model,
                          type(primary_exc).__name__, self.fallback_model)
+            if self.before_fallback is not None:
+                self.before_fallback(agent)  # raises Halted / TurnAborted
             substitute = agent.model_copy(update={"model": self.fallback_model})
             try:
                 resp = self.primary.call(substitute, messages, tools)

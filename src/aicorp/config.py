@@ -155,8 +155,9 @@ class Settings(BaseModel):
             s.role_models["tester"] = strong
         if cheap := os.environ.get("AICORP_MODEL_CHEAP"):
             s.role_models["default"] = cheap
-        if sb := os.environ.get("AICORP_SANDBOX"):
-            s.sandbox = sb
+        # Runs from the CLI / serve isolate agent code in Docker when it is available
+        # ("auto"); the dataclass default stays "subprocess" for unit tests.
+        s.sandbox = os.environ.get("AICORP_SANDBOX") or "auto"
         if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
             s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
         if url := os.environ.get("AICORP_DATABASE_URL"):

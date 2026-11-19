@@ -63,6 +63,9 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
     inbox = store.unread_memos(agent.id)
     for memo in inbox:
         store.mark_read(memo.id, reader_id=agent.id)
+    from aicorp.security.untrusted import flag_memos
+
+    flag_memos(services, run_id, agent, inbox)  # V5: second-order injection via memos
     run = store.get_run(run_id)
     workspace = services.workspaces.get(run_id)
     messages: list[BaseMessage] = list(
