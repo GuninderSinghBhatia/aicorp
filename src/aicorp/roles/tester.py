@@ -730,13 +730,18 @@ def _run_rubric(services: Services, run_id: str, tester: AgentSpec, proposal: Or
 # ---- run_tester -----------------------------------------------------------------------------
 
 
-def _with_head(services: Services, run_id: str, verdict: Verdict) -> Verdict:
-    """V7: record the workspace HEAD commit and branch so a merge matches what was approved."""
+def _head_info(services: Services, run_id: str) -> dict[str, Any]:
+    """V7: workspace HEAD commit, branch and the git TREE hash of the work tree (uncommitted
+    files included), taken before the checks run: the merge gate binds a verdict to content."""
     try:
         ws = services.workspaces.get(run_id)
-        return verdict.model_copy(update={"commit": ws.head_sha(), "branch": ws.current_branch()})
-    except Exception:  # noqa: BLE001 - never lose a verdict over this
-        return verdict
+        return {"commit": ws.head_sha(), "branch": ws.current_branch(), "tree": ws.tree_sha()}
+    except Exception:  # noqa: BLE001 - never lose a verdict over this (no tree = no merge)
+        return {}
+
+
+def _with_head(verdict: Verdict, info: dict[str, Any]) -> Verdict:
+    return verdict.model_copy(update=info) if info else verdict
 
 
 def run_tester(services: Services, run_id: str) -> Verdict:
@@ -783,13 +788,14 @@ def run_tester(services: Services, run_id: str) -> Verdict:
     if mgr is not None and callable(getattr(mgr, "close", None)):
         mgr.close(run_id)
 
+    head_info = _head_info(services, run_id)  # V7: before any check touches the tree
     if rubric:
         verdict = _run_rubric(services, run_id, tester, proposal, attempt)
         isolated = False
     else:
         verdict = _run_code(services, run_id, tester, proposal, attempt)
         isolated = _hidden_isolated(services, run_id)
-    verdict = _with_head(services, run_id, verdict)  # V7: the commit this verdict is about
+    verdict = _with_head(verdict, head_info)  # V7: the content this verdict is about
     # Extra keys beside the frozen Verdict fields (readers use Verdict.model_validate,
     # which ignores them): the frozen domain and whether the hidden tests were isolated.
     store.events.emit(run_id, EventType.TEST_VERDICT, tester.id, payload={
