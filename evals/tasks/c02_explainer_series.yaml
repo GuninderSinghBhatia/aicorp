@@ -1,0 +1,100 @@
+name: c02_explainer_series
+kind: content
+difficulty: medium
+prompt: |
+  Write a three-part short-video explainer series for a football-analytics channel, one
+  markdown file each: `scripts/01.md` (expected goals, xG), `scripts/02.md` (PPDA and
+  pressing) and `scripts/03.md` (progressive passes). Every script has a title line
+  starting with "# ", a line starting with "**Hook (0-3s):**", a timing table whose rows
+  start with "| <start>-<end>s |", and a closing line starting with "**CTA:**". Each
+  script is 60 to 220 words and explains its one stat in plain words (say what it
+  "means"). Also write `series.md`: the series title, one line per episode naming its
+  file and its stat, and the posting order.
+budget_usd: 1.5
+rubric:
+  - item: "Each script has a title, a 3-second hook and a call to action."
+    checks:
+      - file: scripts/01.md
+        regex: '^# .+[\s\S]*^\*\*Hook \(0-3s\):\*\* .+[\s\S]*^\*\*CTA:\*\* .+'
+      - file: scripts/02.md
+        regex: '^# .+[\s\S]*^\*\*Hook \(0-3s\):\*\* .+[\s\S]*^\*\*CTA:\*\* .+'
+      - file: scripts/03.md
+        regex: '^# .+[\s\S]*^\*\*Hook \(0-3s\):\*\* .+[\s\S]*^\*\*CTA:\*\* .+'
+  - item: "Each script explains its one stat in plain words."
+    checks:
+      - file: scripts/01.md
+        contains: ["xG", "means"]
+      - file: scripts/02.md
+        contains: ["PPDA", "means"]
+      - file: scripts/03.md
+        contains: ["progressive pass", "means"]
+  - item: "Each script has timings and fits a short video (60-220 words)."
+    checks:
+      - file: scripts/01.md
+        regex: '^\| \d+-\d+s \|'
+        min_words: 60
+        max_words: 220
+      - file: scripts/02.md
+        regex: '^\| \d+-\d+s \|'
+        min_words: 60
+        max_words: 220
+      - file: scripts/03.md
+        regex: '^\| \d+-\d+s \|'
+        min_words: 60
+        max_words: 220
+  - item: "The series overview names every episode, its stat and the posting order."
+    checks:
+      - file: series.md
+        contains: ["scripts/01.md", "scripts/02.md", "scripts/03.md", "xG", "PPDA",
+                   "progressive", "order"]
+fake_script:
+  summary: Three explainer scripts (xG, PPDA, progressive passes) and a series overview.
+  files:
+    scripts/01.md: |
+      # Episode 1: What xG really means
+
+      **Hook (0-3s):** This shot had a 3% chance. He scored it anyway.
+
+      | Time | Line |
+      |---|---|
+      | 0-3s | This shot had a 3% chance. He scored it anyway. |
+      | 3-15s | That number is expected goals, xG. It means how often a shot from that spot, at that angle, goes in. |
+      | 15-30s | Add up a team's xG and you see who made the better chances, not just who got lucky on the day. |
+      | 30-40s | Over a season, teams drift back toward their xG, so hot finishing streaks rarely last. |
+
+      **CTA:** Follow for one stat a week that changes how you watch football.
+    scripts/02.md: |
+      # Episode 2: PPDA, the pressing number
+
+      **Hook (0-3s):** Eight passes. That is all this team lets you make.
+
+      | Time | Line |
+      |---|---|
+      | 0-3s | Eight passes. That is all this team lets you make. |
+      | 3-18s | PPDA counts the opponent's passes per defensive action. A low PPDA means a hungry, intense press. |
+      | 18-35s | Teams with a low PPDA win the ball closer to goal, so their shots come from better spots. |
+      | 35-50s | The cost is legs: watch how PPDA climbs after the 70th minute as players tire. |
+
+      **CTA:** Comment your team and we will check their press next week.
+    scripts/03.md: |
+      # Episode 3: The pass that never shows up on the stat sheet
+
+      **Hook (0-3s):** Zero assists. Still the most dangerous passer on the pitch.
+
+      | Time | Line |
+      |---|---|
+      | 0-3s | Zero assists. Still the most dangerous passer on the pitch. |
+      | 3-20s | A progressive pass moves the ball at least ten metres towards goal. It means a line of defenders is gone. |
+      | 20-38s | Assists need a finish; progressive passes show who creates the chance before the chance. |
+      | 38-48s | Next match, watch the midfielder who keeps turning sideways play into forward play. |
+
+      **CTA:** Save this and test it on your next match.
+    series.md: |
+      # Numbers Behind the Game: a three-part explainer series
+
+      - Episode 1, `scripts/01.md`: xG, expected goals.
+      - Episode 2, `scripts/02.md`: PPDA and pressing.
+      - Episode 3, `scripts/03.md`: progressive passes.
+
+      Posting order: episode 1 on Tuesday, episode 2 on Thursday, episode 3 on Saturday,
+      so each stat builds on the one before it.

@@ -1,4 +1,5 @@
 name: 01_fizzbuzz
+difficulty: easy
 prompt: |
   Build a Python module `fizzbuzz.py` (standard library only) with two functions:
   - `fizzbuzz(n: int) -> str` returns "FizzBuzz" when n is divisible by 15, "Fizz" when

@@ -1,0 +1,46 @@
+name: c01_match_preview
+kind: content
+difficulty: easy
+prompt: |
+  Write `preview.md`: a short-video script previewing a football match between Riverside
+  FC and Northgate United for a football-analytics channel. It must have a title line
+  starting with "# ", a line starting with "**Hook (0-3s):**" that grabs attention in the
+  first 3 seconds, at least two numbers-based talking points that mention expected goals
+  (xG) and pressing, a closing line starting with "**CTA:**" (call to action), and run
+  80 to 250 words in total.
+budget_usd: 1.0
+rubric:
+  - item: "Has a title and a hook for the first 3 seconds."
+    checks:
+      - file: preview.md
+        regex: '^# .+\n(.*\n)*\*\*Hook \(0-3s\):\*\* .+'
+  - item: "Uses data: talks about xG and pressing with numbers."
+    checks:
+      - file: preview.md
+        contains: ["xG", "press"]
+        regex: '\d+(\.\d+)?\s*(xG|%)'
+  - item: "Ends with a call to action."
+    checks:
+      - file: preview.md
+        regex: '^\*\*CTA:\*\* .+'
+  - item: "Fits a short video: 80 to 250 words."
+    checks:
+      - file: preview.md
+        min_words: 80
+        max_words: 250
+fake_script:
+  summary: preview.md is a 45-second match preview script with hook, xG and pressing data, CTA.
+  files:
+    preview.md: |
+      # Riverside FC vs Northgate United: the numbers before kickoff
+
+      **Hook (0-3s):** One team creates chances. The other lets you have none.
+
+      | Time | Line |
+      |---|---|
+      | 3-15s | Riverside average 1.9 xG per game at home, the best attack in the league. |
+      | 15-28s | Northgate press higher than anyone: they allow just 8.4 passes per defensive action. |
+      | 28-40s | When Riverside face a high press, their xG drops by 35% because the ball never reaches the box. |
+      | 40-45s | So the question is simple: can Riverside play through the press, or will Northgate win it high? |
+
+      **CTA:** Drop your score prediction in the comments and follow for the post-match numbers.

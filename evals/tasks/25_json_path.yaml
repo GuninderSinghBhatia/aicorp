@@ -1,0 +1,202 @@
+name: 25_json_path
+difficulty: hard
+prompt: |
+  Build a Python module `jpath.py` (standard library only) for paths into JSON-like data
+  (nested dicts and lists).
+  Path syntax: dot-separated keys with optional list indexes, e.g. `users[0].name`,
+  `a.b[2][-1]`, `[1].x`. Keys are runs of letters, digits, `_` or `-`. An index is an
+  integer in brackets (negative counts from the end) or `[*]` (every element). The empty
+  path "" means the whole document. A syntactically invalid path (e.g. `a..b`, `a[x]`,
+  `a[`, `.a`, `a.`) raises ValueError.
+  - `get(data, path, default=None)`: the value at path, or `default` when any step is
+    missing (absent key, index out of range, or indexing the wrong type). With `[*]` the
+    result is a list with the rest of the path applied to every element, skipping elements
+    where it is missing.
+  - `set_path(data, path, value) -> None`: set the value in place, creating missing dicts
+    for missing KEYS along the way. A missing or out-of-range list index raises IndexError;
+    `[*]` is not allowed in set_path (ValueError); "" raises ValueError.
+  - `flatten(data) -> dict[str, object]`: every leaf (non-dict, non-list value, plus empty
+    dicts and lists) mapped by its canonical path (`a.b[0].c`; a top-level list gives
+    `[0]...`), so that get(data, p) == v for every (p, v).
+  Include pytest tests in `test_jpath.py`.
+budget_usd: 2.0
+hidden_tests:
+  test_hidden_jpath.py: |
+    import copy
+
+    import pytest
+
+    from jpath import flatten, get, set_path
+
+    DOC = {
+        "users": [
+            {"name": "ann", "tags": ["a", "b"], "meta": {"age": 31}},
+            {"name": "bob", "tags": [], "meta": {}},
+        ],
+        "count": 2,
+        "my-key": {"x_1": None},
+    }
+
+
+    def test_get_basic():
+        assert get(DOC, "users[0].name") == "ann"
+        assert get(DOC, "users[-1].name") == "bob"
+        assert get(DOC, "users[0].tags[1]") == "b"
+        assert get(DOC, "my-key.x_1", "dflt") is None  # present but None
+        assert get(DOC, "") is DOC
+        assert get([[1, 2], [3]], "[1][0]") == 3
+
+
+    def test_get_missing_returns_default():
+        assert get(DOC, "users[5].name") is None
+        assert get(DOC, "users[0].nope", 0) == 0
+        assert get(DOC, "count.x", "d") == "d"
+        assert get(DOC, "count[0]", "d") == "d"
+        assert get(DOC, "users.name", "d") == "d"
+
+
+    def test_get_wildcard():
+        assert get(DOC, "users[*].name") == ["ann", "bob"]
+        assert get(DOC, "users[*].meta.age") == [31]
+        assert get(DOC, "users[*].tags[*]") == [["a", "b"], []]
+
+
+    @pytest.mark.parametrize("bad", ["a..b", "a[x]", "a[", ".a", "a.", "a[1", "a]"])
+    def test_invalid_paths(bad):
+        with pytest.raises(ValueError):
+            get(DOC, bad)
+
+
+    def test_set_path():
+        doc = copy.deepcopy(DOC)
+        set_path(doc, "users[1].meta.age", 40)
+        assert doc["users"][1]["meta"] == {"age": 40}
+        set_path(doc, "new.deep.key", [1])
+        assert doc["new"] == {"deep": {"key": [1]}}
+        set_path(doc, "users[0].tags[-1]", "z")
+        assert doc["users"][0]["tags"] == ["a", "z"]
+        with pytest.raises(IndexError):
+            set_path(doc, "users[7].name", "x")
+        with pytest.raises(ValueError):
+            set_path(doc, "users[*].name", "x")
+        with pytest.raises(ValueError):
+            set_path(doc, "", 1)
+
+
+    def test_flatten_roundtrip():
+        flat = flatten(DOC)
+        assert flat["users[0].tags[1]"] == "b"
+        assert flat["users[1].tags"] == []
+        assert flat["users[1].meta"] == {}
+        assert flat["count"] == 2
+        assert "users" not in flat and "users[0]" not in flat
+        for p, v in flat.items():
+            assert get(DOC, p, object()) == v
+        assert flatten([1, {"a": 2}]) == {"[0]": 1, "[1].a": 2}
+fake_script:
+  summary: jpath.py implements get/set_path/flatten with wildcards; tests pass.
+  files:
+    jpath.py: |
+      """Paths into JSON-like data."""
+
+      import re
+
+      _KEY = r"[A-Za-z0-9_-]+"
+      _INDEX = r"\[(?:-?\d+|\*)\]"
+      _SEGMENT = re.compile(rf"^(?:{_KEY})?(?:{_INDEX})*$")
+      _PARTS = re.compile(rf"({_KEY})|\[(-?\d+|\*)\]")
+      _MISSING = object()
+      _STAR = "*"
+
+
+      def _steps(path: str) -> list:
+          if path == "":
+              return []
+          steps: list = []
+          for seg in path.split("."):
+              if not seg or not _SEGMENT.match(seg):
+                  raise ValueError(f"invalid path: {path!r}")
+              for key, idx in _PARTS.findall(seg):
+                  if key:
+                      steps.append(key)
+                  else:
+                      steps.append(_STAR if idx == "*" else int(idx))
+          return steps
+
+
+      def _walk(node, steps):
+          for i, step in enumerate(steps):
+              if step is _STAR:
+                  if not isinstance(node, list):
+                      return _MISSING
+                  out = []
+                  for el in node:
+                      v = _walk(el, steps[i + 1:])
+                      if v is not _MISSING:
+                          out.append(v)
+                  return out
+              if isinstance(step, int):
+                  if not isinstance(node, list) or not -len(node) <= step < len(node):
+                      return _MISSING
+                  node = node[step]
+              else:
+                  if not isinstance(node, dict) or step not in node:
+                      return _MISSING
+                  node = node[step]
+          return node
+
+
+      def get(data, path, default=None):
+          v = _walk(data, _steps(path))
+          return default if v is _MISSING else v
+
+
+      def set_path(data, path, value) -> None:
+          steps = _steps(path)
+          if not steps or _STAR in steps:
+              raise ValueError(f"cannot set path {path!r}")
+          node = data
+          for i, step in enumerate(steps):
+              last = i == len(steps) - 1
+              if isinstance(step, int):
+                  if not isinstance(node, list) or not -len(node) <= step < len(node):
+                      raise IndexError(f"index {step} out of range in {path!r}")
+                  if last:
+                      node[step] = value
+                  else:
+                      node = node[step]
+              else:
+                  if not isinstance(node, dict):
+                      raise ValueError(f"not a dict at {step!r} in {path!r}")
+                  if last:
+                      node[step] = value
+                  else:
+                      if step not in node:
+                          node[step] = {}
+                      node = node[step]
+
+
+      def flatten(data) -> dict:
+          out: dict = {}
+
+          def walk(node, prefix: str) -> None:
+              if isinstance(node, dict) and node:
+                  for k, v in node.items():
+                      walk(v, f"{prefix}.{k}" if prefix else k)
+              elif isinstance(node, list) and node:
+                  for i, v in enumerate(node):
+                      walk(v, f"{prefix}[{i}]")
+              else:
+                  out[prefix] = node
+
+          walk(data, "")
+          return out
+    test_jpath.py: |
+      from jpath import flatten, get, set_path
+
+
+      def test_roundtrip():
+          d = {"a": [{"b": 1}]}
+          assert get(d, "a[0].b") == 1
+          set_path(d, "a[0].c", 2)
+          assert flatten(d) == {"a[0].b": 1, "a[0].c": 2}

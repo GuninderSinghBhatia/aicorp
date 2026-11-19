@@ -1,0 +1,151 @@
+name: 24_meeting_rooms
+difficulty: medium
+prompt: |
+  Build a Python module `rooms.py` (standard library only). A meeting is a tuple
+  (start, end) of "HH:MM" strings on one day, start < end (else ValueError; malformed
+  times or hours/minutes out of range also raise ValueError). A meeting that ends at
+  10:00 does NOT overlap one that starts at 10:00.
+  - `can_attend_all(meetings) -> bool`: no two meetings overlap.
+  - `min_rooms(meetings) -> int`: the minimum number of rooms so that no room hosts
+    overlapping meetings (0 for no meetings).
+  - `assign_rooms(meetings) -> list[int]`: a room number (starting at 0) for each meeting,
+    in input order, using exactly min_rooms(meetings) rooms. Process meetings by start
+    time (ties: by end time, then input order) and give each the LOWEST-numbered room
+    that is free at its start.
+  - `free_slots(meetings, day_start="09:00", day_end="17:00") -> list[tuple[str, str]]`:
+    the gaps inside [day_start, day_end] when no meeting is running, sorted.
+  Include pytest tests in `test_rooms.py`.
+budget_usd: 1.2
+hidden_tests:
+  test_hidden_rooms.py: |
+    import pytest
+
+    from rooms import assign_rooms, can_attend_all, free_slots, min_rooms
+
+    M = [("09:00", "10:00"), ("09:30", "11:00"), ("10:00", "10:30"), ("11:00", "12:00")]
+
+
+    def test_can_attend_all():
+        assert can_attend_all([("09:00", "10:00"), ("10:00", "11:00")])
+        assert not can_attend_all(M)
+        assert can_attend_all([])
+
+
+    def test_min_rooms():
+        assert min_rooms(M) == 2
+        assert min_rooms([]) == 0
+        assert min_rooms([("08:00", "18:00")] * 3) == 3
+        assert min_rooms([("09:00", "09:30"), ("09:30", "10:00"), ("09:15", "09:45")]) == 2
+
+
+    def test_assign_rooms_lowest_free():
+        assert assign_rooms(M) == [0, 1, 0, 0]
+        rooms = assign_rooms([("10:00", "11:00"), ("09:00", "10:30"), ("10:30", "12:00")])
+        assert rooms == [1, 0, 0]
+
+
+    def test_assign_rooms_never_overlap():
+        meetings = [("09:00", "12:00"), ("09:10", "09:50"), ("09:50", "10:40"),
+                    ("10:00", "11:00"), ("10:40", "11:30"), ("11:00", "11:05")]
+        rooms = assign_rooms(meetings)
+        assert max(rooms) + 1 == min_rooms(meetings)
+        for r in set(rooms):
+            mine = [m for m, x in zip(meetings, rooms) if x == r]
+            assert can_attend_all(mine)
+
+
+    def test_free_slots():
+        assert free_slots(M) == [("12:00", "17:00")]
+        assert free_slots([("10:00", "11:00"), ("13:00", "14:00")]) == [
+            ("09:00", "10:00"), ("11:00", "13:00"), ("14:00", "17:00")]
+        assert free_slots([("08:00", "18:00")]) == []
+        assert free_slots([], "08:00", "08:30") == [("08:00", "08:30")]
+
+
+    @pytest.mark.parametrize("bad", [("10:00", "09:00"), ("10:00", "10:00"),
+                                     ("25:00", "26:00"), ("9am", "10:00"),
+                                     ("09:60", "10:00")])
+    def test_validation(bad):
+        with pytest.raises(ValueError):
+            min_rooms([bad])
+fake_script:
+  summary: rooms.py implements meeting overlap, room count, assignment and free slots.
+  files:
+    rooms.py: |
+      """Meeting room scheduling for one day."""
+
+      import heapq
+      import re
+
+      _TIME = re.compile(r"^(\d{2}):(\d{2})$")
+
+
+      def _minutes(t: str) -> int:
+          m = _TIME.match(t)
+          if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+              raise ValueError(f"bad time: {t!r}")
+          return int(m.group(1)) * 60 + int(m.group(2))
+
+
+      def _fmt(m: int) -> str:
+          return f"{m // 60:02d}:{m % 60:02d}"
+
+
+      def _parse(meetings) -> list[tuple[int, int]]:
+          out = []
+          for start, end in meetings:
+              s, e = _minutes(start), _minutes(end)
+              if s >= e:
+                  raise ValueError(f"start must be before end: {(start, end)!r}")
+              out.append((s, e))
+          return out
+
+
+      def can_attend_all(meetings) -> bool:
+          ms = sorted(_parse(meetings))
+          return all(a[1] <= b[0] for a, b in zip(ms, ms[1:]))
+
+
+      def assign_rooms(meetings) -> list[int]:
+          ms = _parse(meetings)
+          order = sorted(range(len(ms)), key=lambda i: (ms[i][0], ms[i][1], i))
+          busy: list[tuple[int, int]] = []  # (end, room)
+          free: list[int] = []
+          rooms = [0] * len(ms)
+          count = 0
+          for i in order:
+              start, end = ms[i]
+              while busy and busy[0][0] <= start:
+                  heapq.heappush(free, heapq.heappop(busy)[1])
+              if free:
+                  room = heapq.heappop(free)
+              else:
+                  room = count
+                  count += 1
+              rooms[i] = room
+              heapq.heappush(busy, (end, room))
+          return rooms
+
+
+      def min_rooms(meetings) -> int:
+          rooms = assign_rooms(meetings)
+          return max(rooms) + 1 if rooms else 0
+
+
+      def free_slots(meetings, day_start="09:00", day_end="17:00"):
+          lo, hi = _minutes(day_start), _minutes(day_end)
+          out = []
+          cursor = lo
+          for s, e in sorted(_parse(meetings)):
+              if s > cursor and cursor < hi:
+                  out.append((_fmt(cursor), _fmt(min(s, hi))))
+              cursor = max(cursor, e)
+          if cursor < hi:
+              out.append((_fmt(cursor), _fmt(hi)))
+          return out
+    test_rooms.py: |
+      from rooms import min_rooms
+
+
+      def test_min_rooms():
+          assert min_rooms([("09:00", "10:00"), ("09:30", "10:30")]) == 2

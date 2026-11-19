@@ -1,0 +1,86 @@
+name: c03_launch_campaign
+kind: content
+difficulty: hard
+prompt: |
+  Plan the launch week of a new football-analytics channel, as markdown files:
+  - `brief.md`: the channel's audience, tone and three content pillars, each pillar a
+    line starting with "- Pillar:".
+  - `scripts/launch.md`: the launch video script with a title line starting with "# ", a
+    line starting with "**Hook (0-3s):**", a timing table (rows start with
+    "| <start>-<end>s |") and a closing line starting with "**CTA:**"; 80 to 250 words.
+  - `schedule.md`: a markdown table with the header
+    "| Day | Platform | Time | Post | Caption | Hashtags |" and one row for each day
+    Monday to Sunday; every time has a time zone ("UK time"); every hashtag cell has at
+    least one "#".
+  - `metrics.md`: the success metrics for the week with a numeric target for each,
+    covering views, followers and average watch time (a line per metric starting with
+    "- " and containing a number).
+budget_usd: 2.0
+rubric:
+  - item: "The brief defines audience, tone and three content pillars."
+    checks:
+      - file: brief.md
+        contains: ["audience", "tone"]
+        regex: '^- Pillar:.+\n- Pillar:.+\n- Pillar:.+'
+  - item: "The launch script has a 3-second hook, timings and a call to action, 80-250 words."
+    checks:
+      - file: scripts/launch.md
+        regex: '^# .+[\s\S]*^\*\*Hook \(0-3s\):\*\* .+[\s\S]*^\| \d+-\d+s \|[\s\S]*^\*\*CTA:\*\* .+'
+        min_words: 80
+        max_words: 250
+  - item: "The schedule covers every day of the week with platform, time zone and hashtags."
+    checks:
+      - file: schedule.md
+        regex: '^\| Day \| Platform \| Time \| Post \| Caption \| Hashtags \|'
+        contains: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+                   "Sunday", "UK time", "#"]
+  - item: "Metrics have numeric targets for views, followers and watch time."
+    checks:
+      - file: metrics.md
+        regex: '^- .*views.*\d[\s\S]*^- .*followers.*\d[\s\S]*^- .*watch time.*\d'
+fake_script:
+  summary: Launch-week brief, launch script, seven-day schedule and metrics with targets.
+  files:
+    brief.md: |
+      # Channel brief
+
+      Audience: football fans aged 16-35 who are curious about data but do not want jargon.
+      Tone: quick, confident and friendly; every claim backed by one number.
+
+      Content pillars:
+      - Pillar: One stat explained in under a minute (xG, PPDA, progressive passes).
+      - Pillar: Match previews and reviews told through the numbers.
+      - Pillar: Myth-busting popular football opinions with data.
+    scripts/launch.md: |
+      # Welcome to Numbers Behind the Game
+
+      **Hook (0-3s):** Your favourite pundit is wrong, and we can prove it.
+
+      | Time | Line |
+      |---|---|
+      | 0-3s | Your favourite pundit is wrong, and we can prove it. |
+      | 3-15s | This channel turns football data into one clear idea a minute, no spreadsheets needed. |
+      | 15-30s | Every week: one stat explained, one match told through numbers and one myth busted. |
+      | 30-45s | First up on Tuesday: why expected goals says your striker is not actually in a slump. |
+      | 45-50s | Watch closely, then tell us which opinion we should test next. |
+
+      **CTA:** Follow now so you do not miss Tuesday's xG episode.
+    schedule.md: |
+      # Launch week schedule
+
+      | Day | Platform | Time | Post | Caption | Hashtags |
+      |---|---|---|---|---|---|
+      | Monday | TikTok, YouTube Shorts | 18:00 UK time | Launch video | Your pundit is wrong | #footballdata #launch |
+      | Tuesday | TikTok, Instagram Reels | 18:00 UK time | xG explained | The 3% goal | #xG #footballanalytics |
+      | Wednesday | Instagram | 12:00 UK time | Stat card carousel | Three numbers for the weekend | #football #stats |
+      | Thursday | TikTok, YouTube Shorts | 19:00 UK time | PPDA explained | Eight passes and it is gone | #pressing #tactics |
+      | Friday | YouTube Shorts | 17:00 UK time | Match preview | Can Riverside beat the press? | #matchpreview #xG |
+      | Saturday | TikTok | 10:00 UK time | Myth-buster | Is possession overrated? | #mythbusting #footballdata |
+      | Sunday | Instagram Reels | 20:00 UK time | Weekend review | The numbers behind the weekend | #review #footballanalytics |
+    metrics.md: |
+      # Launch week metrics
+
+      - Total views across platforms: 50,000
+      - New followers: 1,500
+      - Average watch time: 70% of video length
+      - Comments on the launch video: 200

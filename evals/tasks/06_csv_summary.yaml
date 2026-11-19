@@ -1,4 +1,5 @@
 name: 06_csv_summary
+difficulty: medium
 prompt: |
   Build a Python module `csvsummary.py` (standard library only) with
   `summarize(path: str) -> dict[str, dict[str, float]]`. It reads a UTF-8 CSV file whose

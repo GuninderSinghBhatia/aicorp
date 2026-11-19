@@ -1,4 +1,5 @@
 name: 04_todo_cli
+difficulty: medium
 prompt: |
   Build a command-line todo app as a Python module `todo.py` (standard library only).
   Todos are stored as a JSON list of {"id": int, "text": str, "done": bool} in the file

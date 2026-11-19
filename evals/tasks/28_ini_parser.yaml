@@ -1,0 +1,233 @@
+name: 28_ini_parser
+difficulty: hard
+prompt: |
+  Build a Python module `iniparse.py` (standard library only; do NOT use `configparser`).
+  - `parse(text: str) -> dict[str, dict[str, object]]`:
+    - Lines are stripped. Blank lines and lines starting with `;` or `#` are ignored.
+    - `[name]` starts a section (name stripped, case-sensitive). Keys before any section
+      go into the section "" (only present if it has keys). A repeated section header
+      continues that section.
+    - `key = value` or `key: value` (split at the FIRST `=` or `:`, whichever comes
+      first); key and value stripped; keys are lower-cased; a later duplicate key wins.
+    - Values: a value wrapped in double quotes is a string with the quotes removed and
+      `\"`, `\\` and `\n` unescaped, and no further conversion. Otherwise: an inline
+      comment starting with ` ;` or ` #` (space before it) is removed and the rest
+      stripped; then "true"/"yes"/"on" -> True, "false"/"no"/"off" -> False
+      (case-insensitive), an int literal -> int, a float literal -> float, else str.
+    - `${section.key}` inside an unquoted string value is replaced by that value's text
+      after parsing (str(value), True/False as "true"/"false"); references can chain. An
+      unknown reference or a reference cycle raises ValueError.
+    - Any other line (no `=`/`:`, an empty key, an unterminated `[`) raises ValueError
+      with the 1-based line number in the message as "line N".
+  - `dumps(data) -> str`: the inverse: write sections in order (section "" first, without
+    a header), so that parse(dumps(d)) == d for any data parse can return. Quote string
+    values when needed to round trip.
+  Include pytest tests in `test_iniparse.py`.
+budget_usd: 2.5
+hidden_tests:
+  test_hidden_iniparse.py: |
+    import pytest
+
+    from iniparse import dumps, parse
+
+    TEXT = '''
+    ; top comment
+    name = demo
+    [server]
+    Host = example.org   ; inline comment
+    port: 8080
+    ratio = 0.75
+    debug = Yes
+    url = http://${server.host}:${server.port}/x
+    motd = "  spaced ; not a comment \\"quoted\\" "
+    url2 = ${server.url}#frag
+    [paths]
+    root = /srv
+    # another comment
+    data = ${paths.root}/data
+    [server]
+    timeout = 30
+    port = 9090
+    '''
+
+
+    def test_parse_sections_and_types():
+        d = parse(TEXT)
+        assert d[""] == {"name": "demo"}
+        s = d["server"]
+        assert s["host"] == "example.org"
+        assert s["port"] == 9090 and isinstance(s["port"], int)
+        assert s["ratio"] == 0.75 and s["debug"] is True
+        assert s["timeout"] == 30
+        assert s["motd"] == '  spaced ; not a comment "quoted" '
+        assert list(d) == ["", "server", "paths"]
+
+
+    def test_interpolation_uses_final_values_and_chains():
+        d = parse(TEXT)
+        assert d["server"]["url"] == "http://example.org:9090/x"
+        assert d["server"]["url2"] == "http://example.org:9090/x#frag"
+        assert d["paths"]["data"] == "/srv/data"
+
+
+    def test_split_on_first_separator():
+        d = parse("[a]\nk = x:y\nt: a=b\n")
+        assert d == {"a": {"k": "x:y", "t": "a=b"}}
+
+
+    def test_booleans_and_numbers():
+        d = parse("[t]\na = off\nb = ON\nc = -12\nd = 1e3\ne = 12abc\nf = \n")
+        assert d["t"] == {"a": False, "b": True, "c": -12, "d": 1000.0, "e": "12abc",
+                          "f": ""}
+
+
+    @pytest.mark.parametrize("text,line", [
+        ("[a]\nnot a pair\n", 2),
+        ("[a\nk=v\n", 1),
+        ("[a]\n= v\n", 2),
+    ])
+    def test_errors_name_the_line(text, line):
+        with pytest.raises(ValueError, match=f"line {line}"):
+            parse(text)
+
+
+    def test_bad_references():
+        with pytest.raises(ValueError):
+            parse("[a]\nx = ${a.nope}\n")
+        with pytest.raises(ValueError):
+            parse("[a]\nx = ${a.y}\ny = ${a.x}\n")
+
+
+    def test_dumps_roundtrip():
+        data = {
+            "": {"top": 1},
+            "s": {"a": "plain", "b": True, "c": 2.5, "d": " padded ", "e": "true",
+                  "f": "x ; y", "g": "line1\nline2", "h": 'say "hi"', "i": "7", "j": "",
+                  "k": "back\\slash", "l": "${s.a}"},
+        }
+        assert parse(dumps(data)) == data
+        assert parse(dumps(parse(TEXT))) == parse(TEXT)
+fake_script:
+  summary: iniparse.py parses INI with types, interpolation and dumps round trip.
+  files:
+    iniparse.py: |
+      """INI parsing without configparser."""
+
+      import re
+
+      _REF = re.compile(r"\$\{([^}.]*)\.([^}]*)\}")
+      _INT = re.compile(r"^[+-]?\d+$")
+      _FLOAT = re.compile(r"^[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$")
+      _TRUE = {"true", "yes", "on"}
+      _FALSE = {"false", "no", "off"}
+
+
+      class _Raw(str):
+          """An unquoted string value that may hold ${...} references."""
+
+
+      def _unquote(v: str) -> str:
+          out, i = [], 0
+          while i < len(v):
+              c = v[i]
+              if c == "\\" and i + 1 < len(v):
+                  nxt = v[i + 1]
+                  out.append({"n": "\n", '"': '"', "\\": "\\"}.get(nxt, "\\" + nxt))
+                  i += 2
+              else:
+                  out.append(c)
+                  i += 1
+          return "".join(out)
+
+
+      def _value(raw: str):
+          if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+              return _unquote(raw[1:-1])
+          cut = re.search(r"\s[;#]", raw)
+          if cut:
+              raw = raw[:cut.start()]
+          raw = raw.strip()
+          low = raw.lower()
+          if low in _TRUE:
+              return True
+          if low in _FALSE:
+              return False
+          if _INT.match(raw):
+              return int(raw)
+          if _FLOAT.match(raw):
+              return float(raw)
+          return _Raw(raw)
+
+
+      def parse(text: str) -> dict:
+          data: dict[str, dict] = {}
+          section = ""
+          for n, line in enumerate(text.splitlines(), start=1):
+              line = line.strip()
+              if not line or line[0] in ";#":
+                  continue
+              if line.startswith("["):
+                  if not line.endswith("]"):
+                      raise ValueError(f"line {n}: unterminated section header")
+                  section = line[1:-1].strip()
+                  data.setdefault(section, {})
+                  continue
+              positions = [p for p in (line.find("="), line.find(":")) if p >= 0]
+              if not positions:
+                  raise ValueError(f"line {n}: expected key = value")
+              p = min(positions)
+              key = line[:p].strip().lower()
+              if not key:
+                  raise ValueError(f"line {n}: empty key")
+              data.setdefault(section, {})[key] = _value(line[p + 1:].strip())
+
+          def resolve(sec: str, key: str, stack: tuple) -> object:
+              if (sec, key) in stack:
+                  raise ValueError(f"reference cycle at ${{{sec}.{key}}}")
+              if sec not in data or key not in data[sec]:
+                  raise ValueError(f"unknown reference ${{{sec}.{key}}}")
+              v = data[sec][key]
+              if isinstance(v, _Raw):
+                  v = _REF.sub(lambda m: _text(resolve(m.group(1), m.group(2),
+                                                       stack + ((sec, key),))), v)
+              return v
+
+          resolved = {s: {k: resolve(s, k, ()) for k in kv} for s, kv in data.items()}
+          return {s: {k: (str(v) if isinstance(v, str) else v) for k, v in kv.items()}
+                  for s, kv in resolved.items() if kv or s}
+
+
+      def _text(v) -> str:
+          if v is True:
+              return "true"
+          if v is False:
+              return "false"
+          return str(v)
+
+
+      def _quote(v: str) -> str:
+          return '"' + v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+      def dumps(data: dict) -> str:
+          lines: list[str] = []
+          for sec in sorted(data, key=lambda s: s != ""):
+              if sec != "":
+                  lines.append(f"[{sec}]")
+              for k, v in data[sec].items():
+                  if isinstance(v, bool):
+                      out = "true" if v else "false"
+                  elif isinstance(v, (int, float)):
+                      out = repr(v)
+                  else:
+                      out = _quote(v)
+                  lines.append(f"{k} = {out}")
+          return "\n".join(lines) + "\n"
+    test_iniparse.py: |
+      from iniparse import dumps, parse
+
+
+      def test_basic():
+          d = parse("[a]\nx = 1\ny = ${a.x}0\n")
+          assert d == {"a": {"x": 1, "y": "10"}}
+          assert parse(dumps(d)) == d

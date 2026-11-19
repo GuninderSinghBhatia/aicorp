@@ -1,0 +1,214 @@
+name: 29_autocomplete
+difficulty: hard
+prompt: |
+  Build a Python module `autocomplete.py` (standard library only) with `class Trie`:
+  - `insert(word: str, weight: int = 1) -> None`: add the word or, if present, ADD weight
+    to its weight. Words are case-sensitive; an empty word raises ValueError.
+  - `remove(word: str) -> bool`: delete the word (True) or return False if absent.
+    Removing must not affect other words that share its prefix, and must free nodes that
+    no longer lead to any word (`node_count()` goes back down).
+  - `__contains__(word)`, `__len__()` (number of words), `weight(word) -> int` (0 when
+    absent).
+  - `complete(prefix: str, k: int = 5) -> list[str]`: up to k words starting with prefix
+    (the prefix itself counts if it is a word), highest weight first, ties alphabetical.
+    k < 1 gives [].
+  - `node_count() -> int`: number of trie nodes including the root (an empty trie has 1).
+  - `longest_common_prefix() -> str`: the longest prefix shared by every word ("" for an
+    empty trie).
+  Include pytest tests in `test_autocomplete.py`.
+budget_usd: 2.0
+hidden_tests:
+  test_hidden_autocomplete.py: |
+    import random
+
+    import pytest
+
+    from autocomplete import Trie
+
+
+    def build():
+        t = Trie()
+        for w, wt in [("car", 5), ("card", 3), ("care", 3), ("cart", 1), ("cat", 9),
+                      ("dog", 2), ("do", 1)]:
+            t.insert(w, wt)
+        return t
+
+
+    def test_complete_orders_by_weight_then_alpha():
+        t = build()
+        assert t.complete("ca") == ["cat", "car", "card", "care", "cart"]
+        assert t.complete("car", 2) == ["car", "card"]
+        assert t.complete("do") == ["dog", "do"]
+        assert t.complete("x") == []
+        assert t.complete("", 3) == ["cat", "car", "card"]
+        assert t.complete("ca", 0) == []
+
+
+    def test_insert_accumulates_weight_and_case_sensitive():
+        t = build()
+        t.insert("cart", 10)
+        assert t.weight("cart") == 11
+        assert t.complete("car", 1) == ["cart"]
+        t.insert("Car")
+        assert "Car" in t and "car" in t and len(t) == 8
+        with pytest.raises(ValueError):
+            t.insert("")
+
+
+    def test_remove_keeps_prefix_words_and_frees_nodes():
+        t = Trie()
+        assert t.node_count() == 1
+        t.insert("ab")
+        t.insert("abcd")
+        assert t.node_count() == 5
+        assert t.remove("abcd")
+        assert "ab" in t and "abcd" not in t
+        assert t.node_count() == 3
+        assert not t.remove("abcd") and not t.remove("a")
+        assert t.remove("ab")
+        assert t.node_count() == 1 and len(t) == 0
+        assert t.weight("ab") == 0
+
+
+    def test_remove_prefix_word_keeps_longer():
+        t = build()
+        assert t.remove("car")
+        assert t.complete("car") == ["card", "care", "cart"]
+        assert "car" not in t
+
+
+    def test_longest_common_prefix():
+        t = Trie()
+        assert t.longest_common_prefix() == ""
+        for w in ("interview", "internet", "interval"):
+            t.insert(w)
+        assert t.longest_common_prefix() == "inter"
+        t.insert("int")
+        assert t.longest_common_prefix() == "int"
+        t.remove("int")
+        assert t.longest_common_prefix() == "inter"
+
+
+    def test_random_against_dict_model():
+        rng = random.Random(7)
+        t, model = Trie(), {}
+        for _ in range(400):
+            w = "".join(rng.choice("ab") for _ in range(rng.randint(1, 4)))
+            if rng.random() < 0.65:
+                wt = rng.randint(1, 5)
+                t.insert(w, wt)
+                model[w] = model.get(w, 0) + wt
+            else:
+                assert t.remove(w) == (w in model)
+                model.pop(w, None)
+            assert len(t) == len(model)
+        for p in ["", "a", "b", "ab", "ba", "aab"]:
+            want = sorted((w for w in model if w.startswith(p)), key=lambda w: (-model[w], w))
+            assert t.complete(p, 4) == want[:4]
+fake_script:
+  summary: autocomplete.py implements a weighted Trie with remove and completion.
+  files:
+    autocomplete.py: |
+      """Weighted trie for autocompletion."""
+
+      import heapq
+
+
+      class _Node:
+          __slots__ = ("children", "weight")
+
+          def __init__(self) -> None:
+              self.children: dict[str, "_Node"] = {}
+              self.weight = 0  # > 0 marks the end of a word
+
+
+      class Trie:
+          def __init__(self) -> None:
+              self._root = _Node()
+              self._size = 0
+
+          def _find(self, s: str):
+              node = self._root
+              for ch in s:
+                  node = node.children.get(ch)
+                  if node is None:
+                      return None
+              return node
+
+          def insert(self, word: str, weight: int = 1) -> None:
+              if not word:
+                  raise ValueError("empty word")
+              node = self._root
+              for ch in word:
+                  node = node.children.setdefault(ch, _Node())
+              if node.weight == 0:
+                  self._size += 1
+              node.weight += weight
+
+          def remove(self, word: str) -> bool:
+              path = [self._root]
+              for ch in word:
+                  nxt = path[-1].children.get(ch)
+                  if nxt is None:
+                      return False
+                  path.append(nxt)
+              if not word or path[-1].weight == 0:
+                  return False
+              path[-1].weight = 0
+              self._size -= 1
+              for i in range(len(word), 0, -1):
+                  node = path[i]
+                  if node.weight or node.children:
+                      break
+                  del path[i - 1].children[word[i - 1]]
+              return True
+
+          def __contains__(self, word) -> bool:
+              node = self._find(word) if word else None
+              return bool(node and node.weight)
+
+          def __len__(self) -> int:
+              return self._size
+
+          def weight(self, word: str) -> int:
+              node = self._find(word) if word else None
+              return node.weight if node else 0
+
+          def complete(self, prefix: str, k: int = 5) -> list[str]:
+              if k < 1:
+                  return []
+              start = self._find(prefix)
+              if start is None:
+                  return []
+              found = []
+              stack = [(start, prefix)]
+              while stack:
+                  node, text = stack.pop()
+                  if node.weight:
+                      found.append((-node.weight, text))
+                  stack.extend((child, text + ch) for ch, child in node.children.items())
+              return [w for _, w in heapq.nsmallest(k, found)]
+
+          def node_count(self) -> int:
+              count, stack = 0, [self._root]
+              while stack:
+                  node = stack.pop()
+                  count += 1
+                  stack.extend(node.children.values())
+              return count
+
+          def longest_common_prefix(self) -> str:
+              out, node = [], self._root
+              while len(node.children) == 1 and node.weight == 0:
+                  ch, node = next(iter(node.children.items()))
+                  out.append(ch)
+              return "".join(out)
+    test_autocomplete.py: |
+      from autocomplete import Trie
+
+
+      def test_complete():
+          t = Trie()
+          t.insert("ab", 2)
+          t.insert("ac", 3)
+          assert t.complete("a") == ["ac", "ab"]

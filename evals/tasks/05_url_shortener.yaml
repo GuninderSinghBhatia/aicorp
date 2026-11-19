@@ -1,4 +1,5 @@
 name: 05_url_shortener
+difficulty: medium
 prompt: |
   Build a Python module `shortener.py` (standard library only) with a class `URLShortener`:
   - `URLShortener()` starts empty (in memory).

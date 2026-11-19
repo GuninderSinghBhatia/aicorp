@@ -1,4 +1,5 @@
 name: 09_calculator_parser
+difficulty: hard
 prompt: |
   Build a Python module `calc.py` (standard library only) with
   `evaluate(expr: str) -> float`, an arithmetic expression evaluator written as a real

@@ -9,6 +9,10 @@ The hidden tests are written to a private host dir OUTSIDE the workspace, mounte
 read-only (ro_mount "eval_hidden") and run by path with tools/test_runner's isolated
 runner: `python -I` + bootstrap (a workspace pytest.py cannot replace pytest),
 --noconftest, plugin autoload off, and a JUnit report that must agree with the exit code.
+
+V5 (S5): content tasks (kind: content) run on the content_studio template; their hidden
+suite is the rubric checks in evals/content.py. Every eval run is exported as a trace
+dataset (evals/dataset.py) right after its last task.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from aicorp.tools.test_runner import IsolatedTestRunResult, parse_junit_counts
 
 if TYPE_CHECKING:
     from aicorp.config import Settings
+    from aicorp.evals.content import RubricCheckResult
     from aicorp.evals.tasks import EvalTask
     from aicorp.runtime.fake_llm import FakeLLM
     from aicorp.services import Services
@@ -51,7 +56,7 @@ def parse_junit(path: Path) -> tuple[int, int, int] | None:
     return None if counts is None else counts[:3]
 
 
-def run_evals(settings: "Settings", *, tasks_dir: Path, names: list[str] | None = None,
+def run_evals(settings: Settings, *, tasks_dir: Path, names: list[str] | None = None,
               fake: bool = False) -> list[EvalResult]:
     """For each task: start a run (auto-approve), run the hidden tests AFTER the run ends
     (builders never see them) in the run's sandbox for a REAL exit code, compute metrics
@@ -70,13 +75,19 @@ def run_evals(settings: "Settings", *, tasks_dir: Path, names: list[str] | None 
     settings.ensure_dirs()
     eval_run_id = new_id()
     commit = git_commit()
-    return [_run_one(settings, p, eval_run_id=eval_run_id, commit=commit, fake=fake)
-            for p in paths]
+    results = [_run_one(settings, p, eval_run_id=eval_run_id, commit=commit, fake=fake)
+               for p in paths]
+    if results:
+        from aicorp.evals.dataset import export_after_run
+
+        export_after_run(settings, eval_run_id, Path(tasks_dir))
+    return results
 
 
-def _run_one(settings: "Settings", path: Path, *, eval_run_id: str, commit: str | None,
+def _run_one(settings: Settings, path: Path, *, eval_run_id: str, commit: str | None,
              fake: bool) -> EvalResult:
-    from aicorp.evals.tasks import build_fake_llm, load_task
+    from aicorp.evals.content import run_rubric_checks
+    from aicorp.evals.tasks import CONTENT_TEMPLATE, build_fake_llm, load_task
     from aicorp.runtime.company import Company
     from aicorp.runtime.fake_llm import FakeLLM
     from aicorp.services import build_services
@@ -86,32 +97,40 @@ def _run_one(settings: "Settings", path: Path, *, eval_run_id: str, commit: str 
     started = time.monotonic()
     try:
         task = load_task(path)
-        llm = _with_fake_acceptance_tests(build_fake_llm(task), task) if fake else None
+        content = task.kind == "content"
+        llm = None
+        if fake:
+            llm = build_fake_llm(task)
+            if not content:
+                llm = _with_fake_acceptance_tests(llm, task)
         services = build_services(settings, llm=llm)
         company = Company(services)
         try:
-            report = company.start(task.prompt, budget_usd=task.budget_usd)
+            report = company.start(task.prompt, budget_usd=task.budget_usd,
+                                   template=CONTENT_TEMPLATE if content else "code_company")
             run_id = report.run_id
             if report.awaiting_approval:
                 report = company.approve(run_id)
         finally:
             company.close()
         wall_s = time.monotonic() - started
-        hidden = run_hidden_tests(services, run_id, task)
+        hidden: HiddenSuiteResult | RubricCheckResult = (
+            run_rubric_checks(services, run_id, task) if content
+            else run_hidden_tests(services, run_id, task))
         result = EvalResult(
             eval_run_id=eval_run_id, task=task.name, run_id=run_id, git_commit=commit,
             passed=report.status == "finished" and hidden.verdict_ok,
             hidden_exit=hidden.exit_code, status=report.status, wall_s=round(wall_s, 3),
             **run_metrics(services, run_id),
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - one task never stops the eval run
         _log.warning("eval task %s errored: %s: %s", path.stem, type(exc).__name__, exc,
                      exc_info=True)
         metrics: dict[str, float | int] = {}
         if services is not None and run_id is not None:
             try:
                 metrics = run_metrics(services, run_id)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best effort
                 metrics = {}
         result = EvalResult(
             eval_run_id=eval_run_id, task=path.stem, run_id=run_id, git_commit=commit,
@@ -124,7 +143,7 @@ def _run_one(settings: "Settings", path: Path, *, eval_run_id: str, commit: str 
     return result
 
 
-def _with_fake_acceptance_tests(llm: "FakeLLM", task: "EvalTask") -> "FakeLLM":
+def _with_fake_acceptance_tests(llm: FakeLLM, task: EvalTask) -> FakeLLM:
     """Offline runs: script the tester's acceptance-test call (a code verdict needs an
     acceptance suite) with the test modules of the task's fake solution."""
     from aicorp.runtime.fake_llm import tool_call
@@ -137,7 +156,7 @@ def _with_fake_acceptance_tests(llm: "FakeLLM", task: "EvalTask") -> "FakeLLM":
     return llm
 
 
-def run_hidden_tests(services: "Services", run_id: str, task: "EvalTask") -> HiddenSuiteResult:
+def run_hidden_tests(services: Services, run_id: str, task: EvalTask) -> HiddenSuiteResult:
     """Run the hidden tests in the run's sandbox (read-only mount, nothing copied into the
     workspace), log one eval.hidden_tests event, then close the sandbox again."""
     from aicorp.workspace.sandbox import sandbox_for
@@ -155,7 +174,7 @@ def run_hidden_tests(services: "Services", run_id: str, task: "EvalTask") -> Hid
         if mgr is not None and callable(getattr(mgr, "close", None)):
             try:
                 mgr.close(run_id)  # the finished run's sandbox was only reopened for this
-            except Exception:
+            except Exception:  # noqa: BLE001 - best effort
                 _log.warning("sandbox close failed for run %s", run_id, exc_info=True)
     services.store.events.emit(
         run_id, EventType.EVAL_HIDDEN_TESTS, SYSTEM,
@@ -205,7 +224,7 @@ def run_hidden_suite(root: Path, hidden_tests: dict[str, str], *, dirname: str,
         shutil.rmtree(holder, ignore_errors=True)
 
 
-def run_metrics(services: "Services", run_id: str) -> dict[str, float | int]:
+def run_metrics(services: Services, run_id: str) -> dict[str, float | int]:
     """usd from the ledger; tokens from llm.call events; sub-hires = agent.hired after the
     owner's kickoff memo (the initial org is created before it); memos sent by agents;
     tester retries = attempts - 1."""
