@@ -43,6 +43,9 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     from aicorp.tools.registry import build_registry
 
     settings.ensure_dirs()
+    from aicorp.tools.test_runner import set_scratch_root
+
+    set_scratch_root(settings.home / "tmp")  # never an ancestor of a workspace
     tracing.setup(settings)
     store = open_store(settings)
     killswitch = DbKillSwitch(store)

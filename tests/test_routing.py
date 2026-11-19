@@ -168,4 +168,4 @@ def test_cli_routing_show_suggest_apply(
     applied = services.store.events.query("routing")
     assert applied and applied[-1].payload["path"]
     assert applied[-1].payload["role_models"] == {"builder": HAIKU}
-    assert applied[-1].type == EventType.TOOL_CALL
+    assert applied[-1].type == EventType.ROUTING_APPLIED

@@ -85,6 +85,30 @@ _COUNT_KEYS = {
 }
 
 _INI_LOCK = threading.Lock()
+# Scratch dirs for isolated test runs (holders, JUnit reports, the shared ini). On Windows
+# pytest lstat()s every sibling entry of every ancestor directory of its target, so a
+# scratch dir created and deleted directly in %TEMP% breaks collection of any workspace
+# that also lives under %TEMP% (a false FAILED verdict, "stalled"). build_services points
+# this at <home>/tmp, which is never an ancestor of a workspace (V6 review fix).
+_SCRATCH_ROOT: Path | None = None
+
+
+def set_scratch_root(path: Path | None) -> None:
+    global _SCRATCH_ROOT
+    if path is not None:
+        Path(path).mkdir(parents=True, exist_ok=True)
+    _SCRATCH_ROOT = Path(path) if path is not None else None
+
+
+def scratch_mkdtemp(prefix: str) -> str:
+    """tempfile.mkdtemp under the scratch root (or the system temp dir when unset)."""
+    root = _SCRATCH_ROOT
+    if root is not None:
+        root.mkdir(parents=True, exist_ok=True)
+        return tempfile.mkdtemp(prefix=prefix, dir=str(root))
+    return tempfile.mkdtemp(prefix=prefix)
+
+
 _INI_PATH: Path | None = None
 
 
@@ -244,7 +268,7 @@ def isolated_ini() -> Path:
     global _INI_PATH
     with _INI_LOCK:
         if _INI_PATH is None or not _INI_PATH.is_file():
-            _INI_PATH = Path(tempfile.mkdtemp(prefix="aicorp-pytest-")) / "pytest.ini"
+            _INI_PATH = Path(scratch_mkdtemp("aicorp-pytest-")) / "pytest.ini"
         for name, content in _TOOL_FILES.items():
             f = _INI_PATH.parent / name
             try:
@@ -433,7 +457,7 @@ def _private_basetemp(sandbox: Any) -> tuple[str, Path | None]:
     fail with a stat error under load). Host runs: a fresh private dir (returned for
     cleanup); container runs: a unique path under the container's /tmp."""
     if sandbox is None or getattr(sandbox, "kind", "") == "subprocess":
-        holder = Path(tempfile.mkdtemp(prefix="aicorp-pt-"))
+        holder = Path(scratch_mkdtemp("aicorp-pt-"))
         return f"--basetemp={_quote(str(holder / 't'))}", holder
     return f"--basetemp=/tmp/aicorp-pt-{secrets.token_hex(8)}", None
 
@@ -456,7 +480,7 @@ def _run_isolated(ws: Workspace, test_command: str, target: str, *, sandbox: Any
     on_host = getattr(sandbox, "kind", "") == "subprocess"
     report_dir: Path | None = None
     if on_host:
-        report_dir = Path(tempfile.mkdtemp(prefix="aicorp-junit-"))
+        report_dir = Path(scratch_mkdtemp("aicorp-junit-"))
         junit = str(report_dir / f"{nonce}.xml")
     else:
         junit = f"/tmp/aicorp-junit-{nonce}.xml"
