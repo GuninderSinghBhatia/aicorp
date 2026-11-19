@@ -544,7 +544,8 @@ class RunTestsArgs(BaseModel):
 def _sandbox(ctx: ToolContext) -> Any:
     from aicorp.workspace.sandbox import sandbox_for
 
-    return sandbox_for(ctx.services, ctx.run_id)
+    # V7: the caller's own sandbox (one shared sandbox when per-agent sandboxes are off)
+    return sandbox_for(ctx.services, ctx.run_id, ctx.agent.id)
 
 
 def _run_tests(ctx: ToolContext, args: RunTestsArgs) -> str:

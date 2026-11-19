@@ -557,8 +557,14 @@ def sandbox_for(services: object, run_id: str, owner: str | None = None) -> Sand
     mgr = getattr(services, "sandboxes", None)
     if mgr is None:
         return SubprocessSandbox(ws.root)
-    mgr.bind_ledger(getattr(services, "ledger", None))
-    return mgr.for_owner(run_id, ws.root, owner)
+    # A manager without the V7 methods (an older fake, a custom one) is one sandbox per run.
+    bind = getattr(mgr, "bind_ledger", None)
+    if callable(bind):
+        bind(getattr(services, "ledger", None))
+    for_owner = getattr(mgr, "for_owner", None)
+    if for_owner is None:
+        return mgr.for_run(run_id, ws.root)
+    return for_owner(run_id, ws.root, owner)
 
 
 HOST_SANDBOX_WARNING = (

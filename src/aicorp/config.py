@@ -129,6 +129,8 @@ class Settings(BaseModel):
     sandbox_network_allow: list[str] = Field(default_factory=list)
     # Sandbox runtime billed like tokens (Docker sandboxes only), dollars per second.
     sandbox_usd_per_second: float = 0.00001
+    # Docker network the egress allowlist proxy is reachable on (see workspace/egress.py).
+    sandbox_network_name: str = "aicorp-egress"
 
     # ---- V7: a GitHub repo per project ----
     # "off" | "local" (bare git repos under <home>/repos: dev and tests) | "github".
