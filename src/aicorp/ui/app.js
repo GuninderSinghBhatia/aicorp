@@ -1,6 +1,7 @@
 // The office UI. Run state comes ONLY from reduce() over the event stream (live) or the
-// event backlog (replay); see docs/event-stream.md. REST is used for the run list,
-// actions and the voice config, never for org, memos, spend or snapshots.
+// event backlog (replay); see docs/event-stream.md. View extras (activity feed, sandbox
+// count, models) are folded from the same events by feed.js. REST is used for the run
+// list, actions and the voice config, never for org, memos, spend or snapshots.
 
 import { initialState, reduce, view } from "./state.js";
 import { api, errorText } from "./api.js";
@@ -9,12 +10,19 @@ import {
   buildOrgTree, clampFrame, costRows, esc, focusMeeting, isEnded, linesToSpeak, nameOf,
   parseRoute, recentBubbles, seatingPlan, statusLabel, usd, words,
 } from "./office.js";
+import { ago, feedLevel, feedText, initialExtras, kanban, reduceExtras } from "./feed.js";
+import {
+  OWNER, beanBagSvg, buildingSvg, ceoDeskSvg, clockSvg, kitchenSvg, lookFor, plantSvg,
+  portraitSvg, rackSvg, roundRugSvg, shelfSvg, teamSwatch, windowSvg, workstationSvg,
+} from "./sprites.js";
 
 const $ = (id) => document.getElementById(id);
 const route = parseRoute(location.search);
 
 let snap = initialState(); // raw reducer state; view(snap) is what we draw
+let extras = initialExtras(); // feed.js fold of the same events
 let frames = null; // replay: frames[k] = state after the first k events
+let extraFrames = null;
 let replayEvents = [];
 let frame = 0;
 let playTimer = null;
@@ -23,6 +31,9 @@ let renderQueued = false;
 let approvalHiddenSeq = -1; // pending seq the owner chose to "review later"
 let shownApprovalSeq = -1;
 let busyAction = false;
+let selectedId = null; // agent highlighted on the floor and in the team list
+
+const ACTIVITY_LABEL = { working: "Working", idle: "Idle", blocked: "Blocked", retired: "Retired", meeting: "In meeting" };
 
 // ---------------------------------------------------------------- utilities
 
@@ -60,8 +71,7 @@ function scheduleRender() {
   });
 }
 
-const initials = (name) =>
-  String(name || "?").split(/[_\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+const swatchOf = (a) => (a ? teamSwatch(a.team, a.protected) : OWNER);
 
 // ---------------------------------------------------------------- home
 
@@ -70,22 +80,23 @@ async function loadRuns() {
   try {
     const runs = await api.runs();
     if (!runs.length) {
-      list.innerHTML = `<li class="empty">No runs yet. Start one above.</li>`;
+      list.innerHTML = `<li class="empty">No runs yet. Give the company a goal above and the floor fills up as the CEO hires.</li>`;
       return;
     }
     list.innerHTML = runs.map((r) => {
       const ended = isEnded(r.status);
       const id = encodeURIComponent(r.run_id);
       const when = r.created_at ? new Date(r.created_at).toLocaleString() : "";
-      return `<li class="run-item" data-status="${esc(r.status)}">
+      const st = r.killed && !ended ? "halted" : r.status;
+      return `<li class="run-item">
         <div class="run-main">
           <a class="run-goal" href="?run=${id}">${esc(r.goal)}</a>
-          <p class="run-meta"><span class="pill" data-status="${esc(r.status)}">${esc(statusLabel(r.status, r.killed))}</span>
-          <span>${esc(usd(r.spent_usd))} of ${esc(usd(r.cap_usd))}</span><span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
+          <p class="run-meta"><span class="chip" data-status="${esc(st)}">${esc(statusLabel(r.status, r.killed))}</span>
+          <span class="num">${esc(usd(r.spent_usd))} of ${esc(usd(r.cap_usd))}</span><span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
         </div>
         <div class="run-actions">
-          <a class="btn ghost" href="?run=${id}">${ended ? "Open" : "Enter office"}</a>
-          ${ended ? `<a class="btn ghost" href="?replay=${id}">Replay</a>` : ""}
+          <a class="pxbtn" href="?run=${id}">${ended ? "Open" : "Enter office"}</a>
+          ${ended ? `<a class="pxbtn" href="?replay=${id}">Replay</a>` : ""}
         </div>
       </li>`;
     }).join("");
@@ -96,6 +107,7 @@ async function loadRuns() {
 
 function initHome() {
   $("home").hidden = false;
+  $("hero-art").innerHTML = buildingSvg();
   loadRuns();
   setInterval(loadRuns, 5000);
   $("new-run-form").addEventListener("submit", async (e) => {
@@ -104,22 +116,46 @@ function initHome() {
     const budget = parseFloat($("budget").value);
     if (!goal) return;
     $("start-btn").disabled = true;
+    $("start-btn").textContent = "Starting…";
     try {
       const res = await api.startRun(goal, Number.isFinite(budget) ? budget : 0);
       location.search = `?run=${encodeURIComponent(res.run_id)}`;
     } catch (err) {
       toast(errorText(err), "error");
       $("start-btn").disabled = false;
+      $("start-btn").textContent = "Start run";
     }
   });
 }
 
 // ---------------------------------------------------------------- office rendering
 
+/** Re-rendered desks and cards replace their DOM; keep keyboard focus on the same thing. */
+function focusKey() {
+  const el = document.activeElement;
+  if (!el || el === document.body) return null;
+  if (el.dataset && el.dataset.id && el.closest("#floor, #team-list")) return `${el.classList.contains("member") ? ".member" : ".desk"}[data-id="${CSS.escape(el.dataset.id)}"]`;
+  if (el.id && el.closest("#floor, #wall")) return `#${CSS.escape(el.id)}`;
+  return null;
+}
+
 function render() {
+  const fk = focusKey();
+  renderAll();
+  if (fk) {
+    const el = document.querySelector(fk);
+    if (el && el !== document.activeElement) el.focus({ preventScroll: true });
+  }
+}
+
+function renderAll() {
   const v = view(snap);
+  const meeting = focusMeeting(v);
+  const inMeeting = new Set(meeting && meeting.open ? meeting.participant_names : []);
   renderBar(v);
-  renderFloor(v);
+  renderStage(v, meeting, inMeeting);
+  renderTeam(v, inMeeting);
+  renderFeed(v);
   renderMeeting(v);
   renderOrg(v);
   renderCosts(v);
@@ -129,106 +165,281 @@ function render() {
   if (route.mode === "replay") renderReplayBar();
 }
 
+function ownerPending(v) {
+  return route.mode === "live" && v.pending && !isEnded(v.status) ? v.pending : null;
+}
+
 function renderBar(v) {
   $("bar-run").hidden = false;
+  $("bar-tools").hidden = false;
   $("bar-goal").textContent = v.goal || "Connecting to the run…";
   $("bar-goal").title = v.goal;
   const st = $("bar-status");
   st.textContent = statusLabel(v.status, v.killed);
   st.dataset.status = v.killed && !isEnded(v.status) ? "halted" : v.status;
-  $("bar-spend").hidden = false;
+
+  const n = extras.sandboxes;
+  $("tb-sandbox").dataset.on = String(n > 0);
+  $("tb-sandbox-text").textContent = `Sandbox · ${n} running`;
+
   const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
-  $("bar-spend-text").textContent = `${usd(v.spent_usd)} of ${usd(v.cap_usd)}`;
+  $("bar-spend-text").textContent = `${usd(v.spent_usd)} / ${usd(v.cap_usd)}`;
+  $("bar-spend").setAttribute("aria-label", `Spend ${usd(v.spent_usd)} of ${usd(v.cap_usd)} cap. Open costs.`);
   const fill = $("bar-spend-fill");
   fill.style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`;
   fill.dataset.level = ratio >= 1 ? "over" : ratio >= 0.8 ? "high" : "ok";
+
+  const pend = ownerPending(v);
+  $("tb-items").hidden = !pend;
+  $("tb-items-n").textContent = pend ? "1" : "0";
+  $("tb-items").title = pend ? (pend.kind === "org_approval" ? "Approve the CEO's org" : "Your turn in the meeting") : "";
+
+  const rep = $("tb-replay");
+  const id = encodeURIComponent(route.runId);
+  if (route.mode === "live") {
+    rep.hidden = !isEnded(v.status);
+    rep.href = `?replay=${id}`;
+    rep.textContent = "Replay";
+  } else {
+    rep.hidden = false;
+    rep.href = `?run=${id}`;
+    rep.textContent = "Live view";
+  }
+
   const kill = $("kill");
   if (route.mode === "live") {
     kill.hidden = false;
     const done = isEnded(v.status);
     kill.disabled = done || v.killed;
-    kill.textContent = v.killed ? "Killed" : done ? "Run ended" : "Kill run";
+    $("kill-text").textContent = v.killed ? "Killed" : done ? "Run ended" : "Kill run";
     if (kill.disabled) $("kill-confirm").hidden = true;
   }
+
   const banner = $("banner");
-  const pend = v.pending;
-  if (route.mode === "live" && pend && pend.kind === "org_approval" && approvalHiddenSeq === pend.seq) {
+  const p = v.pending;
+  if (route.mode === "live" && p && p.kind === "org_approval" && approvalHiddenSeq === p.seq && !isEnded(v.status)) {
     banner.hidden = false;
+    banner.dataset.kind = "owner";
     banner.innerHTML = `The CEO's org proposal is waiting for you. <button class="linkish" id="banner-review" type="button">Review it</button>`;
-    $("banner-review").onclick = () => {
-      approvalHiddenSeq = -1;
-      shownApprovalSeq = -1;
-      scheduleRender();
-    };
+    $("banner-review").onclick = reopenApproval;
   } else if (v.status === "failed" || v.status === "halted") {
     banner.hidden = false;
+    banner.dataset.kind = "alert";
     banner.innerHTML = `Run ${esc(v.status)}${v.failure_reason ? `: ${esc(v.failure_reason)}` : ""}.`;
   } else if (v.hiring_frozen && !isEnded(v.status)) {
     banner.hidden = false;
+    banner.dataset.kind = "warn";
     banner.textContent = "Hiring is frozen: spend is close to the cap, so no new agents join.";
   } else {
     banner.hidden = true;
   }
 }
 
-function deskHtml(a, bubble, v) {
-  const unread = a.unread > 0 ? `<span class="unread" title="${a.unread} unread memo${a.unread === 1 ? "" : "s"}">${a.unread}</span>` : "";
-  const bub = bubble
-    ? `<div class="bubble" data-kind="${esc(bubble.kind)}"><span class="bubble-to">to ${esc(nameOf(v, bubble.to_id))}</span>${esc(bubble.subject)}</div>`
-    : "";
-  return `<div class="desk" data-activity="${esc(a.activity)}" data-id="${esc(a.id)}">
-    ${bub}
-    <div class="seat"><span class="avatar">${esc(initials(a.name))}</span><span class="lamp" aria-hidden="true"></span></div>
-    <div class="plate">
-      <span class="plate-name">${esc(a.name)}${unread}</span>
-      <span class="plate-role">${esc(words(a.role))}</span>
-      <span class="plate-state">${esc(a.activity)}</span>
-    </div>
-  </div>`;
+function reopenApproval() {
+  approvalHiddenSeq = -1;
+  shownApprovalSeq = -1;
+  scheduleRender();
 }
 
-function ownerDeskHtml(v, bubble) {
-  const waiting = v.pending && !isEnded(v.status);
-  const what = !waiting ? "" : v.pending.kind === "org_approval" ? "Approve the org" : "Your turn to speak";
-  const bub = bubble
-    ? `<div class="bubble"><span class="bubble-to">to ${esc(nameOf(v, bubble.to_id))}</span>${esc(bubble.subject)}</div>`
-    : "";
-  return `<div class="desk owner" data-waiting="${waiting ? "yes" : "no"}">
-    ${bub}
-    <div class="seat"><span class="avatar">You</span><span class="lamp" aria-hidden="true"></span></div>
-    <div class="plate">
-      <span class="plate-name">You</span>
-      <span class="plate-role">owner</span>
-      <span class="plate-state">${esc(what || "watching")}</span>
-    </div>
-  </div>`;
+/** What a desk shows: the derived activity, or "meeting" while its agent sits in the lounge. */
+function deskState(a, inMeeting) {
+  if (a.activity !== "retired" && inMeeting.has(a.name)) return "meeting";
+  return a.activity;
 }
 
-function renderFloor(v) {
+function bubbleHtml(bubble, v) {
+  if (!bubble) return "";
+  return `<span class="bubble" data-kind="${esc(bubble.kind)}"><span class="bubble-to">to ${esc(nameOf(v, bubble.to_id))}</span>${esc(bubble.subject)}</span>`;
+}
+
+function deskHtml(a, v, bubbles, inMeeting, { ceo = false, cubicle = false, lamp = null } = {}) {
+  const state = deskState(a, inMeeting);
+  const look = lookFor(a.id);
+  const opts = { seed: a.id, shirt: swatchOf(a).shirt, delay: look.delay, lamp };
+  const art = ceo ? ceoDeskSvg(state, opts) : workstationSvg(state, opts);
+  const label = `${a.name}, ${words(a.role)}, ${ACTIVITY_LABEL[state]}${a.unread ? `, ${a.unread} unread` : ""}`;
+  return `<button type="button" class="desk${cubicle ? " cubicle" : ""}${ceo ? " ceo" : ""}" data-id="${esc(a.id)}" data-activity="${esc(state)}"
+      data-selected="${selectedId === a.id}" style="--d:-${look.delay}s" aria-label="${esc(label)}" aria-pressed="${selectedId === a.id}">
+    ${bubbleHtml(bubbles[a.id], v)}
+    ${cubicle ? `<span class="partition" aria-hidden="true"><span class="nameplate">${esc(a.name)}</span></span>` : ""}
+    ${art}
+    ${cubicle ? "" : `<span class="nameplate" aria-hidden="true">${esc(a.name)}</span>`}
+    <span class="desk-state" aria-hidden="true">${esc(ACTIVITY_LABEL[state])}${a.unread ? ` · ${a.unread}` : ""}</span>
+    <span class="tag" aria-hidden="true">${esc(a.name)} · ${esc(words(a.role))}</span>
+  </button>`;
+}
+
+function ownerDeskHtml(v, bubbles, inMeeting, meeting) {
+  const pend = ownerPending(v);
+  const what = !pend ? "Watching" : pend.kind === "org_approval" ? "Approve the org" : "Your turn";
+  const away = meeting && meeting.open;
+  const art = workstationSvg(away ? "meeting" : "working", { seed: "owner", shirt: OWNER.shirt, owner: true, waiting: Boolean(pend), delay: 0.7 });
+  return `<button type="button" class="desk owner" id="owner-desk" data-waiting="${pend ? "yes" : "no"}" aria-label="Your seat: ${esc(what)}">
+    ${bubbleHtml(bubbles.owner, v)}
+    ${art}
+    <span class="nameplate" aria-hidden="true">You</span>
+    <span class="desk-state" aria-hidden="true">${esc(away && !pend ? "In meeting" : what)}</span>
+    <span class="tag" aria-hidden="true">You · owner</span>
+  </button>`;
+}
+
+function wallHtml(v) {
+  const k = kanban(v);
+  const col = (key, title) => `<div class="kb-col" data-col="${key}">
+      <p class="kb-head">${title}<span class="num">${k[key].length}</span></p>
+      <ul>${k[key].slice(-3).map((c) => `<li title="${esc(c.title)}">${esc(c.title)}</li>`).join("")}</ul>
+    </div>`;
+  const memos = v.memos.slice(-3).reverse();
+  return `
+    <div class="kanban" role="group" aria-label="Task board: ${k.todo.length} to do, ${k.doing.length} doing, ${k.review.length} in review, ${k.done.length} done">
+      ${col("todo", "To do")}${col("doing", "Doing")}${col("review", "Review")}${col("done", "Done")}
+    </div>
+    <span class="wall-item">${plantSvg()}</span>
+    <span class="wall-item hang">${clockSvg()}</span>
+    <button type="button" class="cork" id="cork" aria-label="Memo board: ${v.memos.length} memos. Open memos.">
+      <span class="cork-head">Memos<span class="num">${v.memos.length}</span></span>
+      ${memos.length ? memos.map((m) => `<span class="note" data-kind="${esc(m.kind)}">${esc(m.subject)}</span>`).join("") : `<span class="note empty-note">Nothing pinned yet</span>`}
+    </button>
+    <span class="wall-item">${shelfSvg()}</span>
+    <span class="wall-item hang">${windowSvg()}</span>
+    <span class="wall-item">${plantSvg()}</span>`;
+}
+
+function loungeHtml(v, meeting) {
+  const open = meeting && meeting.open;
+  const people = [];
+  if (open) {
+    const byName = new Map(Object.values(v.agents).map((a) => [a.name, a]));
+    for (const n of meeting.participant_names) {
+      const a = byName.get(n);
+      people.push({ seed: a ? a.id : n, shirt: swatchOf(a).shirt, name: n });
+    }
+    people.push({ seed: "owner", shirt: OWNER.shirt, name: "You" });
+  }
+  const seats = Math.max(6, Math.min(10, people.length));
+  const colors = ["#d7303a", "#2c7d99", "#e2b13c", "#5d8a2e", "#8e44ad", "#e67e22", "#3d6ee6", "#2f8f7f", "#b2533f", "#6a4bab"];
+  let bags = "";
+  for (let i = 0; i < seats; i++) {
+    const ang = (-90 + (360 / seats) * i) * (Math.PI / 180);
+    const x = Math.round(64 + 50 * Math.cos(ang) - 8);
+    const y = Math.round(44 + 27 * Math.sin(ang) - 12);
+    const p = people[i];
+    bags += `<span class="seat" style="--x:${x};--y:${y}"${p ? ` title="${esc(p.name)}"` : ""}>${beanBagSvg(colors[i % colors.length], p || null)}</span>`;
+  }
+  const last = open && meeting.transcript.length ? meeting.transcript[meeting.transcript.length - 1] : null;
+  const round = meeting && meeting.transcript.length ? meeting.transcript[meeting.transcript.length - 1].round : 0;
+  const status = !meeting
+    ? "Empty. The CEO calls meetings after planning, at the first working build and before delivery."
+    : open
+      ? `In session: ${meeting.agenda || words(meeting.trigger)}, round ${round || 1} of ${meeting.max_rounds || "?"}`
+      : `Last meeting closed${meeting.decision ? `: ${meeting.decision}` : ""}`;
+  return `<div class="zone lounge" data-open="${Boolean(open)}">
+      <h3 class="sign">Meeting room</h3>
+      <div class="lounge-floor">
+        <span class="rug-round-wrap">${roundRugSvg(96, 48, "#8fbf8a", "#5e9a62")}</span>
+        ${bags}
+        ${last ? `<span class="bubble lounge-bubble"><span class="bubble-to">${esc(last.speaker === "owner" ? "You" : last.speaker)}</span>${esc(last.text)}</span>` : ""}
+      </div>
+      <p class="zone-note">${esc(status)}</p>
+      <button type="button" class="pxbtn small" id="lounge-open">${ownerPending(v) && v.pending.kind === "meeting" ? "Take your turn" : "Open transcript"}</button>
+    </div>`;
+}
+
+function renderStage(v, meeting, inMeeting) {
+  $("wall").innerHTML = wallHtml(v);
   const { teams, annex } = seatingPlan(v.agents);
   const bubbles = recentBubbles(v);
-  const owner = ownerDeskHtml(v, bubbles.owner);
-  const hasLeadership = teams.some((t) => t.team === "leadership");
-  let html = `<div class="wing">`;
-  if (!hasLeadership) {
-    html += `<div class="room leadership"><h3 class="sign">Leadership</h3><div class="desks">${owner}</div></div>`;
-  }
+  const lead = teams.find((t) => t.team === "leadership");
+  const leadAgents = lead ? lead.agents : [];
+  const ceo = leadAgents.find((a) => a.role === "ceo") || null;
+  let html = "";
+
+  // Leadership office: the CEO's big desk, any other leaders, and the owner's own seat.
+  html += `<div class="zone rugged lead" style="--rug:${teamSwatch("leadership").rug};--rug-edge:${teamSwatch("leadership").rugEdge}">
+    <h3 class="sign">CEO office</h3>
+    <div class="desks">
+      ${ceo ? deskHtml(ceo, v, bubbles, inMeeting, { ceo: true }) : `<p class="zone-note">The CEO joins as soon as the run starts.</p>`}
+      ${leadAgents.filter((a) => a !== ceo).map((a) => deskHtml(a, v, bubbles, inMeeting)).join("")}
+      <span class="owner-rug">${ownerDeskHtml(v, bubbles, inMeeting, meeting)}</span>
+    </div>
+  </div>`;
+
+  html += loungeHtml(v, meeting);
+
   for (const t of teams) {
-    const desks = t.agents.map((a) => deskHtml(a, bubbles[a.id], v)).join("");
-    const extra = t.team === "leadership" ? owner : "";
-    html += `<div class="room ${t.team === "leadership" ? "leadership" : ""}">
+    if (t.team === "leadership") continue;
+    const sw = teamSwatch(t.team);
+    html += `<div class="zone rugged team-zone" style="--rug:${sw.rug};--rug-edge:${sw.rugEdge}">
       <h3 class="sign">${esc(words(t.team))}<span class="count">${t.agents.length}</span></h3>
-      <div class="desks">${extra}${desks}</div></div>`;
+      <div class="desks">${t.agents.map((a) => deskHtml(a, v, bubbles, inMeeting, { cubicle: true })).join("")}</div>
+    </div>`;
   }
-  if (!Object.keys(v.agents).length) {
-    html += `<div class="room empty-room"><p>Nobody is hired yet. The CEO joins as soon as the run starts.</p></div>`;
-  }
-  html += `</div>`;
-  if (annex.length) {
-    html += `<div class="annex"><h3 class="sign">Independent<span class="sign-note">reports to you, not the CEO</span></h3>
-      <div class="desks">${annex.map((a) => deskHtml(a, bubbles[a.id], v)).join("")}</div></div>`;
-  }
+
+  const lamp = v.verdict ? (v.verdict.passed ? "pass" : "fail") : extras.testing ? "run" : null;
+  html += `<div class="zone annex">
+    <h3 class="sign">Independent<span class="sign-note">reports to you, not the CEO</span></h3>
+    <div class="desks">${annex.length
+      ? annex.map((a) => deskHtml(a, v, bubbles, inMeeting, { cubicle: true, lamp: a.role === "tester" ? lamp : null })).join("")
+      : `<p class="zone-note">The tester and HR sit here once hired.</p>`}</div>
+  </div>`;
+
+  const n = extras.sandboxes;
+  html += `<div class="zone server" data-on="${n > 0}">
+    <h3 class="sign">Sandbox</h3>
+    <div class="server-row"><span class="rack-wrap">${rackSvg(n)}</span><span class="rack-wrap">${rackSvg(Math.max(0, n - 4))}</span></div>
+    <p class="zone-note"><span class="num">${n}</span> running</p>
+  </div>`;
+
+  html += `<div class="zone kitchen-zone" aria-hidden="true">
+    <span class="kitchen-wrap">${kitchenSvg()}</span><span class="plant-wrap">${plantSvg()}</span>
+  </div>`;
+
   $("floor").innerHTML = html;
+}
+
+function renderTeam(v, inMeeting) {
+  const agents = Object.values(v.agents);
+  $("team-h").textContent = `Team · ${agents.length}`;
+  const pend = ownerPending(v);
+  const lastSent = {};
+  for (const m of v.memos) lastSent[m.from_id] = m;
+  $("team-list").innerHTML = agents.length
+    ? agents.map((a, i) => {
+      const state = deskState(a, inMeeting);
+      const sel = selectedId === a.id;
+      const m = lastSent[a.id];
+      const line = state === "retired" ? "Retired"
+        : pend && state !== "meeting" ? "Waiting for you"
+          : state === "meeting" ? "In the meeting room"
+            : m ? `To ${nameOf(v, m.to_id)}: ${m.subject}` : "No memos sent yet";
+      const over = a.budget_usd > 0 && a.spent_usd > a.budget_usd;
+      const seen = extras.seen[a.id];
+      const details = sel ? `<dl class="member-more">
+          <div><dt>Team</dt><dd>${esc(words(a.team))}</dd></div>
+          <div><dt>Reports to</dt><dd>${esc(a.reports_to || nameOf(v, a.parent_id))}</dd></div>
+          <div><dt>Spend</dt><dd class="num">${esc(usd(a.spent_usd))} of ${esc(usd(a.budget_usd))}</dd></div>
+          <div><dt>Unread</dt><dd class="num">${a.unread}</dd></div>
+        </dl>` : "";
+      return `<li><button type="button" class="member" data-id="${esc(a.id)}" data-activity="${esc(state)}" aria-pressed="${sel}">
+        <span class="member-face">${portraitSvg(a.id, swatchOf(a).shirt)}</span>
+        <span class="member-main">
+          <span class="member-top"><span class="member-name">${esc(a.name)}</span>${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}</span>
+          <span class="member-role">${esc(words(a.role))}${extras.models[a.id] ? ` · ${esc(extras.models[a.id])}` : ""}${a.protected ? " · independent" : ""}</span>
+          <span class="member-chips"><span class="chip" data-activity="${esc(state)}">${esc(ACTIVITY_LABEL[state])}</span>${seen ? `<span class="ago num">${esc(ago(seen, extras.lastTs))}</span>` : ""}${a.unread ? `<span class="chip chip-line">${a.unread} unread</span>` : ""}${over ? `<span class="chip" data-activity="blocked">Over budget</span>` : ""}</span>
+          <span class="member-line">${esc(line)}</span>
+          ${details}
+        </span>
+      </button></li>`;
+    }).join("")
+    : `<li class="empty">Nobody is hired yet. The CEO joins first, then proposes the team for you to approve.</li>`;
+}
+
+function renderFeed() {
+  const items = extras.feed.slice(-40).reverse();
+  const name = (id) => nameOf(snap, id);
+  $("feed").innerHTML = items.length
+    ? items.map((it) => `<li data-level="${feedLevel(it)}"><span class="mark" aria-hidden="true"></span><span class="feed-text">${esc(feedText(it, name))}</span><span class="feed-ago">${esc(ago(it.ts, extras.lastTs))}</span></li>`).join("")
+    : `<li class="feed-empty">Waiting for the first event…</li>`;
 }
 
 let lastMeetingKey = "";
@@ -244,12 +455,13 @@ function renderMeeting(v) {
       body.innerHTML = `<p class="empty">No meeting yet. The CEO calls meetings after planning, at the first working build and before delivery; you get a seat in each.</p>`;
     } else {
       const round = m.transcript.length ? m.transcript[m.transcript.length - 1].round : 0;
+      const byName = new Map(Object.values(v.agents).map((a) => [a.name, a]));
       const lines = m.transcript.map((l) => {
         const me = l.speaker === "owner";
-        return `<li class="line ${me ? "me" : ""}"><span class="who">${me ? "You" : esc(l.speaker)}</span><p>${esc(l.text)}</p></li>`;
+        const a = byName.get(l.speaker);
+        return `<li class="line ${me ? "me" : ""}"><span class="line-face">${portraitSvg(me ? "owner" : a ? a.id : l.speaker, me ? OWNER.shirt : swatchOf(a).shirt)}</span><span class="line-main"><span class="who">${me ? "You" : esc(l.speaker)}</span><p>${esc(l.text)}</p></span></li>`;
       }).join("");
-      const decision = m.decision
-        ? `<div class="decision"><h4>Decision</h4><p>${esc(m.decision)}</p></div>` : "";
+      const decision = m.decision ? `<div class="decision"><h4>Decision</h4><p>${esc(m.decision)}</p></div>` : "";
       body.innerHTML = `<header class="meeting-head">
           <h3>${esc(m.agenda || words(m.trigger))}</h3>
           <p class="meta">${esc(words(m.trigger))}, ${m.open ? `round ${round || 1} of ${m.max_rounds || "?"}` : "closed"}. With ${esc(m.participant_names.join(", "))} and you.</p>
@@ -271,11 +483,13 @@ function treeHtml(nodes, v) {
     const a = n.agent;
     const ratio = a.budget_usd > 0 ? Math.min(1, a.spent_usd / a.budget_usd) : 0;
     return `<li><div class="node" data-activity="${esc(a.activity)}" data-protected="${a.protected}">
-        <span class="dot" aria-hidden="true"></span>
-        <span class="node-name">${esc(a.name)}</span>
-        <span class="node-role">${esc(words(a.role))}${a.status === "retired" ? ", retired" : ""}</span>
-        <span class="node-money">${esc(usd(a.spent_usd))} / ${esc(usd(a.budget_usd))}</span>
-        <span class="mini" aria-hidden="true"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>
+        <span class="node-face">${portraitSvg(a.id, swatchOf(a).shirt)}</span>
+        <span class="node-main">
+          <span class="node-name">${esc(a.name)} <span class="chip" data-activity="${esc(a.activity)}">${esc(ACTIVITY_LABEL[a.activity])}</span></span>
+          <span class="node-role">${esc(words(a.role))}${a.status === "retired" ? ", retired" : ""}${a.protected ? ", independent" : ""}</span>
+          <span class="node-money num">${esc(usd(a.spent_usd))} / ${esc(usd(a.budget_usd))}</span>
+          <span class="meter mini" aria-hidden="true"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>
+        </span>
       </div>${n.children.length ? treeHtml(n.children, v) : ""}</li>`;
   }).join("")}</ul>`;
 }
@@ -283,7 +497,7 @@ function treeHtml(nodes, v) {
 function renderOrg(v) {
   const roots = buildOrgTree(v.agents);
   $("panel-org").innerHTML = roots.length
-    ? `<div class="tree-root"><div class="node owner-node"><span class="node-name">You</span><span class="node-role">owner</span></div>${treeHtml(roots, v)}</div>`
+    ? `<div class="tree-root"><div class="node owner-node"><span class="node-face">${portraitSvg("owner", OWNER.shirt)}</span><span class="node-main"><span class="node-name">You</span><span class="node-role">owner and client</span></span></div>${treeHtml(roots, v)}</div>`
     : `<p class="empty">The org chart appears once the CEO is hired.</p>`;
 }
 
@@ -292,15 +506,15 @@ function renderCosts(v) {
   const pct = (ratio * 100).toFixed(1);
   $("panel-costs").innerHTML = `
     <div class="cost-total">
-      <p class="big">${esc(usd(v.spent_usd))}</p>
-      <p class="meta">spent of a ${esc(usd(v.cap_usd))} cap (${pct}%)</p>
+      <p class="big num">${esc(usd(v.spent_usd))}</p>
+      <p class="meta">spent of a <span class="num">${esc(usd(v.cap_usd))}</span> cap (<span class="num">${pct}%</span>)</p>
       <span class="meter wide" aria-hidden="true"><span style="width:${Math.min(100, ratio * 100).toFixed(1)}%" data-level="${ratio >= 1 ? "over" : ratio >= 0.8 ? "high" : "ok"}"></span></span>
-      <p class="freeze" data-on="${v.hiring_frozen}">${v.hiring_frozen ? "Hiring frozen" : "Hiring open"}</p>
+      <p class="chip" data-activity="${v.hiring_frozen ? "blocked" : "working"}">${v.hiring_frozen ? "Hiring frozen" : "Hiring open"}</p>
     </div>
     <table class="costs">
       <thead><tr><th scope="col">Agent</th><th scope="col">Spent</th><th scope="col">Budget</th></tr></thead>
       <tbody>${rows.map((r) => `<tr data-over="${r.over}"><th scope="row">${esc(r.name)}<span>${esc(words(r.team))}</span></th>
-        <td>${esc(usd(r.spent_usd))}</td><td>${esc(usd(r.budget_usd))}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">No agents yet.</td></tr>`}</tbody>
+        <td class="num">${esc(usd(r.spent_usd))}</td><td class="num">${esc(usd(r.budget_usd))}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">No agents yet.</td></tr>`}</tbody>
     </table>`;
 }
 
@@ -308,9 +522,9 @@ function renderMemos(v) {
   const memos = v.memos.slice(-40).reverse();
   $("panel-memos").innerHTML = memos.length
     ? `<ol class="memos">${memos.map((m) => `<li data-read="${m.read}">
-        <p class="memo-route"><strong>${esc(nameOf(v, m.from_id))}</strong> to <strong>${esc(nameOf(v, m.to_id))}</strong><span class="kind">${esc(m.kind)}</span>${m.read ? "" : `<span class="unread-tag">unread</span>`}</p>
+        <p class="memo-route"><strong>${esc(nameOf(v, m.from_id))}</strong> to <strong>${esc(nameOf(v, m.to_id))}</strong><span class="chip">${esc(m.kind)}</span>${m.read ? "" : `<span class="chip chip-line">unread</span>`}</p>
         <p class="memo-subject">${esc(m.subject)}</p></li>`).join("")}</ol>`
-    : `<p class="empty">No memos yet.</p>`;
+    : `<p class="empty">No memos yet. Agents pass tasks, questions and status here.</p>`;
 }
 
 function renderVerdict(v) {
@@ -323,14 +537,15 @@ function renderVerdict(v) {
   el.hidden = false;
   el.dataset.passed = String(Boolean(vd.passed));
   const scores = vd.scores && Object.keys(vd.scores).length
-    ? `<ul class="scores">${Object.entries(vd.scores).map(([k, s]) => `<li><span class="score">${esc(s)}/5</span>${esc(k)}</li>`).join("")}</ul>` : "";
+    ? `<ul class="scores">${Object.entries(vd.scores).map(([k, s]) => `<li><span class="score num">${esc(s)}/5</span>${esc(k)}</li>`).join("")}</ul>` : "";
   const checks = vd.checks && Object.keys(vd.checks).length
     ? `<p class="meta">${Object.entries(vd.checks).map(([k, c]) => `${esc(words(k))} ${c === 0 ? "ok" : esc(c)}`).join(", ")}</p>` : "";
   const fails = Array.isArray(vd.failures) && vd.failures.length
     ? `<ul class="fails">${vd.failures.map((f) => `<li>${esc(typeof f === "string" ? f : JSON.stringify(f))}</li>`).join("")}</ul>` : "";
-  el.innerHTML = `<h3>${vd.passed ? "Tester verdict: passed" : "Tester verdict: failed"}</h3>
+  el.innerHTML = `<h3 class="window-title">${vd.passed ? "Tester verdict: passed" : "Tester verdict: failed"}</h3>
+    <div class="window-body">
     <p class="meta">Attempt ${esc(vd.attempt ?? 1)}, ${esc(vd.kind || "code")} check${vd.exit_code !== undefined ? `, exit code ${esc(vd.exit_code)}` : ""}.</p>
-    ${checks}${scores}${fails}`;
+    ${checks}${scores}${fails}</div>`;
 }
 
 function listHtml(items) {
@@ -352,26 +567,103 @@ function syncApproval(v) {
   const roles = Array.isArray(p.roles) ? p.roles : [];
   $("approval-body").innerHTML = `
     <h3>Seats (${roles.length})</h3>
-    <table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Team</th><th scope="col">Budget</th><th scope="col">Tools</th></tr></thead>
+    <div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Team</th><th scope="col">Budget</th><th scope="col">Tools</th></tr></thead>
       <tbody>${roles.map((r) => `<tr><th scope="row">${esc(r.name)}<span>${esc(words(r.role))}${r.can_hire ? ", can hire" : ""}</span></th>
-        <td>${esc(words(r.team))}</td><td>${esc(usd(r.budget_usd))}</td><td class="tools">${esc((r.tools || []).join(", "))}</td></tr>`).join("")}</tbody></table>
+        <td>${esc(words(r.team))}</td><td class="num">${esc(usd(r.budget_usd))}</td><td class="tools">${esc((r.tools || []).join(", "))}</td></tr>`).join("")}</tbody></table></div>
     <h3>Spec</h3><p class="spec">${esc(p.spec || "No spec given.")}</p>
     <h3>Acceptance criteria</h3>${listHtml(p.acceptance_criteria)}
     ${Array.isArray(p.rubric) && p.rubric.length ? `<h3>Rubric</h3>${listHtml(p.rubric)}` : ""}
     ${p.test_command ? `<h3>Test command</h3><p><code>${esc(p.test_command)}</code></p>` : ""}`;
   $("approval-note").value = "";
   dlg.hidden = false;
-  dlg.querySelector(".dialog").scrollTop = 0;
+  dlg.querySelector(".window-body").scrollTop = 0;
   $("approve-btn").focus({ preventScroll: true });
 }
 
-// ---------------------------------------------------------------- tabs
+// ---------------------------------------------------------------- tabs, selection, shortcuts
 
-function selectTab(name) {
-  for (const t of ["meeting", "org", "costs", "memos"]) {
-    $(`tab-${t}`).setAttribute("aria-selected", String(t === name));
+const TABS = ["meeting", "org", "costs", "memos"];
+
+function selectTab(name, focus = false) {
+  for (const t of TABS) {
+    const tab = $(`tab-${t}`);
+    tab.setAttribute("aria-selected", String(t === name));
+    tab.tabIndex = t === name ? 0 : -1;
     $(`panel-${t}`).hidden = t !== name;
   }
+  if (focus) $(`tab-${name}`).focus();
+}
+
+function selectAgent(id, { scroll = true } = {}) {
+  selectedId = selectedId === id ? null : id;
+  render();
+  if (selectedId && scroll) {
+    const card = document.querySelector(`.member[data-id="${CSS.escape(selectedId)}"]`);
+    const desk = document.querySelector(`.desk[data-id="${CSS.escape(selectedId)}"]`);
+    if (desk) desk.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    if (card) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+function openActionItem() {
+  const v = snap;
+  if (!v.pending || isEnded(v.status)) return;
+  if (v.pending.kind === "org_approval") reopenApproval();
+  else {
+    selectTab("meeting");
+    $("say-text").focus();
+  }
+}
+
+function bindOfficeControls() {
+  for (const t of TABS) $(`tab-${t}`).addEventListener("click", () => selectTab(t));
+  document.querySelector(".tabs").addEventListener("keydown", (e) => {
+    const i = TABS.findIndex((t) => $(`tab-${t}`).getAttribute("aria-selected") === "true");
+    let j = -1;
+    if (e.key === "ArrowRight") j = (i + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") j = (i + TABS.length - 1) % TABS.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = TABS.length - 1;
+    if (j >= 0) {
+      e.preventDefault();
+      selectTab(TABS[j], true);
+    }
+  });
+  $("tb-org").addEventListener("click", () => selectTab("org", true));
+  $("bar-spend").addEventListener("click", () => selectTab("costs", true));
+  $("tb-items").addEventListener("click", openActionItem);
+
+  // Delegated clicks on re-rendered content.
+  document.addEventListener("click", (e) => {
+    const desk = e.target.closest(".desk[data-id], .member[data-id]");
+    if (desk) return selectAgent(desk.dataset.id, { scroll: !e.target.closest(".member") });
+    if (e.target.closest("#owner-desk")) return openActionItem();
+    if (e.target.closest("#cork")) return selectTab("memos", true);
+    if (e.target.closest("#lounge-open")) {
+      selectTab("meeting", true);
+      if (seatOpenNow()) $("say-text").focus();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      $("kill-confirm").hidden = true;
+      if (selectedId) {
+        selectedId = null;
+        scheduleRender();
+      }
+      return;
+    }
+    const tag = (e.target && e.target.tagName) || "";
+    if (e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+    if (/^[1-9]$/.test(e.key)) {
+      const a = Object.values(snap.agents)[Number(e.key) - 1];
+      if (a) {
+        e.preventDefault();
+        selectAgent(a.id);
+      }
+    }
+  });
 }
 
 // ---------------------------------------------------------------- voice (optional)
@@ -470,6 +762,7 @@ function initLive() {
   stream = openStream(route.runId, 0, {
     onEvent(ev) {
       snap = reduce(snap, ev);
+      extras = reduceExtras(extras, ev);
       speakNew();
       markQuiet();
       scheduleRender();
@@ -490,7 +783,10 @@ function initLive() {
     $("kill-confirm").hidden = false;
     $("kill-no").focus();
   });
-  $("kill-no").addEventListener("click", () => ($("kill-confirm").hidden = true));
+  $("kill-no").addEventListener("click", () => {
+    $("kill-confirm").hidden = true;
+    $("kill").focus();
+  });
   $("kill-yes").addEventListener("click", async () => {
     $("kill-confirm").hidden = true;
     await act(() => api.kill(route.runId, "killed from the office UI"), "Kill switch engaged. Agents stop at their next step.", { force: true });
@@ -542,6 +838,7 @@ function renderReplayBar() {
 function seek(k) {
   frame = clampFrame(k, replayEvents.length);
   snap = frames[frame];
+  extras = extraFrames[frame];
   scheduleRender();
 }
 
@@ -578,7 +875,11 @@ async function initReplay() {
   }
   // frames[k] = fold of the first k events; reduce() shares structure, so this is cheap.
   frames = [initialState()];
-  for (const ev of replayEvents) frames.push(reduce(frames[frames.length - 1], ev));
+  extraFrames = [initialExtras()];
+  for (const ev of replayEvents) {
+    frames.push(reduce(frames[frames.length - 1], ev));
+    extraFrames.push(reduceExtras(extraFrames[extraFrames.length - 1], ev));
+  }
   seek(replayEvents.length);
   $("replay-range").addEventListener("input", (e) => {
     stopPlay();
@@ -591,17 +892,16 @@ async function initReplay() {
 // ---------------------------------------------------------------- boot
 
 function boot() {
-  for (const t of ["meeting", "org", "costs", "memos"]) $(`tab-${t}`).addEventListener("click", () => selectTab(t));
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      $("kill-confirm").hidden = true;
-    }
-  });
+  $("brand-mark").innerHTML = buildingSvg("mark").replace('class="px building"', 'class="px building mini-mark"');
   if (route.mode === "home") {
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") $("kill-confirm").hidden = true;
+    });
     initHome();
     return;
   }
   $("office").hidden = false;
+  bindOfficeControls();
   render();
   if (route.mode === "live") initLive();
   else initReplay();
