@@ -55,7 +55,7 @@ def test_provider_error_during_ceo_plan_fails_run(h: Harness) -> None:
     assert rep.status == "failed"
     assert rep.failure_reason == "runtime_error:ProviderAuthError"
     assert not rep.awaiting_approval
-    assert h.types(rep.run_id)[-1] == EventType.RUN_FAILED
+    assert [t for t in h.types(rep.run_id) if t != EventType.ALERT_RAISED][-1] == EventType.RUN_FAILED
 
 
 def test_exception_escaping_a_node_fails_run(h: Harness, monkeypatch: pytest.MonkeyPatch,
@@ -88,7 +88,7 @@ def test_apply_org_error_fails_run(h: Harness, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(ceo_role, "team_agent_specs", broken)
     rep = company.approve(run_id)
     assert rep.status == "failed" and rep.failure_reason == "runtime_error:ValueError"
-    assert h.types(run_id)[-1] == EventType.RUN_FAILED
+    assert [t for t in h.types(run_id) if t != EventType.ALERT_RAISED][-1] == EventType.RUN_FAILED
 
 
 # ---- M6: gate before the inbox is marked read --------------------------------------------
@@ -188,7 +188,7 @@ def test_kill_while_waiting_creates_no_agents(h: Harness, approved: bool) -> Non
     assert {a.name for a in h.store.list_agents(run_id)} == {"ceo"}
     assert not h.events(run_id, EventType.ORG_APPROVED)
     assert not h.events(run_id, EventType.ORG_REJECTED)
-    assert h.types(run_id)[-1] == EventType.RUN_FAILED
+    assert [t for t in h.types(run_id) if t != EventType.ALERT_RAISED][-1] == EventType.RUN_FAILED
 
 
 # ---- L4: double approval ----------------------------------------------------------------

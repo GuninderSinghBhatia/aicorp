@@ -127,3 +127,11 @@ builder's calls: choices the docs left open.
 - builder's call: `LLMResponse` gains `cached` and `fallback_from`; `governed_call` records both on `llm.call` and emits `llm.fallback`. A cached response is still charged at its original usage, so eval cost numbers stay comparable.
 - builder's call: browser auth uses an HttpOnly same-site cookie set by opening `/?token=<t>` once, because `EventSource` cannot send an Authorization header; the UI code needs no auth logic.
 - builder's call: the owner asked for a pixel-art restyle of the office UI during V5. It runs as a sixth parallel stream (S6 UI) owning `src/aicorp/ui/` except `ui/dashboard/` (S3). Behaviour and the event-stream folding rules (`ui/state.js`) do not change.
+
+## V5, Phase 2 (integration)
+
+- builder's call: the sandbox user is fixed at `1000:1000`, matching the `sandbox` user in docker/Dockerfile. A custom seccomp profile must be an existing file; "unconfined" is refused. The runtime name is validated so it cannot smuggle extra docker flags.
+- builder's call: `test_shell_output_and_events_are_redacted` builds its secret at runtime, because V5 policy refuses a tool call whose arguments contain a secret (that refusal is the intended behaviour).
+- builder's call: `runtime.run_ops.end_run` calls `observability.tracing.on_run_end` (accepted CR), and `Settings.from_env` reads `AICORP_OTEL_EXPORTER` and `AICORP_SPEND_ALERT_FRACTION`. The OTLP exporter stays an optional manual install.
+- builder's call: the CI eval gate compares a fake-LLM eval run against `evals/baseline.json` (33 tasks, written from a fake run). Rewrite it with `python -m aicorp.evals.gate --write-baseline` after an intended change in cost.
+

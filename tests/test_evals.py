@@ -20,6 +20,8 @@ from aicorp.services import build_services
 
 TASKS_DIR = Path(__file__).resolve().parents[1] / "evals" / "tasks"
 ALL_TASKS = [p.stem for p in sorted(TASKS_DIR.glob("*.yaml"))]
+# Content tasks (c*) have rubric checks, not pytest hidden suites (see aicorp.evals.content).
+CODE_TASKS = [n for n in ALL_TASKS if not n.startswith("c")]
 
 
 def _solution_files(task: EvalTask) -> dict[str, str]:
@@ -31,13 +33,19 @@ def _solution_files(task: EvalTask) -> dict[str, str]:
 # ---- tasks ---------------------------------------------------------------------------
 
 
-def test_ten_tasks_parse_with_rising_budgets() -> None:
+def test_golden_tasks_parse_with_budgets_rising_by_difficulty() -> None:
     tasks = [load_task(p) for p in task_paths(TASKS_DIR)]
-    assert len(tasks) == 10
-    assert len({t.name for t in tasks}) == 10
-    budgets = [t.budget_usd for t in tasks]
-    assert budgets == sorted(budgets) and budgets[0] < budgets[-1]
-    for t in tasks:
+    assert len({t.name for t in tasks}) == len(tasks)
+    code = [t for t in tasks if t.kind == "code"]
+    assert len(code) >= 30
+    assert len([t for t in tasks if t.kind != "code"]) >= 3  # rubric-scored content tasks
+    order = {"easy": 0, "medium": 1, "hard": 2}
+    by_level = sorted(code, key=lambda t: order[t.difficulty])
+    for lo, hi in zip(by_level, by_level[1:]):
+        if order[lo.difficulty] < order[hi.difficulty]:
+            assert max(t.budget_usd for t in code if t.difficulty == lo.difficulty) <= hi.budget_usd
+    assert {t.difficulty for t in code} == set(order)
+    for t in code:
         assert t.fake_script is not None
         assert all(Path(p).name.startswith("test_") for p in t.hidden_tests)
         for module in _solution_files(t):
@@ -76,7 +84,7 @@ def test_fake_llm_scripts_a_whole_company() -> None:
 # ---- hidden suites: real pytest in tmp dirs -----------------------------------------
 
 
-@pytest.mark.parametrize("name", ALL_TASKS)
+@pytest.mark.parametrize("name", CODE_TASKS)
 def test_hidden_suite_fails_on_empty_module_and_passes_on_solution(
     name: str, tmp_path: Path
 ) -> None:

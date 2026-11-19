@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0] V5 production grade (2026-11-19)
+
+### Added
+- Persistence: Postgres store and LangGraph Postgres checkpointer behind one switch (`AICORP_DATABASE_URL`), SQL migrations in `bus/migrations/`, append-only events enforced in the database; SQLite stays the default.
+- Hash-chained event log per run (`hash = sha256(prev_hash + canonical event)`) and `aicorp audit <run_id>` to verify it.
+- Security: every tool result reaches a model redacted and wrapped in a marked untrusted-data block; per-role least-privilege tools; high-risk tool uses need the owner's approval; secrets in tool arguments are refused; API and UI auth (bearer token or a cookie from `/?token=`), required on non-loopback binds; per-client rate limits; dependency scanning (`pip-audit`) in CI.
+- Hardened sandbox: non-root user (uid 1000), read-only root with a tmpfs `/tmp`, all capabilities dropped, no-new-privileges, Docker's default or a custom seccomp profile (`AICORP_SANDBOX_SECCOMP`), pids limit, no swap, optional gVisor (`AICORP_SANDBOX_RUNTIME=runsc`).
+- Observability: OpenTelemetry traces (one trace per run, spans per agent turn and LLM call; `AICORP_OTEL_EXPORTER=none|console|otlp`), `aicorp metrics [run_id]` folded from the event log (spend per agent matches the ledger), spend and run-failure alerts, and a dashboard at `/dashboard/`.
+- Caching and reliability: LLM response cache for tests and evals (`AICORP_LLM_CACHE`), provider prompt caching, retries with backoff and jitter, per-call timeouts, a fallback model (`AICORP_MODEL_FALLBACK`, `llm.fallback` event), idempotent tool replays, and `aicorp resume <run_id>` after a crash or restart.
+- Evals: 30 golden code tasks across difficulty levels plus 3 rubric-scored content tasks, run traces exported as a dataset, a regression gate (`python -m aicorp.evals.gate`) against `evals/baseline.json`.
+- CI (`.github/workflows/ci.yml`): ruff, tests with the fake LLM, pip-audit, sandbox image build, eval smoke run and the regression gate.
+- Office UI pixel-art restyle (owner's request): office floor with a kanban wall, memo board, CEO office and owner seat, meeting room, team areas with a desk per agent, independent tester/HR room and a sandbox rack; activity feed and pixel font.
+
 ## [0.4.0] V4 office UI and voice (2026-11-17)
 
 ### Added

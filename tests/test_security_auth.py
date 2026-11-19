@@ -209,7 +209,11 @@ def test_browser_flow_with_cookie(app_client) -> None:  # noqa: ANN001
     assert ctl.wait_idle(run_id, 60)
     with client.stream("GET", f"/api/runs/{run_id}/stream") as s:
         assert s.status_code == 200
-        body = "".join(s.iter_text())
+        body = ""
+        for chunk in s.iter_text():  # the run waits at the approval gate: the stream stays open
+            body += chunk
+            if "run.started" in body:
+                break
     assert "run.started" in body
     client.cookies.clear()
     assert client.get("/api/runs").status_code == 401

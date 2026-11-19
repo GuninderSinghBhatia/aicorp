@@ -36,7 +36,11 @@ def end_run(
     run = services.store.get_run(run_id)
     if run.status in TERMINAL:
         return run
-    return services.store.set_run_status(run_id, status, actor_id=actor_id, reason=reason)
+    run = services.store.set_run_status(run_id, status, actor_id=actor_id, reason=reason)
+    from aicorp.observability import tracing  # local: observability imports runtime
+
+    tracing.on_run_end(services, run_id, status=str(status), reason=reason)  # never raises
+    return run
 
 
 def phase_for(status: str) -> str:

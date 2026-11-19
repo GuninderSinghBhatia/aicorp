@@ -228,7 +228,7 @@ def _ends_with(types: list[EventType], terminal: EventType) -> bool:
     """The run's terminal event, followed only by the final HR payroll report (V2 fix:
     finish writes it after the run ended: its llm.call, budget.charged and hr.report)."""
     i = len(types) - 1 - types[::-1].index(terminal)
-    tail = types[i + 1:]
+    tail = [t for t in types[i + 1:] if t != EventType.ALERT_RAISED]  # V5 run-failure alert
     return set(tail) <= _FINAL_PAYROLL and (not tail or tail[-1] == EventType.HR_REPORT)
 
 
@@ -413,7 +413,7 @@ def test_rejection_fails_run(h: Harness) -> None:
     assert [e.payload for e in h.events(run_id, EventType.ORG_REJECTED)] == [{"note": "too big"}]
     assert not h.events(run_id, EventType.ORG_APPROVED)
     assert {a.name for a in h.store.list_agents(run_id)} == {"ceo"}
-    assert h.types(run_id)[-1] == EventType.RUN_FAILED
+    assert [t for t in h.types(run_id) if t != EventType.ALERT_RAISED][-1] == EventType.RUN_FAILED
     assert rep.proposal is not None  # still shows what was rejected
 
 

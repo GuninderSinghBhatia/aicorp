@@ -156,7 +156,7 @@ def test_full_run_trace_covers_every_turn_and_llm_call(
     run_id = _fake_run(capsys)
     services = _services(home)
     events = services.store.events.query(run_id)
-    tracing.on_run_end(services, run_id, status="finished")  # the Lead wires this (CR)
+    # run_ops.end_run already called tracing.on_run_end when the run finished.
 
     spans = [s for s in exporter.get_finished_spans()
              if s.context.trace_id == tracing.trace_id_for(run_id)]

@@ -284,11 +284,12 @@ def _exit(cm: Any, exc: BaseException | None) -> None:
 
 def on_run_end(services: Services, run_id: str, *, status: str,
                reason: str | None = None) -> None:
-    """Run end hook (NOT yet called: see docs/change-requests.md [S3] run_ops.end_run).
+    """Run end hook, called by runtime.run_ops.end_run.
     Exports the run's root span and, for a failed or halted run, emits ONE alert.raised
     (kind "run_failed"). Never raises."""
     try:
-        if status in ("failed", "halted"):
+        # An owner rejecting the org is a decision, not a failure: no alert.
+        if status in ("failed", "halted") and reason != "rejected_by_owner":
             _alert_once(services, run_id, "run_failed", {
                 "kind": "run_failed", "status": status, "reason": reason or "",
                 "message": f"run {status}: {reason or 'no reason given'}"})

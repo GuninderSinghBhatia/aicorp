@@ -165,6 +165,10 @@ class Settings(BaseModel):
             s.fallback_model = fb
         if cache := os.environ.get("AICORP_LLM_CACHE"):
             s.llm_cache_dir = Path(cache)
+        if ex := os.environ.get("AICORP_OTEL_EXPORTER"):
+            s.otel_exporter = ex
+        if frac := os.environ.get("AICORP_SPEND_ALERT_FRACTION"):
+            s.spend_alert_fraction = float(frac)
         if p := os.environ.get("AICORP_PRICES"):
             for model, price in json.loads(p).items():
                 s.prices[model] = ModelPrice(**price)
