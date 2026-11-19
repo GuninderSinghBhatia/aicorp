@@ -702,7 +702,8 @@ function closeDrawer() {
   $("office").dataset.drawer = "closed";
   for (const t of TABS) $(`rail-${t}`).setAttribute("aria-pressed", "false");
   rememberTab(null);
-  if (was) $(`rail-${was}`).focus({ preventScroll: true });
+  const back = was && !$(`rail-${was}`).hidden ? $(`rail-${was}`) : $("rail-team");
+  if (was) back.focus({ preventScroll: true });
 }
 
 /** A tiny envelope flies from the sender's desk to the receiver's desk for each new memo
@@ -818,8 +819,15 @@ function bindOfficeControls() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      $("kill-confirm").hidden = true;
-      if (openTab && !selectedId) closeDrawer();
+      // One layer per press: the kill confirmation first, then a selection, then the panel.
+      if (!$("kill-confirm").hidden) {
+        $("kill-confirm").hidden = true;
+        return;
+      }
+      if (!selectedId && openTab) {
+        closeDrawer();
+        return;
+      }
       if (selectedId) {
         selectedId = null;
         scheduleRender();
