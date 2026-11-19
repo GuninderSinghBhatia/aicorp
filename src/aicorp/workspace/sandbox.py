@@ -198,6 +198,9 @@ def docker_available(timeout_s: float = 5.0) -> bool:
 
 _POLL_S = 0.5
 _PIDS_LIMIT = "256"
+# Matches the `sandbox` user baked into docker/Dockerfile (uid 1000). Never root.
+SANDBOX_USER = "1000:1000"
+_RUNTIME_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _MOUNT_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The only environment a container command gets (never the host's).
 CONTAINER_ENV: dict[str, str] = {
@@ -259,16 +262,33 @@ class DockerSandbox:
 
     def _limits(self) -> list[str]:
         s = self.settings
-        return [
+        mem = str(s.sandbox_memory)
+        args = [
             "--network", "none",
+            "--user", SANDBOX_USER,
             "--cpus", str(s.sandbox_cpus),
-            "--memory", str(s.sandbox_memory),
+            "--memory", mem,
+            "--memory-swap", mem,  # no swap
             "--pids-limit", _PIDS_LIMIT,
             "--read-only",
             "--tmpfs", "/tmp",
             "--security-opt", "no-new-privileges",
             "--cap-drop", "ALL",
         ]
+        seccomp = os.environ.get("AICORP_SANDBOX_SECCOMP", "").strip()
+        if seccomp:
+            prof = Path(seccomp)
+            if "unconfined" in seccomp.lower() or not prof.is_file():
+                raise AicorpError(
+                    f"AICORP_SANDBOX_SECCOMP must be an existing profile file, got {seccomp!r}")
+            args += ["--security-opt", f"seccomp={host_path(prof)}"]
+        # No custom profile: Docker's default seccomp profile applies.
+        runtime = os.environ.get("AICORP_SANDBOX_RUNTIME", "").strip()
+        if runtime:
+            if not _RUNTIME_NAME.match(runtime):
+                raise AicorpError(f"invalid AICORP_SANDBOX_RUNTIME {runtime!r}")
+            args += ["--runtime", runtime]  # e.g. runsc (gVisor)
+        return args
 
     @staticmethod
     def _workdir(cwd: str) -> str:
