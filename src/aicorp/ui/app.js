@@ -204,6 +204,8 @@ function renderAll() {
   renderCosts(v);
   renderMemos(v);
   renderVerdict(v);
+  renderSandbox(v);
+  renderRepo(v);
   renderRail(v);
   flyMail(v);
   syncApproval(v);
@@ -580,7 +582,7 @@ function renderVerdict(v) {
   const railBtn = $("rail-verdict");
   if (!vd) {
     railBtn.hidden = true;
-    if (openTab === "verdict") closeDrawer();
+    if (openTab === "verdict" && (v.event_count || 0) > 0) closeDrawer();
     return;
   }
   railBtn.hidden = false;
@@ -654,10 +656,10 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["team", "activity", "meeting", "org", "costs", "memos", "verdict"];
+const TABS = ["team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
 const TAB_TITLE = {
   team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
-  memos: "Memos", verdict: "Tester verdict",
+  memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
 const panelEl = (t) => $(t === "verdict" ? "verdict" : `panel-${t}`);
@@ -704,6 +706,104 @@ function closeDrawer() {
   rememberTab(null);
   const back = was && !$(`rail-${was}`).hidden ? $(`rail-${was}`) : $("rail-team");
   if (was) back.focus({ preventScroll: true });
+}
+
+
+// ---------------------------------------------------------------- V7: sandboxes and the project repo
+
+const ownerLabel = (v, owner) =>
+  !owner || owner === "shared" ? "Shared sandbox"
+    : owner === "tester" ? "Tester (independent)"
+      : (v.agents[owner] && v.agents[owner].name) || owner;
+
+const short = (sha) => (typeof sha === "string" ? sha.slice(0, 7) : "");
+const safeHref = (u) => (typeof u === "string" && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : "");
+
+function limitText(l) {
+  if (!l || typeof l !== "object") return "";
+  const bits = [];
+  if (typeof l.cpus === "number") bits.push(`${l.cpus} CPU`);
+  if (typeof l.memory_mb === "number") bits.push(`${l.memory_mb} MB memory`);
+  if (typeof l.wall_s === "number") bits.push(`${l.wall_s}s per command`);
+  if (typeof l.disk_mb === "number") bits.push(`${l.disk_mb} MB scratch`);
+  return bits.join(" · ");
+}
+
+function renderSandbox(v) {
+  const el = $("panel-sandbox");
+  const list = Object.values(extras.sandbox || {});
+  if (!list.length) {
+    el.innerHTML = `<p class="empty">No sandbox has started in this run.</p>`;
+    return;
+  }
+  const running = list.filter((e) => e.status === "running").length;
+  const billed = list.reduce((n, e) => n + e.usd, 0);
+  const hits = list.reduce((n, e) => n + e.hits.length, 0);
+  const host = list.some((e) => e.status === "running" && e.isolated === false);
+  const rows = [...list].sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1)).map((e) => {
+    const isoChip = e.isolated === false
+      ? `<span class="chip" data-activity="blocked" title="Agent code runs on this machine, not in a container">on this machine</span>`
+      : `<span class="chip chip-line">${esc(e.kind || "sandbox")}</span>`;
+    const stateChip = e.status === "running"
+      ? `<span class="chip" data-activity="working">running</span>`
+      : `<span class="chip" data-activity="retired">destroyed${e.reason ? `: ${esc(e.reason)}` : ""}</span>`;
+    const lim = limitText(e.limits);
+    const hitsHtml = e.hits.length
+      ? `<ul class="sb-hits">${e.hits.map((h) => `<li>Hit the <strong>${esc(h.limit)}</strong> limit${h.ts ? ` <span class="ago">${esc(ago(h.ts, extras.lastTs))}</span>` : ""}</li>`).join("")}</ul>` : "";
+    return `<li class="sb-card" data-status="${esc(e.status)}">
+      <div class="sb-top"><strong>${esc(ownerLabel(v, e.owner))}</strong>${stateChip}${isoChip}</div>
+      ${lim ? `<p class="hint">${esc(lim)}</p>` : ""}
+      <p class="sb-meta">${e.usd > 0 || e.seconds > 0 ? `Billed <strong>${esc(usd(e.usd))}</strong> for ${esc(Math.round(e.seconds))}s of sandbox time` : "Nothing billed yet"}</p>
+      ${hitsHtml}
+    </li>`;
+  }).join("");
+  el.innerHTML = `
+    <p class="sb-sum"><strong>${running}</strong> running · <strong>${esc(usd(billed))}</strong> billed${hits ? ` · <span class="warn-text">${hits} limit hit${hits === 1 ? "" : "s"}</span>` : ""}</p>
+    ${host ? `<p class="banner-line" data-kind="warn">Some agent code runs on this machine, not in a container. Use Docker for real-model runs.</p>` : ""}
+    <ul class="sb-list">${rows}</ul>
+    <p class="hint">Each agent has its own sandbox and the tester always has a separate one. Sandbox time is billed to the agent like tokens, so it counts toward its budget and the hiring freeze. A sandbox is destroyed when its agent retires, when the run ends, or on the kill switch.</p>`;
+}
+
+function renderRepo(v) {
+  const el = $("panel-repo");
+  const r = extras.repo;
+  if (!r) {
+    el.innerHTML = `<p class="empty">No repository yet. The CEO creates one when the project starts.</p>`;
+    return;
+  }
+  const href = safeHref(r.url);
+  const verdict = v.verdict;
+  const by = (id) => nameOf(v, id);
+  const prs = Object.values(r.prs).sort((a, b) => b.number - a.number);
+  const gate = (pr) => {
+    if (pr.state === "merged") return `<span class="chip" data-activity="working">merged</span>`;
+    if (!verdict) return `<span class="chip" data-activity="idle">waiting for the tester</span>`;
+    return verdict.passed
+      ? `<span class="chip" data-activity="working" title="The CEO can merge only if the tested files match this pull request">tester passed</span>`
+      : `<span class="chip" data-activity="blocked">tester failed</span>`;
+  };
+  const prHtml = prs.length ? `<ul class="rp-list">${prs.map((pr) => `<li class="rp-card">
+      <div class="sb-top"><strong>#${esc(pr.number)} ${esc(pr.title || pr.branch)}</strong>${gate(pr)}</div>
+      <p class="hint">${esc(pr.branch)}${pr.head ? ` @ ${esc(short(pr.head))}` : ""}${pr.by ? ` · opened by ${esc(by(pr.by))}` : ""}${pr.state === "merged" && pr.mergedBy ? ` · merged by ${esc(by(pr.mergedBy))}` : ""}</p>
+    </li>`).join("")}</ul>` : `<p class="empty">No pull requests yet.</p>`;
+  const branches = Object.values(r.branches);
+  const brHtml = branches.length ? `<ul class="rp-list">${branches.map((b) => `<li class="rp-row"><span>${esc(b.name)}</span>
+      <span class="hint">${esc(b.pushes)} push${b.pushes === 1 ? "" : "es"}${b.sha ? ` · ${esc(short(b.sha))}` : ""}${b.by ? ` · ${esc(by(b.by))}` : ""}</span></li>`).join("")}</ul>` : `<p class="empty">No branches yet.</p>`;
+  const denied = r.denied.length ? `<h3>Refused</h3><ul class="rp-list">${[...r.denied].reverse().slice(0, 6).map((d) => `<li class="rp-card" data-tone="warn">
+      <strong>${esc(d.tool || "repo action")}</strong>${d.by ? ` <span class="hint">${esc(by(d.by))}</span>` : ""}
+      <p class="hint">${esc(d.reason)}</p></li>`).join("")}</ul>` : "";
+  el.innerHTML = `
+    <div class="rp-head">
+      <strong class="rp-name">${esc(r.name || "(repo)")}</strong>
+      <span class="chip chip-line">${r.private ? "private" : "public"}</span>
+      ${r.revoked ? `<span class="chip" data-activity="retired" title="${esc(r.revoked.reason || "")}">access revoked</span>` : `<span class="chip" data-activity="working">access open</span>`}
+    </div>
+    ${href ? `<p class="hint"><a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(href)}</a></p>` : ""}
+    <p class="sb-sum"><strong>${esc(r.commits)}</strong> push${r.commits === 1 ? "" : "es"} this run${r.pushesLastHour ? ` · ${esc(r.pushesLastHour)} in the last hour` : ""}</p>
+    <h3>Pull requests</h3>${prHtml}
+    <h3>Branches</h3>${brHtml}
+    ${denied}
+    <p class="hint">Only builders and fixers write. The CEO merges only after the independent tester passes exactly what is in the pull request. The access token never enters a sandbox, and it is dropped when the run ends or on the kill switch.</p>`;
 }
 
 /** A tiny envelope flies from the sender's desk to the receiver's desk for each new memo
@@ -763,6 +863,20 @@ function renderRail(v) {
   badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
   const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
   badge("costs", ratio >= 0.8 ? `${Math.min(999, Math.round(ratio * 100))}%` : "", ratio >= 1 ? "danger" : "warn");
+  const sbs = Object.values(extras.sandbox || {});
+  const repo = extras.repo;
+  const hasSandbox = sbs.length > 0;
+  const hasRepo = Boolean(repo && (repo.name || repo.denied.length || repo.revoked));
+  $("rail-sandbox").hidden = !hasSandbox;
+  $("rail-repo").hidden = !hasRepo;
+  const loaded = (v.event_count || 0) > 0; // before the first events arrive a deep link must stay open
+  if (loaded && !hasSandbox && openTab === "sandbox") closeDrawer();
+  if (loaded && !hasRepo && openTab === "repo") closeDrawer();
+  const running = sbs.filter((e) => e.status === "running").length;
+  const hits = sbs.reduce((n, e) => n + e.hits.length, 0);
+  badge("sandbox", hits ? "!" : running ? String(running) : "", hits ? "warn" : "");
+  const openPrs = repo ? Object.values(repo.prs).filter((p) => p.state === "open").length : 0;
+  badge("repo", repo && repo.denied.length && !openPrs ? "!" : openPrs ? String(openPrs) : "", repo && repo.denied.length ? "warn" : "");
   $("rail-meeting").dataset.attention = String(Boolean(pend && pend.kind === "meeting"));
 }
 

@@ -8,7 +8,96 @@ export const FEED_MAX = 80;
 const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "freeze.off"]);
 
 export function initialExtras() {
-  return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "" };
+  return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "", sandbox: {}, repo: null };
+}
+
+// ---- V7: per-agent sandboxes and the project repo, folded from their events ----------------
+
+const SHARED = "shared"; // the run's one shared sandbox (per-agent sandboxes off) has no owner
+const MAX_HITS = 8;
+const MAX_LIST = 20;
+const str = (v, d = "") => (typeof v === "string" ? v : d);
+const num = (v, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+
+/** The sandbox entry for an owner id ("" = the shared one), created on first sight. */
+function sandboxEntry(map, owner) {
+  const key = owner || SHARED;
+  return map[key] || { key, owner: owner || "", kind: "", isolated: true, status: "running", limits: null, reason: "", usd: 0, seconds: 0, hits: [], startedTs: "" };
+}
+
+function foldSandbox(map, ev, p) {
+  const owner = str(p.owner) || (ev.type === "sandbox.limit_hit" ? str(p.agent) : "") || (ev.type === "sandbox.charged" ? str(ev.actor_id) : "");
+  const cur = sandboxEntry(map, owner);
+  const e = { ...cur, hits: cur.hits };
+  switch (ev.type) {
+    case "sandbox.started":
+      e.status = "running";
+      e.kind = str(p.kind, e.kind);
+      e.isolated = p.isolated === false ? false : e.kind !== "subprocess";
+      e.limits = p.limits && typeof p.limits === "object" ? p.limits : e.limits;
+      e.startedTs = str(ev.ts, e.startedTs);
+      e.reason = "";
+      break;
+    case "sandbox.closed":
+    case "sandbox.destroyed":
+      e.status = "destroyed";
+      e.kind = str(p.kind, e.kind);
+      e.reason = str(p.reason, e.reason);
+      break;
+    case "sandbox.limit_hit":
+      e.hits = [...e.hits, { limit: str(p.limit, "limit"), ts: str(ev.ts) }].slice(-MAX_HITS);
+      break;
+    case "sandbox.charged":
+      e.usd = cur.usd + num(p.usd);
+      e.seconds = cur.seconds + num(p.seconds);
+      break;
+    default:
+      return map;
+  }
+  return { ...map, [e.key]: e };
+}
+
+/** The project repo: branches, pushes, pull requests, refusals and the token's fate. */
+function foldRepo(repo, ev, p) {
+  const r = repo || { name: "", url: "", private: true, branches: {}, prs: {}, pushes: [], denied: [], revoked: null, commits: 0, pushesLastHour: 0 };
+  const n = { ...r };
+  switch (ev.type) {
+    case "repo.created":
+      n.name = str(p.repo, r.name);
+      n.url = str(p.url, r.url);
+      n.private = p.private !== false;
+      break;
+    case "repo.branch_created":
+      n.branches = { ...r.branches, [str(p.branch)]: { name: str(p.branch), sha: str(p.sha), by: str(ev.actor_id), pushes: 0 } };
+      break;
+    case "repo.pushed": {
+      const b = r.branches[str(p.branch)] || { name: str(p.branch), by: str(ev.actor_id), pushes: 0 };
+      n.branches = { ...r.branches, [b.name]: { ...b, sha: str(p.sha), pushes: b.pushes + 1 } };
+      n.pushes = [...r.pushes, { branch: b.name, sha: str(p.sha), by: str(ev.actor_id), ts: str(ev.ts) }].slice(-MAX_LIST);
+      n.commits = num(p.commits_in_run, r.commits + 1);
+      n.pushesLastHour = num(p.pushes_last_hour, r.pushesLastHour);
+      break;
+    }
+    case "repo.pr_opened":
+      n.prs = { ...r.prs, [num(p.pr)]: { number: num(p.pr), branch: str(p.branch), title: str(p.title), head: str(p.head_sha), url: str(p.url), state: "open", by: str(ev.actor_id) } };
+      break;
+    case "repo.merged": {
+      const k = num(p.pr);
+      const pr = r.prs[k] || { number: k, branch: str(p.branch), title: "", head: str(p.head_sha), url: "", by: "" };
+      n.prs = { ...r.prs, [k]: { ...pr, state: "merged", mergeSha: str(p.sha), mergedBy: str(ev.actor_id) } };
+      break;
+    }
+    case "repo.denied":
+      n.denied = [...r.denied, { tool: str(p.tool), reason: str(p.reason), by: str(ev.actor_id), ts: str(ev.ts) }].slice(-MAX_LIST);
+      break;
+    case "repo.token_revoked":
+      n.revoked = { reason: str(p.reason), ts: str(ev.ts), backend: str(p.backend) };
+      if (!n.name && str(p.repo)) n.name = str(p.repo);
+      break;
+    default:
+      return repo;
+  }
+  return n;
 }
 
 function slim(ev) {
@@ -33,12 +122,24 @@ export function reduceExtras(x, ev) {
       if (typeof ev.target_id === "string" && typeof p.model === "string") n.models = { ...x.models, [ev.target_id]: p.model };
       break;
     case "sandbox.started":
-      n.sandboxes = x.sandboxes + 1;
-      break;
     case "sandbox.closed":
-    case "sandbox.killed":
     case "sandbox.destroyed":
+    case "sandbox.limit_hit":
+    case "sandbox.charged":
+      n.sandbox = foldSandbox(x.sandbox, ev, p);
+      n.sandboxes = Object.values(n.sandbox).filter((e) => e.status === "running").length;
+      break;
+    case "sandbox.killed":
       n.sandboxes = Math.max(0, x.sandboxes - 1);
+      break;
+    case "repo.created":
+    case "repo.branch_created":
+    case "repo.pushed":
+    case "repo.pr_opened":
+    case "repo.merged":
+    case "repo.denied":
+    case "repo.token_revoked":
+      n.repo = foldRepo(x.repo, ev, p);
       break;
     case "test.started":
       n.testing = true;
@@ -47,7 +148,11 @@ export function reduceExtras(x, ev) {
     case "run.finished":
     case "run.failed":
       n.testing = false;
-      if (ev.type !== "test.verdict") n.sandboxes = 0;
+      if (ev.type !== "test.verdict") {
+        n.sandboxes = 0;
+        // the run is over: every sandbox of it is gone (the runtime destroys them all)
+        n.sandbox = Object.fromEntries(Object.entries(x.sandbox).map(([k, e]) => [k, e.status === "running" ? { ...e, status: "destroyed", reason: e.reason || "run ended" } : e]));
+      }
       break;
     default:
       break;
