@@ -235,7 +235,7 @@ def _run_shell(ctx: ToolContext, args: RunShellArgs) -> str:
     before = snapshot_files(ws.root, ws.list_files())
     from aicorp.workspace.sandbox import sandbox_for  # V3: every command runs in the run's sandbox
 
-    result = sandbox_for(ctx.services, ctx.run_id).run(
+    result = sandbox_for(ctx.services, ctx.run_id, ctx.agent.id).run(
         args.cmd, timeout_s=timeout, output_cap=settings.shell_output_cap_chars,
         should_stop=kill_probe(ctx),
     )

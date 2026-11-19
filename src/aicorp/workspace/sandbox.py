@@ -30,13 +30,32 @@ DockerSandbox details (S4):
 - Lifecycle changes are logged (logger `aicorp.sandbox`) and, when SandboxManager has a
   store, emitted as events: sandbox.started, sandbox.killed, sandbox.closed (docker), and
   sandbox.started / sandbox.closed with kind "subprocess" for the dev fallback.
+
+V7 (docs/sandbox-and-github.md, stream S1):
+- settings.sandbox_per_agent: one sandbox per (run, owner) via SandboxManager.for_owner
+  (docker: container `aicorp-<run>-<owner>`; subprocess: a private scratch dir). The tester
+  (owner "tester") is separate from every team sandbox. Only the project workspace is shared;
+  each sandbox also has a private writable scratch area of settings.sandbox_disk_mb
+  (docker: a size-limited tmpfs at /scratch).
+- Limits (cpus, memory, per-command wall time, scratch disk) come from the settings and may be
+  lowered per sandbox (sandbox_create), never raised. A limit hit emits sandbox.limit_hit and
+  is reported in the command output.
+- Network: `--network none`; with settings.sandbox_network_allow the sandbox joins an
+  internal docker network and reaches the world only through the in-process allowlisting
+  proxy (workspace/egress.py). That docker network wiring is NOT tested against a daemon.
+- Docker runtime is billed to the agent (MeteredSandbox, ledger.charge_sandbox); the
+  subprocess fallback is free.
 """
 
 from __future__ import annotations
 
+import base64
+import dataclasses
 import logging
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -46,7 +65,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from aicorp.config import Settings
-from aicorp.errors import AicorpError
+from aicorp.errors import AicorpError, Halted, ToolDenied, TurnAborted
 from aicorp.redact import redact
 from aicorp.tools.shell import ShellResult, cap_tail, run_command
 
@@ -90,11 +109,67 @@ class Sandbox(Protocol):
         ...
 
 
+_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmg]?)b?\s*$", re.I)
+_SCRATCH_MAX_BYTES = 256 * 1024
+
+
+def parse_memory_mb(value: str | int | float) -> int:
+    """"1g" -> 1024, "512m" -> 512, "2048" -> 2048 (a bare number is MB)."""
+    m = _SIZE.match(str(value))
+    if not m:
+        raise AicorpError(f"cannot parse a memory size from {value!r}")
+    n, unit = float(m.group(1)), m.group(2).lower()
+    mb = n * {"": 1, "m": 1, "k": 1 / 1024, "g": 1024}[unit]
+    return max(int(mb), 1)
+
+
+def scratch_rel(path: str) -> str | None:
+    """`/scratch/a/b` -> "a/b" (validated, no traversal); None when `path` is not under
+    /scratch. A bare "/scratch" is the scratch root ("")."""
+    norm = path.replace("\\", "/")
+    if norm.rstrip("/") == "/scratch":
+        return ""
+    if not norm.startswith("/scratch/"):
+        return None
+    if "\x00" in path or ":" in path:
+        raise ToolDenied(f"path not allowed: {path!r}")
+    parts = [p for p in norm[len("/scratch/"):].split("/") if p not in ("", ".")]
+    if any(p == ".." for p in parts):
+        raise ToolDenied(f"path not allowed: {path!r} (no '..')")
+    return "/".join(parts)
+
+
+def scan_limits(res: ShellResult, *, timeout_s: float, owner: str | None, kind: str,
+                emit: Callable[[str, dict[str, Any]], None]) -> ShellResult:
+    """Report a limit hit: a timeout (time), SIGKILL from the memory cgroup (memory, docker
+    exit 137) or a full scratch disk (disk) emits sandbox.limit_hit {limit, agent} and gets a
+    clear line in the output so the agent knows why its command died."""
+    who = owner or ""
+    if res.timed_out:
+        emit("sandbox.limit_hit", {"limit": "time", "agent": who, "seconds": timeout_s})
+        return res
+    if kind == "docker" and res.exit_code == 137 and not res.killed:
+        emit("sandbox.limit_hit", {"limit": "memory", "agent": who})
+        return dataclasses.replace(
+            res, output=res.output + "\n[killed: memory limit exceeded (SIGKILL, exit 137)]")
+    if kind == "docker" and "No space left on device" in res.output:
+        emit("sandbox.limit_hit", {"limit": "disk", "agent": who})
+        return dataclasses.replace(
+            res, output=res.output + "\n[disk limit reached: no space left in /scratch]")
+    return res
+
+
 class SubprocessSandbox:
     kind = "subprocess"
 
-    def __init__(self, workspace_root: Path) -> None:
+    def __init__(self, workspace_root: Path, *, owner: str | None = None,
+                 scratch: Path | None = None, wall_s: float | None = None,
+                 on_event: Callable[[str, dict[str, Any]], None] | None = None) -> None:
         self.root = Path(workspace_root)
+        self.owner = owner
+        self.scratch = Path(scratch) if scratch is not None else None
+        self.wall_s = wall_s
+        self._on_event = on_event or (lambda _t, _p: None)
         self._mounts: dict[str, Path] = {}
 
     def run(self, cmd: str, *, timeout_s: float, output_cap: int,
@@ -102,13 +177,45 @@ class SubprocessSandbox:
             ro_mounts: dict[str, Path] | None = None, cwd: str = "") -> ShellResult:
         self._mounts.update(ro_mounts or {})
         where = self.root / cwd if cwd else self.root
-        return run_command(cmd, where, timeout_s, output_cap, should_stop=should_stop)
+        if self.wall_s:
+            timeout_s = min(timeout_s, self.wall_s)
+        res = run_command(cmd, where, timeout_s, output_cap, should_stop=should_stop)
+        if self.owner is None:
+            return res
+        return scan_limits(res, timeout_s=timeout_s, owner=self.owner, kind=self.kind,
+                           emit=self._on_event)
 
     def mount_path(self, name: str) -> str:
         return str(self._mounts[name])
 
+    # -- private scratch area (a host directory in this dev fallback) --
+
+    def _scratch_file(self, rel: str) -> Path:
+        if self.scratch is None:
+            raise ToolDenied("this sandbox has no private scratch area")
+        base = self.scratch.resolve()
+        target = base.joinpath(*[p for p in rel.split("/") if p]).resolve()
+        if not target.is_relative_to(base) or target == base:
+            raise ToolDenied(f"path not allowed inside /scratch: {rel!r}")
+        return target
+
+    def read_scratch(self, rel: str) -> str:
+        f = self._scratch_file(rel)
+        if not f.is_file():
+            raise FileNotFoundError(f"no such file: /scratch/{rel}")
+        return f.read_text(encoding="utf-8", errors="replace")
+
+    def write_scratch(self, rel: str, content: str) -> None:
+        f = self._scratch_file(rel)
+        data = content.encode("utf-8")
+        if len(data) > _SCRATCH_MAX_BYTES:
+            raise ToolDenied(f"content too large ({len(data)} bytes, max {_SCRATCH_MAX_BYTES})")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+
     def close(self) -> None:
-        return None
+        if self.scratch is not None:
+            shutil.rmtree(self.scratch, ignore_errors=True)
 
 
 class SandboxManager:
@@ -121,6 +228,9 @@ class SandboxManager:
         self.store = store  # V3: when given, sandbox lifecycle changes become events
         self._lock = threading.Lock()
         self._by_run: dict[str, Sandbox] = {}
+        self._by_owner: dict[tuple[str, str], Sandbox] = {}  # V7 per-agent
+        self._proxy: Any = None  # V7 egress proxy (workspace/egress.py), started lazily
+        self.ledger: Any = None  # V7: bound by sandbox_for / lazily built; bills sandbox time
 
     def _emit(self, run_id: str, type_: str, payload: dict[str, Any]) -> None:
         if self.store is None:
@@ -168,30 +278,271 @@ class SandboxManager:
         return DockerSandbox(run_id, workspace_root, self.settings,
                              on_event=lambda t, p: self._emit(run_id, t, p))
 
-    # ---- V7: per-agent sandboxes (S1 implements; Phase 0 keeps one sandbox per run) ----
+    # ---- V7: per-agent sandboxes (docs/sandbox-and-github.md) ----
+
+    def bind_ledger(self, ledger: Any) -> None:
+        """The services' ledger: sandbox runtime is billed (and capped) through it, so the
+        reservation rules of the token budget apply."""
+        if ledger is not None:
+            self.ledger = ledger
+
+    def _billing_ledger(self) -> Any:
+        if self.ledger is None and self.store is not None:
+            from aicorp.governance.ledger import BudgetLedger
+
+            self.ledger = BudgetLedger(self.store, self.settings)
+        return self.ledger
+
+    def effective_limits(self, requested: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Per-sandbox limits: the settings ceilings, lowered (never raised) by a request."""
+        s = self.settings
+        ceil: dict[str, Any] = {
+            "cpus": float(s.sandbox_cpus), "memory_mb": parse_memory_mb(s.sandbox_memory),
+            "wall_s": int(s.sandbox_wall_s), "disk_mb": int(s.sandbox_disk_mb)}
+        out = dict(ceil)
+        for k, v in (requested or {}).items():
+            if v is not None and k in ceil:
+                out[k] = min(v, ceil[k])
+        return out
+
+    def _require_docker(self) -> None:
+        if self.settings.sandbox == "docker" and not docker_available():
+            raise AicorpError(
+                "AICORP_SANDBOX=docker but the Docker daemon is not answering "
+                "(`docker info` failed). Start Docker and build the image "
+                f"{self.settings.sandbox_image!r} (see docker/README.md), or set "
+                "AICORP_SANDBOX=auto or subprocess.")
+
+    def _proxy_url(self) -> str | None:
+        """Start the egress proxy on first use; None when no allowlist is configured."""
+        allow = [h for h in self.settings.sandbox_network_allow if h and h.strip()]
+        if not allow:
+            return None
+        with self._lock:
+            if self._proxy is None:
+                from aicorp.workspace.egress import EgressProxy
+
+                self._proxy = EgressProxy(allow, host="0.0.0.0").start()  # noqa: S104
+                _log.info("egress proxy listening on port %s allow=%s", self._proxy.port, allow)
+            return f"http://host.docker.internal:{self._proxy.port}"
+
+    def stop_proxy(self) -> None:
+        with self._lock:
+            proxy, self._proxy = self._proxy, None
+        if proxy is not None:
+            proxy.stop()
+
+    def _docker_owner(self, run_id: str, workspace_root: Path, owner: str,
+                      limits: dict[str, Any]) -> Sandbox:
+        return DockerSandbox(run_id, workspace_root, self.settings,
+                             on_event=lambda t, p: self._emit(
+                                 run_id, t, {"kind": "docker", **p, "owner": owner}),
+                             owner=owner, limits=limits, proxy_url=self._proxy_url())
+
+    def _owner_sandbox(self, run_id: str, workspace_root: Path, owner: str,
+                       limits: dict[str, Any] | None = None) -> Sandbox:
+        key = (run_id, owner)
+        with self._lock:
+            sb = self._by_owner.get(key)
+            if sb is not None:
+                return sb
+            self._require_docker()
+            lim = self.effective_limits(limits)
+            if self.kind() == "docker":
+                sb = self._docker_owner(run_id, workspace_root, owner, lim)
+                self._by_owner[key] = sb
+                return sb  # sandbox.started is emitted when the container actually starts
+            from aicorp.tools.test_runner import scratch_mkdtemp
+
+            scratch = Path(scratch_mkdtemp(f"aicorp-scratch-{owner[:12]}-"))
+            sb = SubprocessSandbox(
+                workspace_root, owner=owner, scratch=scratch, wall_s=lim["wall_s"],
+                on_event=lambda t, p: self._emit(
+                    run_id, t, {"kind": "subprocess", **p, "owner": owner}))
+            self._by_owner[key] = sb
+        self._emit(run_id, "sandbox.started",
+                   {"kind": "subprocess", "owner": owner, "isolated": False,
+                    "limits": lim, "warning": HOST_SANDBOX_WARNING})
+        _warn_host_sandbox_once()
+        return sb
 
     def for_owner(self, run_id: str, workspace_root: Path, owner: str | None) -> Sandbox:
-        """The sandbox of an agent id or "tester". Phase 0: the run's sandbox."""
-        return self.for_run(run_id, workspace_root)
+        """The sandbox of an agent id or "tester". settings.sandbox_per_agent off (or no
+        owner): the run's single sandbox, as before. On: one sandbox per (run, owner); the
+        tester is separate from every team sandbox. Docker sandboxes come back wrapped so
+        their runtime is billed to the owner."""
+        if not self.settings.sandbox_per_agent or not owner:
+            sb = self.for_run(run_id, workspace_root)
+        else:
+            sb = self._owner_sandbox(run_id, workspace_root, owner)
+        if owner and getattr(sb, "kind", "") == "docker":
+            return MeteredSandbox(sb, self, run_id, owner)  # type: ignore[return-value]
+        return sb
+
+    def create(self, run_id: str, workspace_root: Path, owner: str,
+               limits: dict[str, Any] | None = None) -> tuple[Sandbox, str]:
+        """sandbox_create: the owner's own sandbox (recreated when limits are given and one
+        exists). Returns (sandbox, note)."""
+        if not self.settings.sandbox_per_agent:
+            return (self.for_run(run_id, workspace_root),
+                    "per-agent sandboxes are off: you share the run's sandbox, limits unchanged")
+        if limits and (run_id, owner) in self._by_owner:
+            self.destroy_owner(run_id, owner, "recreated with new limits")
+        sb = self._owner_sandbox(run_id, workspace_root, owner, limits)
+        start = getattr(sb, "start", None)
+        if callable(start):
+            err = start()
+            if err:
+                raise AicorpError(err)
+        return sb, "ready"
+
+    def owner_sandbox_exists(self, run_id: str, owner: str) -> bool:
+        with self._lock:
+            return (run_id, owner) in self._by_owner
+
+    def sandboxes_of(self, run_id: str) -> list[tuple[str | None, Sandbox]]:
+        with self._lock:
+            out: list[tuple[str | None, Sandbox]] = []
+            if run_id in self._by_run:
+                out.append((None, self._by_run[run_id]))
+            out += [(o, sb) for (r, o), sb in self._by_owner.items() if r == run_id]
+            return out
 
     def destroy_owner(self, run_id: str, owner: str, reason: str = "") -> bool:
         """Destroy one owner's sandbox (HR on retire/stale, sandbox_destroy). Emits
-        sandbox.destroyed. True when there was one. Phase 0: no-op."""
-        return False
+        sandbox.destroyed. True when there was one (with per-agent sandboxes off the owner
+        has none of its own and nothing is destroyed)."""
+        with self._lock:
+            sb = self._by_owner.pop((run_id, owner), None)
+        if sb is None:
+            return False
+        self._destroy(run_id, owner, sb, reason)
+        return True
+
+    def _destroy(self, run_id: str, owner: str | None, sb: Sandbox, reason: str) -> None:
+        try:
+            sb.close()
+        except Exception:  # noqa: BLE001 - destroying must always finish
+            _log.warning("sandbox close failed run=%s owner=%s", run_id, owner, exc_info=True)
+        _log.info("sandbox.destroyed run=%s owner=%s kind=%s reason=%s", run_id, owner,
+                  sb.kind, reason)
+        self._emit(run_id, "sandbox.destroyed",
+                   {"owner": owner or "", "kind": sb.kind, "reason": reason})
 
     def destroy_all(self, run_id: str, reason: str = "") -> int:
-        """Kill switch and run end: stop and destroy every sandbox of the run. Returns how
-        many. Phase 0: closes the run's sandbox."""
-        self.close(run_id)
-        return 1
+        """Kill switch and run end: stop and destroy every sandbox of the run (the shared
+        one and each agent's). Returns how many; emits sandbox.destroyed for each."""
+        with self._lock:
+            shared = self._by_run.pop(run_id, None)
+            owned = [(o, self._by_owner.pop((r, o))) for (r, o) in list(self._by_owner)
+                     if r == run_id]
+        count = 0
+        if shared is not None:
+            self._destroy(run_id, None, shared, reason)
+            if shared.kind == "subprocess":
+                self._emit(run_id, "sandbox.closed", {"kind": "subprocess"})
+            count += 1
+        for owner, sb in owned:
+            self._destroy(run_id, owner, sb, reason)
+            count += 1
+        with self._lock:
+            idle = not self._by_run and not self._by_owner
+        if idle:
+            self.stop_proxy()
+        return count
 
     def close(self, run_id: str) -> None:
+        """Stop the run's team sandboxes (the shared one and every agent's, NOT the
+        tester's) so the workspace is quiescent. They are recreated lazily."""
         with self._lock:
             sb = self._by_run.pop(run_id, None)
+            owned = [(o, self._by_owner.pop((r, o))) for (r, o) in list(self._by_owner)
+                     if r == run_id and o != "tester"]
         if sb is not None:
             sb.close()
             if sb.kind == "subprocess":
                 self._emit(run_id, "sandbox.closed", {"kind": "subprocess"})
+        for owner, osb in owned:
+            osb.close()
+            if osb.kind == "subprocess":
+                self._emit(run_id, "sandbox.closed", {"kind": "subprocess", "owner": owner})
+
+
+class MeteredSandbox:
+    """A docker sandbox seen by one owner: every command is billed to that agent at
+    settings.sandbox_usd_per_second, and its timeout is capped by what the agent and the
+    company can still afford, so the hard budget cap holds (V1-V5 reservation rules). All
+    other attributes (kind, root, mount_path, close, ...) delegate to the real sandbox."""
+
+    def __init__(self, inner: Sandbox, mgr: SandboxManager, run_id: str, owner: str) -> None:
+        self._inner = inner
+        self._mgr = mgr
+        self._run_id = run_id
+        self._owner = owner
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def _agent_id(self) -> str | None:
+        store = self._mgr.store
+        if store is None:
+            return None
+        try:
+            if self._owner == "tester":
+                return next((a.id for a in store.list_agents(self._run_id)
+                             if a.role == "tester"), None)
+            return store.get_agent(self._owner).id
+        except Exception:  # noqa: BLE001 - an unknown owner is simply not billed
+            return None
+
+    def run(self, cmd: str, *, timeout_s: float, output_cap: int,
+            should_stop: Callable[[], bool] | None = None,
+            ro_mounts: dict[str, Path] | None = None, cwd: str = "") -> ShellResult:
+        mgr = self._mgr
+        rate = mgr.settings.sandbox_usd_per_second
+        ledger = mgr._billing_ledger()
+        agent_id = self._agent_id()
+
+        def go(t: float) -> ShellResult:
+            return self._inner.run(cmd, timeout_s=t, output_cap=output_cap,
+                                   should_stop=should_stop, ro_mounts=ro_mounts, cwd=cwd)
+
+        if ledger is None or agent_id is None or rate <= 0:
+            return go(timeout_s)
+        store = mgr.store
+        spec = store.get_agent(agent_id)
+        free = min(ledger.agent_remaining(spec) - ledger.agent_reserved(agent_id),
+                   ledger.company_remaining(self._run_id) - ledger.reserved(self._run_id))
+        affordable = int(max(free, 0.0) / rate)
+        timeout = min(timeout_s, float(affordable))
+        if timeout < 1:
+            mgr._emit(self._run_id, "sandbox.limit_hit",
+                      {"limit": "budget", "agent": self._owner})
+            return ShellResult(
+                exit_code=125, timed_out=False,
+                output="[sandbox refused: not enough budget left to pay for sandbox time]")
+        try:
+            hold = ledger.reserve(self._run_id, agent_id, timeout * rate)
+        except (TurnAborted, Halted):
+            mgr._emit(self._run_id, "sandbox.limit_hit",
+                      {"limit": "budget", "agent": self._owner})
+            return ShellResult(
+                exit_code=125, timed_out=False,
+                output="[sandbox refused: not enough budget left to pay for sandbox time]")
+        t0 = time.monotonic()
+        try:
+            res = go(timeout)
+        except BaseException:
+            ledger.charge_sandbox(agent_id, time.monotonic() - t0, run_id=self._run_id,
+                                  reservation=hold)
+            raise
+        ledger.charge_sandbox(agent_id, time.monotonic() - t0, run_id=self._run_id,
+                              reservation=hold)
+        if timeout < timeout_s and res.timed_out:
+            res = dataclasses.replace(
+                res, output=res.output + "\n[the time limit was cut to what your budget "
+                                         "can pay for]")
+        return res
 
 
 def sandbox_for(services: object, run_id: str, owner: str | None = None) -> Sandbox:
@@ -201,12 +552,12 @@ def sandbox_for(services: object, run_id: str, owner: str | None = None) -> Sand
     V7 (docs/sandbox-and-github.md): `owner` is an agent id, or "tester" for the independent
     tester's own sandbox. With settings.sandbox_per_agent off (the default) every owner
     shares the run's sandbox, exactly as before. With it on, each owner gets its own
-    container; the project workspace is the only thing they share. S1 implements
-    SandboxManager.for_owner."""
+    container; the project workspace is the only thing they share."""
     ws = services.workspaces.get(run_id)  # type: ignore[attr-defined]
     mgr = getattr(services, "sandboxes", None)
     if mgr is None:
         return SubprocessSandbox(ws.root)
+    mgr.bind_ledger(getattr(services, "ledger", None))
     return mgr.for_owner(run_id, ws.root, owner)
 
 
@@ -257,9 +608,13 @@ CONTAINER_ENV: dict[str, str] = {
 }
 
 
-def container_name(run_id: str) -> str:
-    """`aicorp-<run_id lowercased>`, with characters docker rejects replaced by '-'."""
-    return "aicorp-" + re.sub(r"[^a-z0-9_.-]", "-", run_id.lower())
+def container_name(run_id: str, owner: str | None = None) -> str:
+    """`aicorp-<run_id lowercased>`, with characters docker rejects replaced by '-'; with an
+    owner (V7, per-agent sandboxes) `aicorp-<run>-<owner>`."""
+    name = "aicorp-" + re.sub(r"[^a-z0-9_.-]", "-", run_id.lower())
+    if owner:
+        name += "-" + re.sub(r"[^a-z0-9_.-]", "-", owner.lower())
+    return name
 
 
 def host_path(path: Path) -> str:
@@ -285,12 +640,18 @@ class DockerSandbox:
     kind = "docker"
 
     def __init__(self, run_id: str, workspace_root: Path, settings: Settings,
-                 on_event: Callable[[str, dict[str, Any]], None] | None = None) -> None:
+                 on_event: Callable[[str, dict[str, Any]], None] | None = None, *,
+                 owner: str | None = None, limits: dict[str, Any] | None = None,
+                 proxy_url: str | None = None) -> None:
         self._on_event = on_event or (lambda _t, _p: None)
         self.run_id = run_id
         self.root = Path(workspace_root)
         self.settings = settings
-        self.name = container_name(run_id)
+        self.owner = owner  # V7: set -> a per-agent sandbox with a private /scratch tmpfs
+        self.limits = dict(limits or {})
+        self.proxy_url = proxy_url  # V7: set -> egress through the allowlisting proxy
+        self.wall_s: float | None = self.limits.get("wall_s") if owner else None
+        self.name = container_name(run_id, owner)
         self._lock = threading.Lock()
         self._started = False
         self._closed = False
@@ -309,11 +670,20 @@ class DockerSandbox:
 
     def _limits(self) -> list[str]:
         s = self.settings
-        mem = str(s.sandbox_memory)
+        mem = f"{self.limits['memory_mb']}m" if "memory_mb" in self.limits else str(
+            s.sandbox_memory)
+        cpus = f"{self.limits['cpus']:g}" if "cpus" in self.limits else str(s.sandbox_cpus)
+        if self.proxy_url:
+            # Deny by default stays true: the internal network has no route out, only the
+            # allowlisting proxy on the host is reachable (via host.docker.internal).
+            net = ["--network", self.network_name(),
+                   "--add-host", "host.docker.internal:host-gateway"]
+        else:
+            net = ["--network", "none"]
         args = [
-            "--network", "none",
+            *net,
             "--user", SANDBOX_USER,
-            "--cpus", str(s.sandbox_cpus),
+            "--cpus", cpus,
             "--memory", mem,
             "--memory-swap", mem,  # no swap
             "--pids-limit", _PIDS_LIMIT,
@@ -322,6 +692,9 @@ class DockerSandbox:
             "--security-opt", "no-new-privileges",
             "--cap-drop", "ALL",
         ]
+        if self.owner:  # private, size-limited scratch area (the disk limit)
+            disk = int(self.limits.get("disk_mb") or s.sandbox_disk_mb)
+            args += ["--tmpfs", f"/scratch:rw,size={disk}m,mode=0700,uid=1000,gid=1000"]
         seccomp = os.environ.get("AICORP_SANDBOX_SECCOMP", "").strip()
         if seccomp:
             prof = Path(seccomp)
@@ -346,10 +719,22 @@ class DockerSandbox:
             raise AicorpError(f"cwd escapes the workspace: {cwd!r}")
         return f"/workspace/{rel}"
 
-    @staticmethod
-    def _env_args() -> list[str]:
+    def network_name(self) -> str:
+        return getattr(self.settings, "sandbox_network_name", "") or "aicorp-egress"
+
+    def _env(self) -> dict[str, str]:
+        """The container's whole environment: the allowlist, plus the proxy variables when
+        an egress allowlist is configured. Never the host's environment, never a secret."""
+        env = dict(CONTAINER_ENV)
+        if self.proxy_url:
+            for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                env[k] = self.proxy_url
+            env["NO_PROXY"] = "localhost,127.0.0.1"
+        return env
+
+    def _env_args(self) -> list[str]:
         out: list[str] = []
-        for k, v in CONTAINER_ENV.items():
+        for k, v in self._env().items():
             out += ["-e", f"{k}={v}"]
         return out
 
@@ -390,6 +775,8 @@ class DockerSandbox:
             if self._started:
                 return None
             try:
+                if self.proxy_url:  # idempotent: "already exists" is fine
+                    self._docker("network", "create", "--internal", self.network_name())
                 self._docker("rm", "-f", self.name)  # a stale container (crash, kill)
                 res = subprocess.run(self.start_argv(), capture_output=True, text=True,
                                      timeout=120, check=False)
@@ -420,9 +807,45 @@ class DockerSandbox:
         _log.info("sandbox.killed run=%s container=%s", self.run_id, name)
         self._on_event("sandbox.killed", {"container": name, "run_container": run_container})
 
+    def start(self) -> str | None:
+        """Start the container now (sandbox_create). Returns an error message or None."""
+        return self._ensure_started()
+
     def run(self, cmd: str, *, timeout_s: float, output_cap: int,
             should_stop: Callable[[], bool] | None = None,
             ro_mounts: dict[str, Path] | None = None, cwd: str = "") -> ShellResult:
+        if self.wall_s:
+            timeout_s = min(timeout_s, self.wall_s)
+        res = self._run(cmd, timeout_s=timeout_s, output_cap=output_cap,
+                        should_stop=should_stop, ro_mounts=ro_mounts, cwd=cwd)
+        if self.owner is None:
+            return res
+        return scan_limits(res, timeout_s=timeout_s, owner=self.owner, kind=self.kind,
+                           emit=self._on_event)
+
+    # -- private scratch area (/scratch tmpfs; reached through docker exec) --
+
+    def read_scratch(self, rel: str) -> str:
+        res = self.run(f"cat -- {shlex.quote('/scratch/' + rel)}", timeout_s=30,
+                       output_cap=100_000)
+        if res.exit_code != 0:
+            raise FileNotFoundError(f"cannot read /scratch/{rel}: {res.output.strip()}")
+        return res.output
+
+    def write_scratch(self, rel: str, content: str) -> None:
+        data = content.encode("utf-8")
+        if len(data) > _SCRATCH_MAX_BYTES:
+            raise ToolDenied(f"content too large ({len(data)} bytes, max {_SCRATCH_MAX_BYTES})")
+        target = shlex.quote("/scratch/" + rel)
+        b64 = base64.b64encode(data).decode("ascii")
+        res = self.run(f'mkdir -p "$(dirname {target})" && printf %s {b64} | base64 -d > {target}',
+                       timeout_s=30, output_cap=10_000)
+        if res.exit_code != 0:
+            raise ToolDenied(f"cannot write /scratch/{rel}: {res.output.strip()}")
+
+    def _run(self, cmd: str, *, timeout_s: float, output_cap: int,
+             should_stop: Callable[[], bool] | None = None,
+             ro_mounts: dict[str, Path] | None = None, cwd: str = "") -> ShellResult:
         workdir_err = None
         try:
             self._workdir(cwd)

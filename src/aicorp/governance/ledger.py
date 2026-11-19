@@ -83,6 +83,29 @@ class BudgetLedger:
         return self._write(reservation.run_id, reservation.agent_id, model, usage, usd,
                            release=reservation)
 
+    def charge_sandbox(self, agent_id: str, seconds: float, *, kind: str = "docker",
+                       run_id: str | None = None,
+                       reservation: Reservation | None = None) -> LedgerEntry | None:
+        """V7: bill `seconds` of sandbox runtime to an agent at settings.sandbox_usd_per_second
+        as a budget.charged entry (model "sandbox", zero tokens) plus a sandbox.charged event.
+        Only DOCKER sandboxes are billed (the subprocess dev fallback is free): returns None
+        for any other kind, for a zero rate and for zero seconds. With a `reservation` (held
+        before the command ran) the charge is clamped to the hold, so the cap check made at
+        reservation time still holds, and the hold is released."""
+        rate = self.settings.sandbox_usd_per_second
+        if kind != "docker" or rate <= 0 or seconds <= 0:
+            if reservation is not None:
+                self.release(reservation)
+            return None
+        usd = seconds * rate
+        if reservation is not None:
+            usd = min(usd, reservation.usd)
+        rid = run_id or self.store.get_agent(agent_id).run_id
+        entry = self._write(rid, agent_id, "sandbox", Usage(), usd, release=reservation)
+        self.store.events.emit(rid, EventType.SANDBOX_CHARGED, agent_id, payload={
+            "seconds": round(seconds, 3), "usd": usd, "kind": kind, "owner": agent_id})
+        return entry
+
     def release(self, reservation: Reservation) -> None:
         with self._res_lock:
             self._reservations.pop(reservation.id, None)
