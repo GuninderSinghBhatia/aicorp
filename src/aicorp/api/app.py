@@ -288,6 +288,9 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
 
     app.include_router(voice.router)
     app.include_router(obs_api.router)  # V5 S3: metrics routes
+    from aicorp.api import library
+
+    app.include_router(library.router)  # V6 S3: template library + handbook routes
     # Static UI last, so it never shadows an /api route.
     if (UI_DIR / "dashboard").is_dir():  # V5 S3: observability dashboard
         app.mount("/dashboard", StaticFiles(directory=str(UI_DIR / "dashboard"), html=True),

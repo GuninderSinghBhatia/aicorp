@@ -152,3 +152,10 @@ builder's calls: choices the docs left open.
 - A timed-out LLM request keeps running on a daemon thread; the provider may bill attempts the ledger does not record.
 - Fake-LLM usage is constant per call, so the CI cost gate measures call counts, not prompt size. No type-check step and no Postgres service in CI yet (the Postgres parity tests skip).
 - High-risk tool approvals come from config (`approved_risks` / env), not an interactive owner prompt.
+
+## V6, Phase 0 (Lead)
+
+- builder's call: three streams, as in A3. S1 Concurrency owns `runtime/queue.py`, `runtime/worker_cli.py` and their tests; S2 Economics owns `economics/` (forecast, routing, `forecast_cli.py`), `config.py` (routing file loading) and eval-side forecast measurement in `evals/`; S3 Memory and templates owns `roles/handbook.py`, `roles/template_cli.py`, the V6 part of `roles/templates_store.py`, `roles/ceo.py` (lessons in the plan prompt), `api/library.py`. The Lead owns `ui/` changes (forecast in the approval dialog, template library view) at integration, so no two streams edit the UI.
+- builder's call: the Lead pre-wired the V6 hooks as pass-through: `ceo_plan` passes `handbook.lessons_for(...)` to the plan prompt as `template["handbook_lessons"]` and emits `org.forecast` from `economics.forecast.forecast_org` right after `org.proposed`; the approval interrupt carries `forecast`; `finish` calls `handbook.write_lessons`; CLI `submit | worker | jobs | routing | forecast | handbook | template-export | template-import` dispatch to stream modules; `/api/templates`, `/api/handbook`, `/api/runs/{id}/forecast` are 501 until S3 lands.
+- builder's call: queue jobs carry their run id from submit time (a start job pre-assigns it), so job.* events sit on that run's log; template events use the pseudo-run id "templates".
+- builder's call: a forecast never calls an LLM (deterministic, price table + history), and the handbook lessons are one gated, charged HR call at run end.

@@ -21,6 +21,8 @@ V2 (FROZEN; bodies live in aicorp.roles.templates_store and aicorp.evals.runner)
 which one (todo: the V1 todo CLI; shortener: the V2 URL shortener with a spec gap, a hire
 and, with --budget 0.5, the HR hiring freeze; content: the V3 content studio, where the CEO
 picks the content_studio template). --demo is ignored without --fake.
+V6: submit, worker, jobs (S1); routing, forecast (S2); handbook, template-export,
+template-import (S3). See build_parser.
 V3:
   aicorp say <run_id> ["words"] [--skip] [--skip-meetings] [--fake [--demo NAME]]
       speak (or skip) in the strategy meeting a run is waiting on
@@ -135,6 +137,36 @@ def build_parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("resume", help="continue a run from its checkpoint after a restart")
     rs.add_argument("run_id")
     rs.add_argument("--fake", action="store_true", help="use the scripted fake LLM")
+    # ---- V6 (FROZEN names; bodies in runtime/worker_cli, economics/, roles/) ----
+    sb = sub.add_parser("submit", help="queue a run for the worker processes")
+    sb.add_argument("goal")
+    sb.add_argument("--budget", type=float, default=None)
+    sb.add_argument("--template", default="code_company")
+    sb.add_argument("--yes", action="store_true", help="also queue the approval")
+    wk = sub.add_parser("worker", help="run queued jobs (start, approve, say)")
+    wk.add_argument("--once", action="store_true", help="stop when nothing is ready")
+    wk.add_argument("--parallel", type=int, default=4)
+    wk.add_argument("--fake", action="store_true")
+    wk.add_argument("--demo", choices=DEMOS, default="todo")
+    jb = sub.add_parser("jobs", help="list queued and finished jobs")
+    jb.add_argument("--run", default=None)
+    jb.add_argument("--json", action="store_true")
+    ro = sub.add_parser("routing", help="per-role model routing from eval data")
+    ro.add_argument("action", nargs="?", choices=["show", "suggest", "apply"], default="show")
+    ro.add_argument("--max-pass-drop", type=float, default=0.05)
+    fc = sub.add_parser("forecast", help="cost forecast of a run's proposed org chart")
+    fc.add_argument("run_id")
+    fc.add_argument("--json", action="store_true")
+    hb = sub.add_parser("handbook", help="lessons learned from past runs")
+    hb.add_argument("--json", action="store_true")
+    te = sub.add_parser("template-export", help="write a template to a portable file")
+    te.add_argument("name")
+    te.add_argument("path")
+    te.add_argument("--force", action="store_true")
+    ti = sub.add_parser("template-import", help="import a template file (secrets scrubbed)")
+    ti.add_argument("path")
+    ti.add_argument("--name", default=None)
+    ti.add_argument("--force", action="store_true")
     return p
 
 
@@ -173,6 +205,14 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "audit": _cmd_audit,
         "metrics": _cmd_metrics,
         "resume": _cmd_resume,
+        "submit": _cmd_v6,
+        "worker": _cmd_v6,
+        "jobs": _cmd_v6,
+        "routing": _cmd_v6,
+        "forecast": _cmd_v6,
+        "handbook": _cmd_v6,
+        "template-export": _cmd_v6,
+        "template-import": _cmd_v6,
     }
     try:
         return handlers[args.command](args, settings)
@@ -182,6 +222,28 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
     except AicorpError as exc:
         _err(f"error: {exc}")
         return EXIT_FAILED
+
+
+def _cmd_v6(args: argparse.Namespace, settings: Settings) -> int:
+    """V6 commands. Phase 0: each stream implements its module's cmd_* function."""
+    import importlib
+
+    target = {
+        "submit": ("aicorp.runtime.worker_cli", "cmd_submit"),
+        "worker": ("aicorp.runtime.worker_cli", "cmd_worker"),
+        "jobs": ("aicorp.runtime.worker_cli", "cmd_jobs"),
+        "routing": ("aicorp.economics.routing", "cmd_routing"),
+        "forecast": ("aicorp.economics.forecast_cli", "cmd_forecast"),
+        "handbook": ("aicorp.roles.handbook", "cmd_handbook"),
+        "template-export": ("aicorp.roles.template_cli", "cmd_template_export"),
+        "template-import": ("aicorp.roles.template_cli", "cmd_template_import"),
+    }[args.command]
+    try:
+        fn = getattr(importlib.import_module(target[0]), target[1])
+    except (ImportError, AttributeError):
+        _err(f"aicorp {args.command}: not available yet")
+        return EXIT_USAGE
+    return int(fn(args, settings))
 
 
 def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:

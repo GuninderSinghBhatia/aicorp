@@ -63,6 +63,14 @@ class EventType(StrEnum):
     TOOL_APPROVAL_REQUESTED = "tool.approval_requested"  # a high-risk tool use needs the owner
     ALERT_RAISED = "alert.raised"  # spend / failure alert (observability)
     RUN_RESUMED = "run.resumed"  # a run continued from its checkpoint in a new process
+    # V6
+    JOB_QUEUED = "job.queued"  # an action (start / approve / say) was put on the run queue
+    JOB_CLAIMED = "job.claimed"  # a worker process took the job (payload: job_id, worker_id)
+    JOB_DONE = "job.done"  # the worker finished the job (payload: job_id, ok, error)
+    ORG_FORECAST = "org.forecast"  # cost forecast for the proposed org, shown at approval
+    HANDBOOK_ENTRY = "handbook.entry"  # a lesson learned, written at run end
+    TEMPLATE_EXPORTED = "template.exported"  # a template written to a portable file
+    TEMPLATE_IMPORTED = "template.imported"  # a template file imported (secrets scrubbed)
 
 
 class Event(BaseModel):

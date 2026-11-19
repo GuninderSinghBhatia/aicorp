@@ -4,6 +4,7 @@ Templates implements. Part C 2.13. Signatures FROZEN (CLI and runtime call them)
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -254,3 +255,31 @@ def org_tree(services: "Services", run_id: str) -> str:
                      f"/ budget {_usd(services.ledger.team_budget(run_id, team))}")
     lines.append(f"  hiring freeze: {'on' if run.hiring_frozen else 'off'}")
     return "\n".join(lines)
+
+
+# ---- V6: portable template files (FROZEN signatures, Phase 0; stream S3 implements) ----
+#
+# export_template writes one self-contained YAML file (format marker
+# `aicorp_template: 1`) for a built-in or saved template, with secrets scrubbed
+# (aicorp.redact + secret-looking keys dropped) and emits template.exported.
+# import_template validates such a file (schema, name, roles; never a ceo/tester/hr seat
+# prompt override from outside: those sections are dropped and the built-in ones used),
+# scrubs it again, marks seat prompts as untrusted (saved_from_run-style), saves it under
+# <home>/templates/<name>.yaml (refuses an existing name without force) and emits
+# template.imported. Template events go on the pseudo-run id "templates".
+
+
+def export_template(services: "Services", name: str, path: Path, *,
+                    force: bool = False) -> Path:
+    raise NotImplementedError("V6 S3 implements export_template")
+
+
+def import_template(services: "Services", path: Path, *, name: str | None = None,
+                    force: bool = False) -> str:
+    raise NotImplementedError("V6 S3 implements import_template")
+
+
+def template_library(services: "Services") -> list[dict[str, Any]]:
+    """Built-in and saved templates for `aicorp templates` and the UI library:
+    [{"name", "builtin", "domain", "roles": [...], "description", "saved_from_run"}]."""
+    raise NotImplementedError("V6 S3 implements template_library")
