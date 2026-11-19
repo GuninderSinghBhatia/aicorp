@@ -155,11 +155,11 @@ _RISK_TEXT = {
 
 
 def _check(ctx: "ToolContext", tool: str, args: Any) -> str | None:
-    from aicorp.tools.base import ROLE_TOOLS
+    from aicorp.tools.base import ROLE_TOOLS, allowed_tools
 
     agent = ctx.agent
-    # 1. least privilege per role
-    ceiling = ROLE_TOOLS.get(agent.role)
+    # 1. least privilege per role (V7: plus the sandbox / repo tools that are switched on)
+    ceiling = allowed_tools(agent.role, ctx.services.settings) if agent.role in ROLE_TOOLS else None
     if ceiling is not None and tool not in ceiling:
         return (f"least privilege: the {agent.role} role may not use {tool!r} "
                 f"(allowed: {', '.join(ceiling) or 'none'})")

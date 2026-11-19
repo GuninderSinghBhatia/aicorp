@@ -72,6 +72,17 @@ class EventType(StrEnum):
     TEMPLATE_EXPORTED = "template.exported"  # a template written to a portable file
     TEMPLATE_IMPORTED = "template.imported"  # a template file imported (secrets scrubbed)
     ROUTING_APPLIED = "routing.applied"  # `aicorp routing apply` wrote <home>/routing.json
+    # V7: per-agent sandboxes and the GitHub repo per project
+    SANDBOX_LIMIT_HIT = "sandbox.limit_hit"  # a command hit a limit (cpu, memory, time, disk) and was killed
+    SANDBOX_DESTROYED = "sandbox.destroyed"  # one agent's sandbox was destroyed (retire, stale, kill)
+    SANDBOX_CHARGED = "sandbox.charged"  # sandbox runtime billed to an agent (payload: seconds, usd)
+    REPO_CREATED = "repo.created"  # the CEO created the project repo
+    REPO_BRANCH_CREATED = "repo.branch_created"
+    REPO_PUSHED = "repo.pushed"  # a commit left the sandbox through repo_commit_push
+    REPO_PR_OPENED = "repo.pr_opened"
+    REPO_MERGED = "repo.merged"  # only after a passing tester verdict for the PR head
+    REPO_DENIED = "repo.denied"  # a repo tool was refused (limits, no tester approval, ...)
+    REPO_TOKEN_REVOKED = "repo.token_revoked"  # kill switch or run end: the project token is gone
 
 
 class Event(BaseModel):

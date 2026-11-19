@@ -117,6 +117,32 @@ class Settings(BaseModel):
     # Alert when a run's spend passes this share of its cap (V5 S3).
     spend_alert_fraction: float = 0.9
 
+    # ---- V7: per-agent sandboxes (docs/sandbox-and-github.md) ----
+    # Offer the sandbox_* tools to builder and fixer seats.
+    sandbox_tools: bool = False
+    # One container per agent (plus a separate one for the tester) instead of one per run.
+    # The project workspace is the only thing they share.
+    sandbox_per_agent: bool = False
+    sandbox_disk_mb: int = 512  # size of each sandbox's private scratch space (tmpfs)
+    sandbox_wall_s: int = 300  # hard ceiling for one command, whatever the tool asks for
+    # Egress allowlist (hostnames, e.g. pypi.org, github.com). Empty = no network at all.
+    sandbox_network_allow: list[str] = Field(default_factory=list)
+    # Sandbox runtime billed like tokens (Docker sandboxes only), dollars per second.
+    sandbox_usd_per_second: float = 0.00001
+    # Docker network the egress allowlist proxy is reachable on (see workspace/egress.py).
+    sandbox_network_name: str = "aicorp-egress"
+
+    # ---- V7: a GitHub repo per project ----
+    # "off" | "local" (bare git repos under <home>/repos: dev and tests) | "github".
+    repo_backend: str = "off"
+    repo_private: bool = True
+    repo_max_commits_per_run: int = 50
+    repo_max_pushes_per_hour: int = 20
+    github_org: str | None = None  # the company's own account or org
+    github_api_url: str = "https://api.github.com"
+    # Scoped to the project repo; lives outside every sandbox. Never logged, never in events.
+    github_token: str | None = Field(default=None, repr=False)
+
     @property
     def db_path(self) -> Path:
         return self.home / "aicorp.sqlite"
@@ -177,6 +203,16 @@ class Settings(BaseModel):
             s.otel_exporter = ex
         if frac := os.environ.get("AICORP_SPEND_ALERT_FRACTION"):
             s.spend_alert_fraction = float(frac)
+        s.sandbox_tools = os.environ.get("AICORP_SANDBOX_TOOLS", "") == "1"
+        s.sandbox_per_agent = os.environ.get("AICORP_SANDBOX_PER_AGENT", "") == "1"
+        if v := os.environ.get("AICORP_SANDBOX_NETWORK_ALLOW"):
+            s.sandbox_network_allow = [h.strip() for h in v.split(",") if h.strip()]
+        if v := os.environ.get("AICORP_REPO_BACKEND"):
+            s.repo_backend = v
+        if v := os.environ.get("AICORP_GITHUB_ORG"):
+            s.github_org = v
+        if v := os.environ.get("AICORP_GITHUB_TOKEN"):
+            s.github_token = v
         if p := os.environ.get("AICORP_PRICES"):
             for model, price in json.loads(p).items():
                 s.prices[model] = ModelPrice(**price)

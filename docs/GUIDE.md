@@ -119,3 +119,42 @@ instructions.
 | `AICORP_LLM_CACHE=<dir>` | response cache for tests and evals only |
 
 After a crash, `aicorp resume <run_id>` continues a run from its last checkpoint.
+
+## 9. Sandboxes per agent and a GitHub repo per project
+
+Both are off until you switch them on.
+
+```bash
+export AICORP_SANDBOX=docker               # needs Docker and the image from step 1
+export AICORP_SANDBOX_PER_AGENT=1          # one container per agent, the tester always separate
+export AICORP_SANDBOX_TOOLS=1              # builders and fixers get the sandbox_* tools
+export AICORP_SANDBOX_NETWORK_ALLOW=pypi.org,files.pythonhosted.org   # optional egress allowlist
+```
+
+Sandbox time is billed to the agent that used it, so it counts toward the budget cap and
+the hiring freeze. A command that hits a limit (time, memory, disk) is killed and the agent
+is told which limit it hit.
+
+```bash
+export AICORP_REPO_BACKEND=local           # bare repos under <home>/repos: try it offline
+# or, for a real repo in the company's own GitHub account or org:
+export AICORP_REPO_BACKEND=github
+export AICORP_GITHUB_ORG=my-company-org
+export AICORP_GITHUB_TOKEN=...             # scoped to the project repo; never enters a sandbox
+```
+
+The flow: the CEO creates the repo, the builder works in its sandbox, then creates a
+branch, pushes and opens a pull request. The independent tester runs on that work, and the
+CEO can merge only if the tester's latest passing verdict is for exactly the pull request's
+head commit. A new push makes an old approval stale. At the end of a run (or on the kill
+switch) the sandboxes are destroyed and the token is dropped.
+
+The GitHub backend has been tested against a fake HTTP layer only. Try it on a throwaway
+org first.
+
+## 10. The office menu
+
+The icons on the left open one panel at a time: Team, Activity, Meeting, Org, Costs, Memos
+and, once the tester has spoken, Verdict. Badges show how many agents and memos there are, a
+"!" when it is your turn in a meeting, and a warning when spend passes 80% of the cap. Esc
+closes the panel. The address keeps your place (`...?run=<id>#costs`).

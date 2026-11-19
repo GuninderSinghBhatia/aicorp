@@ -6,6 +6,7 @@ Everything that needs another component receives `Services`. Tests build one wit
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from aicorp.bus.contracts import Store
 from aicorp.config import Settings
@@ -28,6 +29,7 @@ class Services:
     workspaces: WorkspaceManager
     hiring: HiringPolicy | None = None  # V2; build_services always sets it
     sandboxes: SandboxManager | None = None  # V3; None -> subprocess (tests)
+    repos: Any = None  # V7: aicorp.repos.manager.RepoManager (None in unit tests)
 
 
 def build_services(settings: Settings, llm: LLMClient | None = None) -> Services:
@@ -39,6 +41,7 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     from aicorp.governance.killswitch import DbKillSwitch
     from aicorp.governance.ledger import BudgetLedger
     from aicorp.observability import tracing
+    from aicorp.repos.manager import build_repo_manager
     from aicorp.runtime.llm import make_llm
     from aicorp.tools.registry import build_registry
 
@@ -53,6 +56,9 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     gate = GovernanceGate(store, ledger, killswitch)
     client = llm or make_llm(settings)
     _wire_fallback_gate(client, gate, settings)
+    sandboxes = SandboxManager(settings, store)
+    hiring = HiringManager(store, ledger, settings)
+    hiring.on_retire = lambda a: sandboxes.destroy_owner(a.run_id, a.id, "retired")  # V7
     return Services(
         settings=settings,
         store=store,
@@ -62,8 +68,9 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         llm=client,
         tools=build_registry(),
         workspaces=WorkspaceManager(settings),
-        hiring=HiringManager(store, ledger, settings),
-        sandboxes=SandboxManager(settings, store),
+        hiring=hiring,
+        sandboxes=sandboxes,
+        repos=build_repo_manager(settings, store),
     )
 
 

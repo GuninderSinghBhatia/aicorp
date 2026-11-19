@@ -204,6 +204,8 @@ function renderAll() {
   renderCosts(v);
   renderMemos(v);
   renderVerdict(v);
+  renderRail(v);
+  flyMail(v);
   syncApproval(v);
   if (route.mode === "replay") renderReplayBar();
 }
@@ -420,7 +422,7 @@ function renderStage(v, meeting, inMeeting) {
 
   const lamp = v.verdict ? (v.verdict.passed ? "pass" : "fail") : extras.testing ? "run" : null;
   html += `<div class="zone annex">
-    <h3 class="sign">Independent<span class="sign-note">reports to you, not the CEO</span></h3>
+    <h3 class="sign" title="Reports to you, not the CEO">Independent<span class="sign-note">reports to you, not the CEO</span></h3>
     <div class="desks">${annex.length
       ? annex.map((a) => deskHtml(a, v, bubbles, inMeeting, { cubicle: true, lamp: a.role === "tester" ? lamp : null })).join("")
       : `<p class="zone-note">The tester and HR sit here once hired.</p>`}</div>
@@ -434,6 +436,7 @@ function renderStage(v, meeting, inMeeting) {
   </div>`;
 
   html += `<div class="zone kitchen-zone" aria-hidden="true">
+    <h3 class="sign">Break room</h3>
     <span class="kitchen-wrap">${kitchenSvg()}</span><span class="plant-wrap">${plantSvg()}</span>
   </div>`;
 
@@ -442,7 +445,8 @@ function renderStage(v, meeting, inMeeting) {
 
 function renderTeam(v, inMeeting) {
   const agents = Object.values(v.agents);
-  $("team-h").textContent = `Team · ${agents.length}`;
+  TAB_TITLE.team = `Team · ${agents.length}`; // the drawer title (the rail badge shows the count too)
+  if (openTab === "team") $("drawer-title").textContent = TAB_TITLE.team;
   const pend = ownerPending(v);
   const lastSent = {};
   for (const m of v.memos) lastSent[m.from_id] = m;
@@ -573,11 +577,14 @@ function renderMemos(v) {
 function renderVerdict(v) {
   const el = $("verdict");
   const vd = v.verdict;
+  const railBtn = $("rail-verdict");
   if (!vd) {
-    el.hidden = true;
+    railBtn.hidden = true;
+    if (openTab === "verdict") closeDrawer();
     return;
   }
-  el.hidden = false;
+  railBtn.hidden = false;
+  railBtn.dataset.passed = String(Boolean(vd.passed));
   el.dataset.passed = String(Boolean(vd.passed));
   const scores = vd.scores && Object.keys(vd.scores).length
     ? `<ul class="scores">${Object.entries(vd.scores).map(([k, s]) => `<li><span class="score num">${esc(s)}/5</span>${esc(k)}</li>`).join("")}</ul>` : "";
@@ -647,16 +654,116 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["meeting", "org", "costs", "memos"];
+const TABS = ["team", "activity", "meeting", "org", "costs", "memos", "verdict"];
+const TAB_TITLE = {
+  team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
+  memos: "Memos", verdict: "Tester verdict",
+};
+/** The verdict panel keeps its original id; every other panel is panel-<name>. */
+const panelEl = (t) => $(t === "verdict" ? "verdict" : `panel-${t}`);
+let openTab = null; // the drawer shows one panel at a time; null = closed, the floor is full width
 
-function selectTab(name, focus = false) {
+/** Open the drawer on a panel. With toggle, clicking the open panel's rail button closes it. */
+function selectTab(name, focus = false, { toggle = false } = {}) {
+  if (!TABS.includes(name)) return;
+  if (toggle && openTab === name) return closeDrawer();
+  openTab = name;
+  $("drawer").hidden = false;
+  $("office").dataset.drawer = "open";
+  $("drawer-title").textContent = TAB_TITLE[name];
   for (const t of TABS) {
-    const tab = $(`tab-${t}`);
-    tab.setAttribute("aria-selected", String(t === name));
-    tab.tabIndex = t === name ? 0 : -1;
-    $(`panel-${t}`).hidden = t !== name;
+    panelEl(t).hidden = t !== name;
+    const btn = $(`rail-${t}`);
+    btn.setAttribute("aria-pressed", String(t === name));
   }
-  if (focus) $(`tab-${name}`).focus();
+  $("drawer").querySelector(".drawer-body").scrollTop = 0;
+  rememberTab(name);
+  if (focus) $("drawer-close").focus({ preventScroll: true });
+}
+
+/** The open panel lives in the URL hash (#costs), so a reload or a shared link keeps it. */
+function rememberTab(name) {
+  try {
+    history.replaceState(null, "", name ? `#${name}` : location.pathname + location.search);
+  } catch {
+    /* a sandboxed frame may refuse; the menu still works */
+  }
+}
+
+function tabFromHash() {
+  const name = location.hash.replace(/^#/, "");
+  return TABS.includes(name) ? name : null;
+}
+
+function closeDrawer() {
+  const was = openTab;
+  openTab = null;
+  $("drawer").hidden = true;
+  $("office").dataset.drawer = "closed";
+  for (const t of TABS) $(`rail-${t}`).setAttribute("aria-pressed", "false");
+  rememberTab(null);
+  const back = was && !$(`rail-${was}`).hidden ? $(`rail-${was}`) : $("rail-team");
+  if (was) back.focus({ preventScroll: true });
+}
+
+/** A tiny envelope flies from the sender's desk to the receiver's desk for each new memo
+ *  (live runs only; nothing when motion is reduced). Purely cosmetic: the state is the log. */
+let memosSeen = null;
+function flyMail(v) {
+  const memos = Array.isArray(v.memos) ? v.memos : [];
+  if (memosSeen === null || route.mode !== "live" || memos.length < memosSeen) {
+    memosSeen = memos.length;
+    return;
+  }
+  const fresh = memos.slice(memosSeen);
+  memosSeen = memos.length;
+  if (!fresh.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const stage = $("stage");
+  const sr = stage.getBoundingClientRect();
+  const at = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left - sr.left + r.width / 2 - 9), y: Math.round(r.top - sr.top + r.height * 0.35) };
+  };
+  for (const m of fresh.slice(-5)) {
+    const a = document.querySelector(`.desk[data-id="${CSS.escape(String(m.from_id))}"]`);
+    const b = document.querySelector(`.desk[data-id="${CSS.escape(String(m.to_id))}"]`)
+      || (m.to_id === "owner" ? $("owner-desk") : null);
+    if (!a || !b || a === b) continue;
+    const from = at(a);
+    const to = at(b);
+    const el = document.createElement("span");
+    el.className = "mail";
+    el.setAttribute("aria-hidden", "true");
+    stage.appendChild(el);
+    const anim = el.animate(
+      [
+        { transform: `translate(${from.x}px, ${from.y}px)` },
+        { transform: `translate(${(from.x + to.x) / 2}px, ${Math.min(from.y, to.y) - 26}px)`, offset: 0.5 },
+        { transform: `translate(${to.x}px, ${to.y}px)` },
+      ],
+      { duration: 1100, easing: "steps(14, end)" },
+    );
+    anim.onfinish = () => el.remove();
+    anim.oncancel = () => el.remove();
+  }
+}
+
+/** Small counts and lamps on the rail so nothing needs to stay open to be noticed. */
+function renderRail(v) {
+  const badge = (key, text, tone = "") => {
+    const el = $(`rail-${key}-badge`);
+    el.hidden = !text;
+    el.textContent = text || "";
+    el.dataset.tone = tone;
+  };
+  const agents = Object.values(v.agents || {});
+  badge("team", agents.length ? String(agents.length) : "");
+  const pend = ownerPending(v);
+  badge("meeting", pend && pend.kind === "meeting" ? "!" : "", "attention");
+  badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
+  const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
+  badge("costs", ratio >= 0.8 ? `${Math.min(999, Math.round(ratio * 100))}%` : "", ratio >= 1 ? "danger" : "warn");
+  $("rail-meeting").dataset.attention = String(Boolean(pend && pend.kind === "meeting"));
 }
 
 function selectAgent(id, { scroll = true } = {}) {
@@ -681,18 +788,18 @@ function openActionItem() {
 }
 
 function bindOfficeControls() {
-  for (const t of TABS) $(`tab-${t}`).addEventListener("click", () => selectTab(t));
-  document.querySelector(".tabs").addEventListener("keydown", (e) => {
-    const i = TABS.findIndex((t) => $(`tab-${t}`).getAttribute("aria-selected") === "true");
-    let j = -1;
-    if (e.key === "ArrowRight") j = (i + 1) % TABS.length;
-    else if (e.key === "ArrowLeft") j = (i + TABS.length - 1) % TABS.length;
-    else if (e.key === "Home") j = 0;
-    else if (e.key === "End") j = TABS.length - 1;
-    if (j >= 0) {
-      e.preventDefault();
-      selectTab(TABS[j], true);
-    }
+  for (const t of TABS) $(`rail-${t}`).addEventListener("click", () => selectTab(t, false, { toggle: true }));
+  $("drawer-close").addEventListener("click", closeDrawer);
+  $("rail").addEventListener("keydown", (e) => {
+    const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    const btns = TABS.map((t) => $(`rail-${t}`)).filter((b) => !b.hidden);
+    const i = btns.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const j = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1
+      : (i + (e.key === "ArrowDown" ? 1 : btns.length - 1)) % btns.length;
+    btns[j].focus();
   });
   $("tb-org").addEventListener("click", () => selectTab("org", true));
   $("bar-spend").addEventListener("click", () => selectTab("costs", true));
@@ -712,7 +819,15 @@ function bindOfficeControls() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      $("kill-confirm").hidden = true;
+      // One layer per press: the kill confirmation first, then a selection, then the panel.
+      if (!$("kill-confirm").hidden) {
+        $("kill-confirm").hidden = true;
+        return;
+      }
+      if (!selectedId && openTab) {
+        closeDrawer();
+        return;
+      }
       if (selectedId) {
         selectedId = null;
         scheduleRender();
@@ -967,6 +1082,8 @@ function boot() {
   }
   $("office").hidden = false;
   bindOfficeControls();
+  const hashTab = tabFromHash();
+  if (hashTab) selectTab(hashTab);
   render();
   if (route.mode === "live") initLive();
   else initReplay();

@@ -18,6 +18,9 @@ export const EVENT_TYPES = [
   "llm.fallback", "security.flagged", "tool.approval_requested", "alert.raised", "run.resumed",
   "job.queued", "job.claimed", "job.done", "org.forecast", "handbook.entry",
   "template.exported", "template.imported", "routing.applied",
+  "sandbox.limit_hit", "sandbox.destroyed", "sandbox.charged",
+  "repo.created", "repo.branch_created", "repo.pushed", "repo.pr_opened", "repo.merged",
+  "repo.denied", "repo.token_revoked",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

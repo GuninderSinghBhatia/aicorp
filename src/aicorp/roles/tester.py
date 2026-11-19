@@ -197,7 +197,7 @@ def _hidden_isolated(services: Services, run_id: str) -> bool:
     """True only when this run's commands run in a DockerSandbox (the hidden dir is then
     mounted into the tester's own container only). Never raises."""
     try:
-        return getattr(sandbox_for(services, run_id), "kind", "") == "docker"
+        return getattr(sandbox_for(services, run_id, "tester"), "kind", "") == "docker"
     except Exception:
         return False
 
@@ -495,7 +495,7 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
     # Read the files before team code runs, so the review sees what the team delivered.
     files_digest = _files_digest(services, run_id)
     prepared = _prepared_payload(services, run_id) or {}
-    sandbox = sandbox_for(services, run_id)
+    sandbox = sandbox_for(services, run_id, "tester")  # V7: always its own sandbox
 
     def stop() -> bool:
         return services.killswitch.is_engaged(run_id)
@@ -730,6 +730,15 @@ def _run_rubric(services: Services, run_id: str, tester: AgentSpec, proposal: Or
 # ---- run_tester -----------------------------------------------------------------------------
 
 
+def _with_head(services: Services, run_id: str, verdict: Verdict) -> Verdict:
+    """V7: record the workspace HEAD commit and branch so a merge matches what was approved."""
+    try:
+        ws = services.workspaces.get(run_id)
+        return verdict.model_copy(update={"commit": ws.head_sha(), "branch": ws.current_branch()})
+    except Exception:  # noqa: BLE001 - never lose a verdict over this
+        return verdict
+
+
 def run_tester(services: Services, run_id: str) -> Verdict:
     """1. attempt = store.increment_tester_attempts; emit test.started (actor tester).
     2. Snapshot the workspace files BEFORE any team code runs (running the tests executes
@@ -780,6 +789,7 @@ def run_tester(services: Services, run_id: str) -> Verdict:
     else:
         verdict = _run_code(services, run_id, tester, proposal, attempt)
         isolated = _hidden_isolated(services, run_id)
+    verdict = _with_head(services, run_id, verdict)  # V7: the commit this verdict is about
     # Extra keys beside the frozen Verdict fields (readers use Verdict.model_validate,
     # which ignores them): the frozen domain and whether the hidden tests were isolated.
     store.events.emit(run_id, EventType.TEST_VERDICT, tester.id, payload={

@@ -29,7 +29,7 @@
         <span class="meter" aria-hidden="true"><span id="bar-spend-fill"></span></span>
       </button>
       <button class="pxbtn action-items" id="tb-items" type="button" hidden>Action items · <span id="tb-items-n">0</span></button>
-      <button class="pxbtn" id="tb-org" type="button">Org chart</button>
+      <button class="pxbtn" id="tb-org" type="button" hidden>Org chart</button>
       <a class="pxbtn" id="tb-replay" href="#" hidden>Replay</a>
     </div>
     <button class="kill" id="kill" type="button" hidden><span class="kill-icon" aria-hidden="true"></span><span id="kill-text">Kill run</span></button>
@@ -96,16 +96,29 @@
   </main>
 
   <main id="office" class="office" hidden>
-    <aside class="left" aria-label="Team and activity">
-      <section class="team window" aria-labelledby="team-h">
-        <h2 class="window-title" id="team-h">Team</h2>
-        <ol class="team-list" id="team-list"></ol>
-      </section>
-      <section class="activity" aria-labelledby="feed-h">
-        <h2 class="activity-title" id="feed-h"><span class="dot" aria-hidden="true"></span>Activity</h2>
-        <ol class="feed" id="feed" aria-live="off"></ol>
-      </section>
-    </aside>
+  <nav class="rail" id="rail" aria-label="Sections">
+    <button class="rail-btn" id="rail-team" type="button" data-panel="team" aria-pressed="false" aria-controls="drawer" title="Team">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h3v3H2zM7 2h3v3H7zM1 6h5v4H1zM6 6h5v4H6z"/></svg></span><span class="rail-label">Team</span><span class="rail-badge" id="rail-team-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-activity" type="button" data-panel="activity" aria-pressed="false" aria-controls="drawer" title="Activity">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 6h2l1-3 2 6 1-3h4v1H8L7 10 5 4 4 7H1z"/></svg></span><span class="rail-label">Activity</span><span class="rail-badge" id="rail-activity-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-meeting" type="button" data-panel="meeting" aria-pressed="false" aria-controls="drawer" title="Meeting">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 2h10v6H6l-3 2V8H1z"/></svg></span><span class="rail-label">Meeting</span><span class="rail-badge" id="rail-meeting-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-org" type="button" data-panel="org" aria-pressed="false" aria-controls="drawer" title="Org">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v2H5zM1 8h3v3H1zM8 8h3v3H8zM5 3h2v2H5zM2 5h8v1H2zM2 6h1v2H2zM9 6h1v2H9z"/></svg></span><span class="rail-label">Org</span><span class="rail-badge" id="rail-org-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-costs" type="button" data-panel="costs" aria-pressed="false" aria-controls="drawer" title="Costs">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v1H5zM3 2h6v1H3zM3 3h2v2H3zM4 5h4v1H4zM7 6h2v2H7zM3 8h6v1H3zM5 9h2v2H5z"/></svg></span><span class="rail-label">Costs</span><span class="rail-badge" id="rail-costs-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-memos" type="button" data-panel="memos" aria-pressed="false" aria-controls="drawer" title="Memos">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h8v8H2zM3 3v1h6V3zM3 5v1h6V5zM3 7v1h4V7z" fill-rule="evenodd"/></svg></span><span class="rail-label">Memos</span><span class="rail-badge" id="rail-memos-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-verdict" hidden type="button" data-panel="verdict" aria-pressed="false" aria-controls="drawer" title="Verdict">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 6l2-1 2 2 4-5 1 1-5 6H5z"/></svg></span><span class="rail-label">Verdict</span><span class="rail-badge" id="rail-verdict-badge" hidden></span>
+    </button>
+  </nav>
 
     <section class="stage-wrap" id="main-area" aria-label="Office floor" tabindex="-1">
       <div class="banner" id="banner" hidden></div>
@@ -115,33 +128,37 @@
       </div>
     </section>
 
-    <aside class="side">
-      <section class="verdict window" id="verdict" hidden aria-label="Verdict"></section>
-      <div class="window panels">
-        <div class="tabs" role="tablist" aria-label="Panels">
-          <button role="tab" id="tab-meeting" aria-controls="panel-meeting" aria-selected="true">Meeting</button>
-          <button role="tab" id="tab-org" aria-controls="panel-org" aria-selected="false" tabindex="-1">Org</button>
-          <button role="tab" id="tab-costs" aria-controls="panel-costs" aria-selected="false" tabindex="-1">Costs</button>
-          <button role="tab" id="tab-memos" aria-controls="panel-memos" aria-selected="false" tabindex="-1">Memos</button>
-        </div>
-        <section class="panel" id="panel-meeting" role="tabpanel" aria-labelledby="tab-meeting">
-          <div id="meeting-body"></div>
-          <form class="say" id="say-form" hidden>
-            <label for="say-text">Your turn in the meeting</label>
-            <textarea id="say-text" rows="2" maxlength="2000" placeholder="Say something to the team, or skip this round"></textarea>
-            <div class="row wrap">
-              <button class="pxbtn primary" type="submit" id="say-btn">Say it</button>
-              <button class="pxbtn" type="button" id="skip-btn">Skip round</button>
-              <button class="pxbtn ptt" type="button" id="ptt-btn" hidden aria-pressed="false">Hold to talk</button>
-            </div>
-            <label class="check"><input type="checkbox" id="skip-later"> Also skip my seat in later meetings</label>
-            <p class="hint" id="voice-hint"></p>
-          </form>
-          <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
+    <aside class="drawer window" id="drawer" aria-labelledby="drawer-title" hidden>
+      <header class="drawer-head">
+        <h2 class="window-title" id="drawer-title">Team</h2>
+        <button class="pxbtn small" type="button" id="drawer-close" aria-label="Close panel">Close</button>
+      </header>
+      <div class="drawer-body">
+        <section class="panel" id="panel-team" hidden aria-labelledby="drawer-title">
+          <ol class="team-list" id="team-list"></ol>
         </section>
-        <section class="panel" id="panel-org" role="tabpanel" aria-labelledby="tab-org" hidden></section>
-        <section class="panel" id="panel-costs" role="tabpanel" aria-labelledby="tab-costs" hidden></section>
-        <section class="panel" id="panel-memos" role="tabpanel" aria-labelledby="tab-memos" hidden></section>
+        <section class="panel panel-activity" id="panel-activity" hidden aria-labelledby="drawer-title">
+          <ol class="feed" id="feed" aria-live="off"></ol>
+        </section>
+        <section class="panel" id="panel-meeting" hidden aria-labelledby="drawer-title">
+        <div id="meeting-body"></div>
+        <form class="say" id="say-form" hidden>
+          <label for="say-text">Your turn in the meeting</label>
+          <textarea id="say-text" rows="2" maxlength="2000" placeholder="Say something to the team, or skip this round"></textarea>
+          <div class="row wrap">
+            <button class="pxbtn primary" type="submit" id="say-btn">Say it</button>
+            <button class="pxbtn" type="button" id="skip-btn">Skip round</button>
+            <button class="pxbtn ptt" type="button" id="ptt-btn" hidden aria-pressed="false">Hold to talk</button>
+          </div>
+          <label class="check"><input type="checkbox" id="skip-later"> Also skip my seat in later meetings</label>
+          <p class="hint" id="voice-hint"></p>
+        </form>
+        <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
+      </section>
+        <section class="panel" id="panel-org" hidden aria-labelledby="drawer-title"></section>
+        <section class="panel" id="panel-costs" hidden aria-labelledby="drawer-title"></section>
+        <section class="panel" id="panel-memos" hidden aria-labelledby="drawer-title"></section>
+        <section class="panel verdict" id="verdict" hidden aria-label="Verdict"></section>
       </div>
     </aside>
   </main>

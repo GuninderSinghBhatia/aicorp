@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from aicorp.config import Settings
 from aicorp.models.org import AgentSpec, Limits, OrgProposal
-from aicorp.tools.base import ROLE_TOOLS
+from aicorp.tools.base import ROLE_TOOLS, allowed_tools, extra_tools_for_role
 
 # OpenAI-format schema of the planning-only tool the CEO calls in ceo_plan to return its
 # proposal. Parameters = OrgProposal.model_json_schema(). Not part of the tool registry.
@@ -137,7 +137,7 @@ def ceo_agent_spec(run_id: str, settings: Settings) -> AgentSpec:
         parent_id=None,
         reports_to="owner",
         system_prompt=t["system_prompt"].strip(),
-        tools=list(ROLE_TOOLS["ceo"]),
+        tools=[*ROLE_TOOLS["ceo"], *extra_tools_for_role("ceo", settings)],
         model=settings.model_for_role("ceo"),
         budget_usd=_round_usd(float(t["budget_share"]) * _cap(settings)),
         can_hire=True,
@@ -624,8 +624,9 @@ def team_agent_specs(
     for proposed in proposal.roles:
         r = proposed.model_copy()
         _normalize_hiring(r, limits.max_children_per_agent if limits.max_depth >= 2 else 0)
-        allowed = ROLE_TOOLS.get(r.role, [])
+        allowed = allowed_tools(r.role, settings)  # V7: plus switched-on sandbox/repo tools
         tools = [t for t in dict.fromkeys(r.tools) if t in allowed and t not in HIRING_TOOLS]
+        tools += [t for t in extra_tools_for_role(r.role, settings) if t not in tools]
         if r.can_hire:
             tools += [t for t in HIRING_TOOLS if t in allowed]
         specs.append(AgentSpec(
