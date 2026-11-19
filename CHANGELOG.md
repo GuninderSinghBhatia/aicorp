@@ -12,6 +12,13 @@
 - Both modules are off by default; with them off nothing in a run changes.
 - The tester's verdict now records the commit and branch it ran on.
 
+### Fixed (from the V7 review)
+- The merge gate compares CONTENT, not commit ids: the tester records the git tree hash of the work tree it tested, and a merge needs that to equal the tree of the pull request's head (re-read at merge time and pinned, so a branch that moves in between is refused). Before this, the tester's own commit and the runtime's auto-commits meant a merge could never succeed, and edits made after a push could have let an untested commit through.
+- The GitHub backend is refused when agent code would run on the host (it could read the token), and files are scanned for secrets before a push.
+- The tester always has its own sandbox, even with per-agent sandboxes off.
+- The egress proxy needs a per-run credential, rewrites the Host header and sits on a network where containers cannot reach each other.
+- Sandbox containers are billed for their whole lifetime (background processes included), the project folder has a disk limit, and orphaned containers are labelled and cleaned up when a worker starts.
+
 ### Not verified
 - Nothing was run against a Docker daemon or real GitHub on the dev machine; the Docker network wiring and the GitHub REST calls are covered by argv and fake-transport tests only (see docs/decisions.md).
 

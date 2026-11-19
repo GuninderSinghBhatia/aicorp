@@ -157,7 +157,14 @@ class LocalBackend:
             head = self._tip(gd, row["branch"]) if row["state"] == "open" else None
             return self._pr(repo, row, head)
 
-    def merge_pr(self, repo: str, number: int) -> str:
+    def tree_of(self, repo: str, sha: str) -> str:
+        gd = self._need(repo)
+        try:
+            return run_git(gd, "rev-parse", "--verify", "-q", f"{sha}^{{tree}}").strip()
+        except GitError:
+            raise RepoDenied(f"unknown commit {sha[:12]!r}") from None
+
+    def merge_pr(self, repo: str, number: int, expected_sha: str | None = None) -> str:
         gd = self._need(repo)
         with _LOCK:
             rows = self._load(repo)
@@ -169,6 +176,8 @@ class LocalBackend:
             head, base = self._tip(gd, row["branch"]), self._tip(gd, "main")
             if not head or not base:
                 raise RepoDenied("the PR branch or main is missing")
+            if expected_sha is not None and head != expected_sha:
+                raise RepoDenied("the branch moved after the tester approved it; not merging")
             try:
                 run_git(gd, "merge-base", "--is-ancestor", base, head)
                 result = head  # fast-forward

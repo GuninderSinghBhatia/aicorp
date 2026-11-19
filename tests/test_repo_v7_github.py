@@ -29,6 +29,8 @@ class FakeGitHub:
         if method == "POST" and path == "/orgs/acme/repos":
             return 201, {"name": body["name"], "private": body["private"],
                          "default_branch": "main"}
+        if method == "GET" and "/git/commits/" in path:
+            return 200, {"tree": {"sha": "7" * 40}}
         if method == "GET" and path.endswith("/git/ref/heads/main"):
             return 200, {"object": {"sha": SHA_MAIN}}
         if method == "GET" and "/git/ref/heads/" in path:
@@ -153,10 +155,14 @@ def test_manager_over_the_github_backend_with_fakes(settings: Settings) -> None:
     from tests.test_repo_v7 import emit_verdict  # noqa: F401  (shared helper import check)
 
     s = settings.model_copy(update={"repo_backend": "github", "github_org": "acme",
-                                    "github_api_url": "https://api.test", "github_token": TOKEN})
+                                    "github_api_url": "https://api.test", "github_token": TOKEN,
+                                    "sandbox": "docker"})
     fake = FakeGitHub()
     backend = GitHubBackend(s, transport=fake.transport, git_runner=fake.git)
     store = InMemoryStore()
+    from aicorp.models.run import Run
+
+    rid = store.create_run(Run(goal="g", company_budget_usd=1.0)).id
     mgr = RepoManager(s, store, backend)
 
     class A:
@@ -164,13 +170,14 @@ def test_manager_over_the_github_backend_with_fakes(settings: Settings) -> None:
             self.id, self.role, self.name = id, role, role
 
     ceo, builder = A("c", "ceo"), A("b", "builder")
-    mgr.create_repo("r1", ceo, "P", True)
-    mgr.create_branch("r1", builder, "", "feature/x")
+    mgr.create_repo(rid, ceo, "P", True)
+    mgr.create_branch(rid, builder, "", "feature/x")
     pr = backend.open_pr("p", "feature/x", "t", "b")  # PR 7 on the fake
-    store.events.emit("r1", EventType.REPO_PR_OPENED, "b",
+    store.events.emit(rid, EventType.REPO_PR_OPENED, "b",
                       payload={"repo": "p", "pr": pr.number, "branch": "feature/x"})
-    store.events.emit("r1", EventType.TEST_VERDICT, "t", payload={"passed": True, "commit": SHA_HEAD})
-    assert mgr.merge_pr("r1", ceo, "", 7) == "c" * 40
-    store.events.emit("r1", EventType.TEST_VERDICT, "t", payload={"passed": True, "commit": SHA_MAIN})
-    mgr.revoke_run("r1", "kill")
-    assert TOKEN not in str([e.payload for e in store.events.query("r1")])
+    store.events.emit(rid, EventType.TEST_VERDICT, "t", payload={"passed": True, "tree": "7" * 40})
+    assert mgr.merge_pr(rid, ceo, "", 7) == "c" * 40
+    assert fake.merged_with["sha"] == SHA_HEAD
+    store.events.emit(rid, EventType.TEST_VERDICT, "t", payload={"passed": True, "tree": "8" * 40})
+    mgr.revoke_run(rid, "kill")
+    assert TOKEN not in str([e.payload for e in store.events.query(rid)])

@@ -84,8 +84,12 @@ class RepoBackend(Protocol):
 
     def get_pr(self, repo: str, number: int) -> PullRequest: ...
 
-    def merge_pr(self, repo: str, number: int) -> str:
-        """Merge; returns the merge commit sha."""
+    def tree_of(self, repo: str, sha: str) -> str:
+        """The git tree hash of commit `sha` in the remote repo."""
+        ...
+
+    def merge_pr(self, repo: str, number: int, expected_sha: str | None = None) -> str:
+        """Merge; refused if the PR head is no longer `expected_sha`. Returns the merge sha."""
         ...
 
     def revoke(self) -> None:
@@ -160,7 +164,17 @@ class RepoManager:
     def _deny(self, run_id: str, agent: Any, tool: str, reason: str, **extra: Any) -> Any:
         self._emit(run_id, EventType.REPO_DENIED, getattr(agent, "id", "system"),
                    {"tool": tool, "reason": reason, "role": getattr(agent, "role", ""), **extra})
-        raise RepoDenied(redact(reason))
+        exc = RepoDenied(redact(reason))
+        exc.emitted = True  # type: ignore[attr-defined]
+        raise exc
+
+    def _agent_code_on_host(self) -> bool:
+        kind = self.settings.sandbox
+        if kind == "auto":
+            from aicorp.workspace import sandbox as _sb
+
+            return not _sb.docker_available()
+        return kind != "docker"
 
     def _revoked(self, run_id: str) -> bool:
         return bool(self._events(run_id, EventType.REPO_TOKEN_REVOKED))
@@ -173,6 +187,16 @@ class RepoManager:
         self._backend()  # RepoDisabled when off
         if self._revoked(run_id):
             self._deny(run_id, agent, tool, "the repo token was revoked for this run")
+        try:
+            killed = bool(self.store.is_killed(run_id))
+        except Exception:  # noqa: BLE001 - unknown run state fails closed below
+            killed = True
+        if killed:  # a kill from another process counts before end_run has run
+            self._deny(run_id, agent, tool, "the run was killed; the repo token is unusable")
+        if self.settings.repo_backend == "github" and self._agent_code_on_host():
+            self._deny(run_id, agent, tool,
+                       "agent code on the host could read the GitHub token; use Docker "
+                       "(sandbox=docker) with the github backend")
         if getattr(agent, "role", None) not in roles:
             self._deny(run_id, agent, tool,
                        f"the {getattr(agent, 'role', '?')} role may not use {tool} "
@@ -281,7 +305,19 @@ class RepoManager:
                     ws.switch_branch(branch, base_sha=base)
                 else:
                     ws.switch_branch(branch)
-                ws.commit(message, author=agent.name)
+                tree = ws.tree_sha()  # the same computation the tester uses
+                leaks = []
+                for path, text in ws.tree_blobs(tree):
+                    kinds = find_secrets(text)
+                    if kinds:
+                        leaks.append((path, kinds))
+                if leaks:
+                    self._deny(run_id, agent, tool,
+                               "refused: secret-looking content in "
+                               + ", ".join(f"{p} ({'/'.join(k)})" for p, k in leaks[:10])
+                               + "; remove it before pushing",
+                               files=[p for p, _ in leaks[:10]])
+                ws.commit_tree(tree, message, author=agent.name)
                 tip = ws.branch_sha(branch)
                 if tip is None:
                     self._deny(run_id, agent, tool, "nothing to commit")
@@ -290,6 +326,8 @@ class RepoManager:
                     return f"nothing new to commit on {branch}; tip is {str(tip)[:12]}"
                 sha = backend.push(repo, branch, str(ws.git_dir)) or str(tip)
             except RepoDenied as e:
+                if getattr(e, "emitted", False):
+                    raise
                 self._deny(run_id, agent, tool, str(e))
             except RepoDisabled:
                 raise
@@ -349,14 +387,17 @@ class RepoManager:
             if v.get("passed") is not True:
                 self._deny(run_id, agent, tool, stale, pr=number,
                            detail="the latest test verdict did not pass")
-            if not v.get("commit") or v.get("commit") != pr.head_sha:
-                self._deny(run_id, agent, tool, stale, pr=number, head_sha=pr.head_sha,
-                           detail="the approved commit is not the PR head")
-            if v.get("branch") and v.get("branch") != pr.branch:
-                self._deny(run_id, agent, tool, stale, pr=number,
-                           detail="the approved branch is not the PR branch")
+            # the verdict is bound to CONTENT: the git tree the tester tested must be the tree
+            # of the PR head (commit ids differ across auto-commits and do not matter)
             try:
-                sha = backend.merge_pr(repo, number)
+                head_tree = backend.tree_of(repo, pr.head_sha)
+            except RepoDenied as e:
+                self._deny(run_id, agent, tool, str(e))
+            if not v.get("tree") or v.get("tree") != head_tree:
+                self._deny(run_id, agent, tool, stale, pr=number, head_sha=pr.head_sha,
+                           detail="the tested work tree is not the PR head's tree")
+            try:
+                sha = backend.merge_pr(repo, number, pr.head_sha)
             except RepoDenied as e:
                 self._deny(run_id, agent, tool, str(e))
             self._emit(run_id, EventType.REPO_MERGED, agent.id, {

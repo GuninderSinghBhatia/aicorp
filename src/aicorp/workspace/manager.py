@@ -258,6 +258,73 @@ class Workspace:
                         _git(self.root, self.git_dir, "checkout", "--", *gone[i:i + 50])
             return tip
 
+    def tree_sha(self) -> str:
+        """The git tree hash of the CURRENT WORK TREE contents, uncommitted files included
+        (same ignore rules and hardened env as commit; a temporary index, so the real index
+        and HEAD are never touched). Equal content gives an equal hash in every repo."""
+        with _commit_lock(self.root):
+            return self._tree_unlocked()
+
+    def _tree_unlocked(self) -> str:
+        fd, idx = tempfile.mkstemp(prefix="aicorp-idx-", dir=_safe_dir())
+        os.close(fd)
+        os.unlink(idx)  # git creates it
+        try:
+            env = {**git_env(), "GIT_INDEX_FILE": idx}
+            for args in (("add", "-A"), ("write-tree",)):
+                proc = subprocess.run(
+                    git_argv(self.root, self.git_dir, *args), cwd=self.root,
+                    capture_output=True, text=True, env=env, check=False)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"git {args[0]} failed: {proc.stderr.strip()[-300:]}")
+            return proc.stdout.strip()
+        finally:
+            for f in (idx, idx + ".lock"):
+                try:
+                    os.unlink(f)
+                except OSError:
+                    pass
+
+    def tree_blobs(self, tree: str, *, max_bytes: int = 200_000,
+                   max_files: int = 2000) -> list[tuple[str, str]]:
+        """(path, text) of the text files in `tree` (binary and oversize files skipped)."""
+        with _commit_lock(self.root):
+            out = _git(self.root, self.git_dir, "ls-tree", "-r", "-z", "--long", tree)
+            res: list[tuple[str, str]] = []
+            for rec in [r for r in out.split("\0") if r][:max_files]:
+                meta, _, path = rec.partition("\t")
+                parts = meta.split()
+                if len(parts) < 4 or not parts[3].isdigit() or int(parts[3]) > max_bytes:
+                    continue
+                proc = subprocess.run(
+                    git_argv(self.root, self.git_dir, "cat-file", "blob", parts[2]),
+                    cwd=self.root, capture_output=True, env=git_env(), check=False)
+                if proc.returncode == 0 and b"\0" not in proc.stdout:
+                    res.append((path, proc.stdout.decode("utf-8", errors="replace")))
+            return res
+
+    def commit_tree(self, tree: str, message: str, *, author: str) -> str | None:
+        """Commit exactly `tree` (from tree_sha) on the current branch; None if HEAD already
+        has that tree. The real index is then synced to HEAD."""
+        with _commit_lock(self.root):
+            head = self._rev("HEAD")
+            if head and _git(self.root, self.git_dir, "rev-parse", f"{head}^{{tree}}").strip() == tree:
+                return None
+            slug = re.sub(r"[^A-Za-z0-9_.-]", "-", author) or "agent"
+            env = {**git_env(), "GIT_AUTHOR_NAME": author, "GIT_COMMITTER_NAME": author,
+                   "GIT_AUTHOR_EMAIL": f"{slug}@aicorp.local",
+                   "GIT_COMMITTER_EMAIL": f"{slug}@aicorp.local"}
+            argv = git_argv(self.root, self.git_dir, "commit-tree", tree, "-m", message,
+                            *(["-p", head] if head else []))
+            proc = subprocess.run(argv, cwd=self.root, capture_output=True, text=True, env=env,
+                                  check=False)
+            if proc.returncode != 0:
+                raise RuntimeError(f"git commit-tree failed: {proc.stderr.strip()[-300:]}")
+            sha = proc.stdout.strip()
+            _git(self.root, self.git_dir, "update-ref", "HEAD", sha)
+            _git(self.root, self.git_dir, "reset", "-q")
+            return sha
+
     def _rev(self, ref: str) -> str | None:
         try:
             return _git(self.root, self.git_dir, "rev-parse", "--verify", "-q",

@@ -124,6 +124,9 @@ class Settings(BaseModel):
     # The project workspace is the only thing they share.
     sandbox_per_agent: bool = False
     sandbox_disk_mb: int = 512  # size of each sandbox's private scratch space (tmpfs)
+    # The shared project workspace is bounded too: a per-agent sandbox that leaves it larger
+    # than this is refused further commands until it is under the limit again.
+    sandbox_workspace_mb: int = 2048
     sandbox_wall_s: int = 300  # hard ceiling for one command, whatever the tool asks for
     # Egress allowlist (hostnames, e.g. pypi.org, github.com). Empty = no network at all.
     sandbox_network_allow: list[str] = Field(default_factory=list)

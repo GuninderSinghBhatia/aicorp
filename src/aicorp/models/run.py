@@ -57,3 +57,4 @@ class Verdict(BaseModel):
     # V7: the workspace HEAD commit and branch the verdict is about (a merge must match it)
     commit: str | None = None
     branch: str | None = None
+    tree: str | None = None  # git tree hash of the work tree the tester tested (merge gate)

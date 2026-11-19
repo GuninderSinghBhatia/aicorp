@@ -12,6 +12,12 @@ Rules (host_allowed):
 - Raw IP addresses are denied unless listed exactly as an entry. Any other port is denied
   unless listed.
 - Everything else is denied, and every denial is logged and reported through `on_deny`.
+- With `auth` ("user:password") every request must carry a matching Proxy-Authorization
+  (Basic); otherwise 407, logged as a denial. The sandbox manager generates a random
+  credential per process and embeds it in the HTTP(S)_PROXY URL it hands to containers, so
+  another local process or container on the host cannot use the proxy.
+- Plain-HTTP requests get their Host header rewritten to the request URL's authority.
+  (HTTPS goes through CONNECT: the tunnel is opaque, so only host and port are checked.)
 - After DNS, a name that resolves to a loopback / private / link-local address is denied
   (so an allowed name cannot be pointed at the host's own network) unless block_private
   is switched off (unit tests with real sockets on localhost).
@@ -19,6 +25,8 @@ Rules (host_allowed):
 
 from __future__ import annotations
 
+import base64
+import hmac
 import ipaddress
 import logging
 import select
@@ -100,6 +108,14 @@ class _Handler(socketserver.BaseRequestHandler):
                 self._reply(sock, 400, "bad request")
                 return
             method, target, version = parts
+            if not self._authorized(lines[1:]):
+                self.server.deny(target, 0, "proxy authentication required")
+                body = b"proxy authentication required\n"
+                sock.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+                             b'Proxy-Authenticate: Basic realm="aicorp-egress"\r\n'
+                             b"Content-Type: text/plain\r\nConnection: close\r\n"
+                             + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+                return
             if method.upper() == "CONNECT":
                 host, _, p = target.rpartition(":")
                 if not p.isdigit():
@@ -110,6 +126,23 @@ class _Handler(socketserver.BaseRequestHandler):
                 self._forward(sock, method, target, version, lines[1:], head[1])
         except (OSError, ValueError):
             pass
+
+    def _authorized(self, header_lines: list[bytes]) -> bool:
+        want = self.server.auth
+        if want is None:
+            return True
+        for ln in header_lines:
+            name, _, value = ln.partition(b":")
+            if name.strip().lower() == b"proxy-authorization":
+                scheme, _, cred = value.strip().partition(b" ")
+                if scheme.lower() != b"basic":
+                    return False
+                try:
+                    got = base64.b64decode(cred.strip(), validate=True)
+                except ValueError:
+                    return False
+                return hmac.compare_digest(got, want.encode())
+        return False
 
     @staticmethod
     def _read_head(sock: socket.socket) -> tuple[bytes, bytes] | None:
@@ -180,8 +213,14 @@ class _Handler(socketserver.BaseRequestHandler):
         if up is None:
             return
         path = (url.path or "/") + (f"?{url.query}" if url.query else "")
+        # Host is rewritten to the URL's authority: a client cannot name an allowlisted
+        # host in the request line and front another domain through a Host header.
+        authority = url.hostname if ":" not in url.hostname else f"[{url.hostname}]"
+        if url.port:
+            authority += f":{url.port}"
         keep = [ln for ln in header_lines
-                if not ln.lower().startswith((b"proxy-", b"connection:"))]
+                if not ln.lower().startswith((b"proxy-", b"connection:", b"host:"))]
+        keep.append(f"Host: {authority}".encode("latin-1"))
         out = (f"{method} {path} {version}\r\n".encode("latin-1") + b"\r\n".join(keep)
                + b"\r\nConnection: close\r\n\r\n" + body_start)
         with up:
@@ -210,8 +249,10 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
     def __init__(self, addr: tuple[str, int], allow: list[str], block_private: bool,
-                 on_deny: Callable[[str, int, str], None] | None) -> None:
+                 on_deny: Callable[[str, int, str], None] | None,
+                 auth: str | None = None) -> None:
         super().__init__(addr, _Handler)
+        self.auth = auth  # "user:password" required in Proxy-Authorization (Basic), or None
         self.allow = allow
         self.block_private = block_private
         self._on_deny = on_deny
@@ -234,7 +275,9 @@ class EgressProxy:
 
     def __init__(self, allow: Iterable[str], *, host: str = "127.0.0.1", port: int = 0,
                  block_private: bool = True,
-                 on_deny: Callable[[str, int, str], None] | None = None) -> None:
+                 on_deny: Callable[[str, int, str], None] | None = None,
+                 auth: str | None = None) -> None:
+        self.auth = auth
         self.allow = [a for a in allow if a and a.strip()]
         self.host, self._port = host, port
         self.block_private = block_private
@@ -254,7 +297,7 @@ class EgressProxy:
         if self._server is not None:
             return self
         self._server = _Server((self.host, self._port), self.allow, self.block_private,
-                               self.on_deny)
+                               self.on_deny, self.auth)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True,
                                         name="aicorp-egress")
         self._thread.start()

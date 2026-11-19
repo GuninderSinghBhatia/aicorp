@@ -73,6 +73,12 @@ class Worker:
 
         self.services = offline_services(self.settings.model_copy(deep=True))
         self.queue = SqlJobQueue(self.services.store)
+        gc = getattr(self.services.sandboxes, "gc_orphans", None)  # V7: containers left by a crash
+        if callable(gc):
+            try:
+                gc()
+            except Exception:  # noqa: BLE001 - cleanup must never stop a worker from starting
+                _log.warning("sandbox orphan cleanup failed", exc_info=True)
         _use_private_tmp(self.settings)
         beat = threading.Thread(target=self._heartbeat_loop, daemon=True,
                                 name=f"aicorp-heartbeat-{self.worker_id}")
