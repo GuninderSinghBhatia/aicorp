@@ -358,7 +358,13 @@ export function kitchenSvg() {
   b += box(18, 4, 9, 11, "#3a3d52") + r(20, 6, 5, 2, "#e14b4b") + r(21, 11, 3, 3, "#e9e4d8"); // coffee machine
   b += `<g class="fa">${r(22, 1, 1, 2, "#ffffff")}</g><g class="fb">${r(23, 0, 1, 2, "#ffffff")}</g>`;
   b += box(32, 9, 12, 6, "#f6f1e4") + r(34, 11, 8, 2, "#d7303a"); // fruit bowl-ish tray
-  return svg(48, 34, b, "kitchen");
+  // V7 polish: a water cooler and a little round table with two stools and mugs
+  b += box(50, 8, 8, 26, "#dfe9f3") + r(51, 3, 6, 6, "#8fc7ee") + r(52, 4, 4, 3, "#cfe9fb") + r(53, 16, 2, 2, "#2c7d99");
+  b += r(66, 22, 16, 2, "var(--oak-dark)") + r(73, 24, 2, 8, "var(--oak-dark)") + r(70, 31, 8, 2, "var(--oak-dark)");
+  b += r(68, 20, 3, 2, "#e9e4d8") + r(77, 20, 3, 2, "#e9e4d8") + r(69, 19, 1, 1, "#7a4a2a") + r(78, 19, 1, 1, "#7a4a2a");
+  b += box(62, 26, 4, 3, "#d7303a") + r(63, 29, 2, 5, "var(--metal)") + box(82, 26, 4, 3, "#2c7d99") + r(83, 29, 2, 5, "var(--metal)");
+  b += `<g class="fa">${r(69, 17, 1, 2, "#ffffff")}</g><g class="fb">${r(70, 16, 1, 2, "#ffffff")}</g>`;
+  return svg(90, 34, b, "kitchen");
 }
 
 /** Server rack: one LED row per sandbox slot; `running` slots glow. */
