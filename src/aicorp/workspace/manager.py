@@ -206,6 +206,65 @@ class Workspace:
         )
         return _git(self.root, self.git_dir, "rev-parse", "HEAD").strip()
 
+    # -- V7 repo helpers (additive): branch and sha plumbing for the repo tools --
+
+    def head_sha(self) -> str | None:
+        """The commit HEAD points at, or None for a repo without commits."""
+        with _commit_lock(self.root):
+            try:
+                return _git(self.root, self.git_dir, "rev-parse", "--verify", "-q",
+                            "HEAD^{commit}").strip() or None
+            except RuntimeError:
+                return None
+
+    def current_branch(self) -> str | None:
+        """The branch HEAD is on (also when it has no commits yet), None if detached."""
+        with _commit_lock(self.root):
+            try:
+                name = _git(self.root, self.git_dir, "symbolic-ref", "-q", "--short",
+                            "HEAD").strip()
+            except RuntimeError:
+                return None
+            return name or None
+
+    def branch_sha(self, branch: str) -> str | None:
+        with _commit_lock(self.root):
+            try:
+                return _git(self.root, self.git_dir, "rev-parse", "--verify", "-q",
+                            f"refs/heads/{branch}^{{commit}}").strip() or None
+            except RuntimeError:
+                return None
+
+    def switch_branch(self, branch: str, *, base_sha: str | None = None) -> str | None:
+        """Point HEAD at `branch` WITHOUT touching the work tree (the files on disk are the
+        truth; the next commit snapshots them on the branch). An existing local branch keeps
+        its tip; a new one starts at `base_sha` (or at the current HEAD when None). On a new
+        branch, files the base has but the work tree lacks are restored, so a first push
+        never deletes the base's files by accident. Returns the branch tip or None."""
+        with _commit_lock(self.root):
+            tip = self._rev(f"refs/heads/{branch}")
+            new = tip is None
+            if new:
+                tip = base_sha or self._rev("HEAD")
+                if tip:
+                    _git(self.root, self.git_dir, "update-ref", f"refs/heads/{branch}", tip)
+            _git(self.root, self.git_dir, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+            if tip:
+                _git(self.root, self.git_dir, "reset", "-q", tip)
+                if new:
+                    gone = [p for p in _git(self.root, self.git_dir, "ls-files", "--deleted",
+                                            "-z").split("\0") if p]
+                    for i in range(0, len(gone), 50):
+                        _git(self.root, self.git_dir, "checkout", "--", *gone[i:i + 50])
+            return tip
+
+    def _rev(self, ref: str) -> str | None:
+        try:
+            return _git(self.root, self.git_dir, "rev-parse", "--verify", "-q",
+                        f"{ref}^{{commit}}").strip() or None
+        except RuntimeError:
+            return None
+
 
 class WorkspaceManager:
     def __init__(self, settings: Settings) -> None:

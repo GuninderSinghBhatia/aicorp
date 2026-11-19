@@ -54,3 +54,6 @@ class Verdict(BaseModel):
     kind: str = "code"  # "code" (tests, build, lint) or "rubric" (non-code deliverables)
     checks: dict[str, int] = Field(default_factory=dict)  # check name -> REAL exit code
     scores: dict[str, int] = Field(default_factory=dict)  # rubric item -> 0..5
+    # V7: the workspace HEAD commit and branch the verdict is about (a merge must match it)
+    commit: str | None = None
+    branch: str | None = None
