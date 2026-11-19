@@ -185,3 +185,14 @@ builder's calls: choices the docs left open.
 - The handbook's one HR call at run end is gated and charged but is not part of the forecast's HR estimate, so it adds a little spend outside the band (about 8% of a fake run).
 - A queued start job cannot be killed before a worker claims it (its run row does not exist yet).
 - `/api/handbook` returns every lesson without a limit, and the forecast reads recent run history on every approval.
+
+## V7, Phase 0 (Lead)
+
+V7 implements docs/sandbox-and-github.md (per-agent sandboxes and a GitHub repo per project) and a UI declutter (side menu, pixel-art polish).
+
+- builder's call: three streams. S1 Sandbox owns `workspace/sandbox.py`, `tools/sandbox_tools.py`, `docker/`, the sandbox billing and `governance/policies.py` sandbox hooks, plus its tests. S2 Repo owns `repos/` (manager, local and GitHub backends), `tools/repo_tools.py`, the tester-verdict commit field and their tests. The Lead owns `ui/`.
+- builder's call: both modules are OFF by default, so existing runs, prompts and evals see no change. `Settings.sandbox_tools`, `sandbox_per_agent`, `repo_backend` ("off" | "local" | "github") switch them on; `tools.base.extra_tools_for_role` adds the tools per role (sandbox_*: builder and fixer; repo_branch/commit_push/open_pr: builder and fixer only; repo_create and repo_merge: CEO). The least-privilege policy uses the same function, so a role can never use a V7 tool that is switched off.
+- builder's call: `sandbox_for(services, run_id, owner)` gains an owner key (an agent id, or "tester"). With `sandbox_per_agent` off every owner shares the run's sandbox as before. `SandboxManager.destroy_owner` (HR on retire, via `HiringManager.on_retire`) and `destroy_all` (any run end, the kill switch included, via `run_ops.end_run`) are the destroy paths.
+- builder's call: `services.repos` (a `RepoManager`) is the only holder of the GitHub token. It runs git and HTTP on the host, so code runs only in the sandbox and only commits leave it. `end_run` calls `repos.revoke_run`, which is how the kill switch revokes the token.
+- builder's call: `repo_merge` is allowed only when the latest `test.verdict` of the run passed and its commit is the PR head (the tester approved exactly what is merged).
+- builder's call: sandbox runtime is billed to the agent at `sandbox_usd_per_second` for Docker sandboxes only (the dev subprocess fallback is free), so fake-LLM runs and the eval baseline are unchanged.

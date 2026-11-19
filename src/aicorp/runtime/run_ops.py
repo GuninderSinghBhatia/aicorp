@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+
 from aicorp.config import Settings
 from aicorp.models.events import Event, EventType
 from aicorp.models.org import SYSTEM, AgentSpec
 from aicorp.models.run import Run, RunStatus
 from aicorp.services import Services
+
+_log = logging.getLogger(__name__)
 
 TERMINAL: frozenset[str] = frozenset({"finished", "failed", "halted"})
 
@@ -40,7 +44,26 @@ def end_run(
     from aicorp.observability import tracing  # local: observability imports runtime
 
     tracing.on_run_end(services, run_id, status=str(status), reason=reason)  # never raises
+    _release_run_resources(services, run_id, status, reason)  # V7
     return run
+
+
+def _release_run_resources(services: Services, run_id: str, status: str,
+                           reason: str | None) -> None:
+    """V7: a run that ended (the kill switch included) loses its sandboxes and its project
+    repo token. Never raises: ending a run must not depend on cleanup."""
+    why = reason or status
+    try:
+        if services.sandboxes is not None:
+            services.sandboxes.destroy_all(run_id, why)
+    except Exception:  # noqa: BLE001
+        _log.warning("sandbox cleanup failed for run %s", run_id, exc_info=True)
+    try:
+        repos = getattr(services, "repos", None)
+        if repos is not None:
+            repos.revoke_run(run_id, why)
+    except Exception:  # noqa: BLE001
+        _log.warning("repo token revoke failed for run %s", run_id, exc_info=True)
 
 
 def phase_for(status: str) -> str:

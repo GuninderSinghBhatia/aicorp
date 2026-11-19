@@ -30,6 +30,18 @@ TOOL_NAMES: tuple[str, ...] = (
     # V2
     "hire",  # agents with can_hire: create a sub-agent (Part C 2.7)
     "request_retire",  # managers: ask HR to retire one of their own reports
+    # V7 sandbox (docs/sandbox-and-github.md); only offered when settings.sandbox_tools
+    "sandbox_create",
+    "sandbox_exec",
+    "sandbox_read",
+    "sandbox_write",
+    "sandbox_destroy",
+    # V7 repo; only offered when settings.repo_backend != "off"
+    "repo_create",  # CEO only
+    "repo_branch",
+    "repo_commit_push",
+    "repo_open_pr",
+    "repo_merge",  # CEO only, and only after a passing tester verdict for the PR head
 )
 
 # FROZEN tool argument names (args_model fields). Scripts for the fake LLM rely on these.
@@ -69,6 +81,36 @@ ROLE_TOOLS: dict[str, list[str]] = {
     "video_editor": ["send_memo", "read_file", "write_file", "list_files"],
     "social_manager": ["send_memo", "read_file", "write_file", "list_files"],
 }
+# V7: tools a role gets IN ADDITION to ROLE_TOOLS when the module is switched on. They are
+# kept out of ROLE_TOOLS so runs with the modules off (the default) see no new tools.
+SANDBOX_TOOLS: tuple[str, ...] = ("sandbox_create", "sandbox_exec", "sandbox_read",
+                                  "sandbox_write", "sandbox_destroy")
+OPTIONAL_ROLE_TOOLS: dict[str, dict[str, list[str]]] = {
+    "sandbox": {"builder": list(SANDBOX_TOOLS), "fixer": list(SANDBOX_TOOLS)},
+    # Only builder and fixer write to the repo; the CEO creates it and merges.
+    "repo": {
+        "ceo": ["repo_create", "repo_merge"],
+        "builder": ["repo_branch", "repo_commit_push", "repo_open_pr"],
+        "fixer": ["repo_branch", "repo_commit_push", "repo_open_pr"],
+    },
+}
+
+
+def extra_tools_for_role(role: str, settings: Any) -> list[str]:
+    """V7 tools this role gets under `settings` (empty when the modules are off)."""
+    out: list[str] = []
+    if getattr(settings, "sandbox_tools", False):
+        out += OPTIONAL_ROLE_TOOLS["sandbox"].get(role, [])
+    if getattr(settings, "repo_backend", "off") not in ("off", "", None):
+        out += OPTIONAL_ROLE_TOOLS["repo"].get(role, [])
+    return out
+
+
+def allowed_tools(role: str, settings: Any = None) -> list[str]:
+    """ROLE_TOOLS[role] plus the V7 extras that are switched on."""
+    return [*ROLE_TOOLS.get(role, []), *extra_tools_for_role(role, settings)]
+
+
 # Hired sub-agents (any role not listed above) may get any subset of their parent's tools
 # except declare_done (CEO only). V2 builder's call.
 CEO_ONLY_TOOLS: frozenset[str] = frozenset({"declare_done"})

@@ -168,6 +168,23 @@ class SandboxManager:
         return DockerSandbox(run_id, workspace_root, self.settings,
                              on_event=lambda t, p: self._emit(run_id, t, p))
 
+    # ---- V7: per-agent sandboxes (S1 implements; Phase 0 keeps one sandbox per run) ----
+
+    def for_owner(self, run_id: str, workspace_root: Path, owner: str | None) -> Sandbox:
+        """The sandbox of an agent id or "tester". Phase 0: the run's sandbox."""
+        return self.for_run(run_id, workspace_root)
+
+    def destroy_owner(self, run_id: str, owner: str, reason: str = "") -> bool:
+        """Destroy one owner's sandbox (HR on retire/stale, sandbox_destroy). Emits
+        sandbox.destroyed. True when there was one. Phase 0: no-op."""
+        return False
+
+    def destroy_all(self, run_id: str, reason: str = "") -> int:
+        """Kill switch and run end: stop and destroy every sandbox of the run. Returns how
+        many. Phase 0: closes the run's sandbox."""
+        self.close(run_id)
+        return 1
+
     def close(self, run_id: str) -> None:
         with self._lock:
             sb = self._by_run.pop(run_id, None)
@@ -177,12 +194,20 @@ class SandboxManager:
                 self._emit(run_id, "sandbox.closed", {"kind": "subprocess"})
 
 
-def sandbox_for(services: object, run_id: str) -> Sandbox:
-    """The run's sandbox (services.sandboxes), or a SubprocessSandbox when services has no
-    manager (unit tests)."""
+def sandbox_for(services: object, run_id: str, owner: str | None = None) -> Sandbox:
+    """The sandbox for `owner` in this run (services.sandboxes), or a SubprocessSandbox when
+    services has no manager (unit tests).
+
+    V7 (docs/sandbox-and-github.md): `owner` is an agent id, or "tester" for the independent
+    tester's own sandbox. With settings.sandbox_per_agent off (the default) every owner
+    shares the run's sandbox, exactly as before. With it on, each owner gets its own
+    container; the project workspace is the only thing they share. S1 implements
+    SandboxManager.for_owner."""
     ws = services.workspaces.get(run_id)  # type: ignore[attr-defined]
     mgr = getattr(services, "sandboxes", None)
-    return mgr.for_run(run_id, ws.root) if mgr is not None else SubprocessSandbox(ws.root)
+    if mgr is None:
+        return SubprocessSandbox(ws.root)
+    return mgr.for_owner(run_id, ws.root, owner)
 
 
 HOST_SANDBOX_WARNING = (

@@ -28,6 +28,7 @@ V2 fix phase (G1):
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 
@@ -48,6 +49,9 @@ LAST_MEMOS = 3
 class HiringManager:
     def __init__(self, store: Store, ledger: Ledger, settings: Settings) -> None:
         self.store, self.ledger, self.settings = store, ledger, settings
+        # V7: called with the retired agent after retire() committed. build_services sets it
+        # to "destroy that agent's sandbox" (HR destroys it when an agent is fired or stale).
+        self.on_retire = None
         # One lock for check + carve + insert and for retirements, so parallel hires
         # cannot both pass a limit and a retirement cannot interleave with a hire.
         self._lock = threading.RLock()
@@ -209,7 +213,18 @@ class HiringManager:
                                             reports_to=agent.reports_to,
                                             actor_id=actor_id, reason=f"{agent.name} retired",
                                             new_depth=new_depth)
-            return retired
+        self._after_retire(agent)
+        return retired
+
+    def _after_retire(self, agent: AgentSpec) -> None:
+        cb = getattr(self, "on_retire", None)
+        if cb is None:
+            return
+        try:
+            cb(agent)
+        except Exception:  # noqa: BLE001 - cleanup must never undo a retirement
+            logging.getLogger(__name__).warning(
+                "on_retire hook failed for %s", agent.name, exc_info=True)
 
     def _summary(self, agent: AgentSpec, reason: str,
                  children: list[AgentSpec]) -> tuple[str, str, list[str]]:
