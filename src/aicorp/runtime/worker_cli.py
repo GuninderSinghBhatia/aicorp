@@ -19,6 +19,7 @@ import json
 import logging
 import sys
 import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from aicorp.errors import NotFound
@@ -43,7 +44,8 @@ EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 class Worker:
     def __init__(self, settings: Settings, *, worker_id: str, fake: bool = False,
                  demo: str = "todo", max_parallel: int = 4,
-                 lease_s: float = 300.0) -> None:
+                 lease_s: float = 300.0,
+                 on_lease_lost: Callable[[Job], None] | None = None) -> None:
         if max_parallel < 1:
             raise ValueError("max_parallel must be at least 1")
         self.settings = settings
@@ -52,6 +54,11 @@ class Worker:
         self.demo = demo or "todo"
         self.max_parallel = max_parallel
         self.lease_s = lease_s
+        # Fencing: called (from the heartbeat thread) when a job's lease was lost, i.e.
+        # another worker may now drive that run. The thread running the job cannot be
+        # stopped without ending the run in the database, so `aicorp worker` exits the
+        # whole process (the lost jobs resume from their checkpoints elsewhere).
+        self.on_lease_lost = on_lease_lost
         self._lock = threading.Lock()
         self._active: dict[str, tuple[Job, threading.Thread]] = {}  # job id -> (job, thread)
         self._wake = threading.Event()
@@ -142,9 +149,11 @@ class Worker:
                     assert self.queue is not None
                     self.queue.heartbeat(job.id, self.worker_id)
                 except LeaseLost:
-                    _log.warning("worker %s lost the lease on job %s (run %s)",
-                                 self.worker_id, job.id, job.run_id,
-                                 extra={"run_id": job.run_id})
+                    _log.error("worker %s lost the lease on job %s (run %s)",
+                               self.worker_id, job.id, job.run_id,
+                               extra={"run_id": job.run_id})
+                    if self.on_lease_lost is not None:
+                        self.on_lease_lost(job)
                 except Exception:  # noqa: BLE001 - a missed beat is retried next tick
                     _log.debug("heartbeat failed for job %s", job.id, exc_info=True)
 
@@ -216,7 +225,7 @@ class Worker:
         elif job.kind == "approve":
             pending = company.report(run_id).pending
             if pending is not None and pending.get("kind") == "org_approval":
-                report = company.approve(run_id, approved=bool(args.get("approved", True)),
+                report = company.approve(run_id, approved=bool(args.get("approved", False)),
                                          note=str(args.get("note") or ""))
             elif job.attempts > 1:
                 self._continue(company, run_id)
@@ -441,6 +450,16 @@ def cmd_submit(args: argparse.Namespace, settings: Settings) -> int:
     return EXIT_OK
 
 
+def _exit_on_lease_lost(job: Job) -> None:
+    """Fence a worker whose lease was lost (suspended machine, long stall): stop driving
+    every run now. Exit code 75 (EX_TEMPFAIL): start the worker again."""
+    import os
+
+    _err(f"lease lost on job {job.id} (run {job.run_id}): another worker may have taken "
+         "it; this worker stops. Start it again.")
+    os._exit(75)
+
+
 def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
     from aicorp.runtime.queue import run_worker
 
@@ -448,7 +467,7 @@ def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
         _err("--parallel must be at least 1")
         return EXIT_USAGE
     ran = run_worker(settings, once=args.once, fake=args.fake, demo=args.demo,
-                     max_parallel=args.parallel)
+                     max_parallel=args.parallel, on_lease_lost=_exit_on_lease_lost)
     _out(f"worker ran {ran} job(s)")
     return EXIT_OK
 

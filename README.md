@@ -8,8 +8,8 @@ Built in Python on [LangGraph](https://github.com/langchain-ai/langgraph), with 
 event-first core: every action is an immutable event on one log, and everything else
 (budgets, the kill switch, the tester, later the UI and replay) reads from it.
 
-> **Status: V5 (production grade: Postgres, security, observability, caching, reliability,
-> 33 golden evals with a CI regression gate) released; V6 (scale and polish) next.**
+> **Status: V6 (scale and polish: concurrent runs, cost forecast, model routing, company
+> handbook, template sharing) released.** New here? Read [docs/GUIDE.md](docs/GUIDE.md).
 > See [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
@@ -84,6 +84,11 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget
 | `aicorp save-template <run_id> <name> [--force]` / `aicorp templates` | Save and list company templates; start from one with `run --template <name>` |
 | `aicorp eval [--fake] [--task NAME]` / `aicorp eval-results` | Run the golden eval tasks and show stored results |
 | `python -m aicorp.evals.gate [--write-baseline]` | Regression gate: exit 1 if pass rate drops or cost/tokens rise past the thresholds in `evals/baseline.json` |
+| `aicorp submit "<goal>" [--budget USD] [--template NAME] [--yes]` / `aicorp worker [--once] [--parallel N]` / `aicorp jobs` | Queue runs and run them concurrently in worker processes |
+| `aicorp forecast <run_id>` | Estimated cost of the proposed org chart (also shown at approval) |
+| `aicorp routing [show\|suggest\|apply]` | Choose the cheapest model per role that keeps the eval pass rate |
+| `aicorp handbook` | Lessons the company wrote down after past runs |
+| `aicorp template-export <name> <file>` / `aicorp template-import <file>` | Share a company template (secrets scrubbed) |
 | `aicorp resume <run_id> [--fake]` | Continue a run from its checkpoint after a crash or restart |
 | `aicorp metrics [run_id] [--json]` | Tokens, dollars, calls, retries, hires and alerts, folded from the event log |
 | `aicorp audit <run_id>` | Verify the run's hash-chained event log (exit 1 if tampered) |

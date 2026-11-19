@@ -170,3 +170,18 @@ builder's calls: choices the docs left open.
 - builder's call: `aicorp forecast <run_id>` prints the run's org.forecast (or, for a run without one, computes it without emitting anything) and the actual spend (inside / outside the band once the run ended).
 - builder's call: routing. A sample is one eval task run in which an agent of a role used a model; the run's pass/fail counts for every role in it (the eval set has no per-role grade). Per role: the cheapest model (lowest mean dollars that role spent per task run; ties by price table, then name) whose pass rate is within `--max-pass-drop` (default 5 points) of the best model seen for that role; one model seen: kept, and the reason says so. Fake-model results are ignored (writing "fake:scripted" into routing.json would break real runs). No minimum sample size: the table shows n per role.
 - builder's call: `<home>/routing.json` is loaded by `Settings.from_env` into `role_models` before the env vars: `AICORP_MODEL_STRONG` still sets ceo and tester, and `AICORP_MODEL_CHEAP` ("everyone else") also drops routed non-ceo/tester roles. An unreadable file is ignored. `routing apply` is a state change, so it emits a `tool.call` (payload tool `routing_apply`, role_models, path) on the pseudo-run "routing" (no routing event type exists; change request filed); `show` and `suggest` only read.
+
+## V6, Phase 4 (review fixes)
+
+- builder's call: the forecast hit rate is over ALL eval tasks. A task with no forecast (forecaster failed, run never reached approval) counts as a miss, so a forecaster that fails on most tasks cannot pass the "reasonable band" check.
+- builder's call: a worker that loses a job's lease is fenced: `aicorp worker` exits (code 75) rather than keep driving a run another worker may now own. Stopping one driver softly is not possible, because every halt path in the graph ends the run in the database. Its jobs resume from their checkpoints under other workers.
+- builder's call: `AICORP_JOB_LEASE_S` is guarded (bad values fall back, anything under 5 s is raised to 5 s); an `approve` job with no answer never approves.
+- builder's call: a rubric that came with a saved or imported template is shown to the CEO as untrusted data, like its seat prompts.
+- builder's call: template files are size-checked by counting YAML aliases once (not expanded) before any recursive copy, so a small anchor bomb or a very deep file raises a template error instead of exhausting memory or recursing.
+- builder's call: scratch directories for isolated test runs live under `<home>/tmp` (set by `build_services`); pytest on Windows lstat()s siblings of every ancestor of its target, so directories created and deleted in `%TEMP%` broke the tester of runs whose workspace was also under `%TEMP%`.
+
+### Known V6 risks (from the review, not fixed)
+- The forecast is calibrated on past runs, including eval runs; with the scripted fake model that is in-sample, so the measured hit rate shows the mechanism works but not accuracy on real models. A real-model eval run reports its own rate.
+- The handbook's one HR call at run end is gated and charged but is not part of the forecast's HR estimate, so it adds a little spend outside the band (about 8% of a fake run).
+- A queued start job cannot be killed before a worker claims it (its run row does not exist yet).
+- `/api/handbook` returns every lesson without a limit, and the forecast reads recent run history on every approval.

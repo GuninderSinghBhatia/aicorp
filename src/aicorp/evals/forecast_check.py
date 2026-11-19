@@ -78,7 +78,10 @@ def summarize_forecasts(rows: Sequence[ForecastRow]) -> dict[str, Any]:
     with_fc = [r for r in rows if r.has_forecast]
     inside = sum(1 for r in with_fc if r.inside)
     errors = [e for r in with_fc if (e := r.abs_pct_error) is not None]
-    hit = inside / len(with_fc) if with_fc else 0.0
+    # V6 review fix: the hit rate is over ALL tasks. A task with no forecast (the forecaster
+    # crashed, or the run never reached approval) is a miss, not a task to leave out, so a
+    # forecaster that fails on most tasks cannot report ok.
+    hit = inside / len(rows) if rows else 0.0
     return {
         "tasks": len(rows),
         "forecast": len(with_fc),
@@ -103,7 +106,7 @@ def format_forecast_check(rows: Sequence[ForecastRow]) -> str:
     s = summarize_forecasts(rows)
     mape = s["mean_abs_pct_error"]
     out.append("")
-    out.append(f"forecast hit rate: {s['inside']}/{s['forecast']} ({s['hit_rate']:.0%}, "
+    out.append(f"forecast hit rate: {s['inside']}/{s['tasks']} tasks ({s['hit_rate']:.0%}, "
                f"threshold {s['threshold']:.0%})  mean abs % error: "
                + ("-" if mape is None else f"{mape:.1%}"))
     return "\n".join(out)

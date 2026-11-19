@@ -305,6 +305,43 @@ def scrub_text(text: str) -> str:
     return _ENV_ASSIGNMENT.sub(lambda m: f"{m.group(1)}={MASK}", text)
 
 
+_MAX_YAML_NODES = 20_000
+
+
+def _expanded_size(obj: Any) -> int:
+    """Size of obj with YAML aliases expanded, capped just above _MAX_YAML_NODES. A small
+    file with nested anchors (a billion-laughs document) shares objects in memory but
+    expands exponentially when copied; this counts each shared object once (memoised by
+    id) and refuses absurd depth, so it can run before any recursive copy."""
+    memo: dict[int, int] = {}
+    cap = _MAX_YAML_NODES + 1
+
+    def size(o: Any, depth: int) -> int:
+        if not isinstance(o, dict | list):
+            return 1
+        if depth > 100:
+            return cap
+        key = id(o)
+        if key in memo:
+            return memo[key]
+        total = 1
+        for child in (o.values() if isinstance(o, dict) else o):
+            total += size(child, depth + 1)
+            if total >= cap:
+                total = cap
+                break
+        memo[key] = total
+        return total
+
+    return size(obj, 0)
+
+
+def check_structure_size(obj: Any) -> None:
+    """Raise TemplateError for a document that is huge or deeply nested once expanded."""
+    if _expanded_size(obj) > _MAX_YAML_NODES:
+        raise TemplateError("template file is too large or too deeply nested")
+
+
 def _drop_secret_keys(obj: Any, dropped: list[str], where: str = "") -> Any:
     """Copy of obj without mapping keys that look like credentials (recursively)."""
     if isinstance(obj, dict):
@@ -385,6 +422,7 @@ def _portable_doc(data: dict[str, Any], name: str) -> tuple[dict[str, Any], list
     from aicorp.roles.ceo import CODE_DOMAIN, CONTENT_DOMAIN, validate_test_command
 
     dropped: list[str] = []
+    check_structure_size(data)  # before any recursive copy (YAML alias bombs)
     data = _drop_secret_keys(data, dropped)
     dropped += [k for k in data if k not in _TOP_KEYS and k not in _SECTION_KEYS
                 and k not in ("aicorp_template", "saved_from_run", "limits", "imported",

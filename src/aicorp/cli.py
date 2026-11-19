@@ -725,10 +725,11 @@ def _cmd_templates(args: argparse.Namespace, settings: Settings) -> int:
     from aicorp.roles.templates_store import template_library
 
     services = _offline_services(settings)
+    source_run = {r["name"]: r["source_run_id"] for r in services.store.list_templates()}
     for t in template_library(services):
         kind = "built-in" if t.get("builtin") else "saved"
         seats = ", ".join(r if isinstance(r, str) else str(r.get("name", "")) for r in t.get("roles", []))
-        src = f", from run {t['saved_from_run']}" if t.get("saved_from_run") else ""
+        src = f", from run {source_run[t['name']]}" if t["name"] in source_run else ""
         _out(f"{t['name']}  ({kind}{src}; {t.get('domain', 'code')}; seats: {seats})")
     return EXIT_OK
 

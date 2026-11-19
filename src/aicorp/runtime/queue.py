@@ -346,9 +346,26 @@ def default_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{new_id()[-6:]}"
 
 
+MIN_LEASE_S = 5.0
+
+
+def _lease_from_env() -> float:
+    """AICORP_JOB_LEASE_S, guarded: an unparsable value falls back to the default and a
+    tiny one is raised to MIN_LEASE_S (0 would let every claimed job be re-claimed at once)."""
+    raw = os.environ.get("AICORP_JOB_LEASE_S")
+    if not raw:
+        return DEFAULT_LEASE_S
+    try:
+        value = float(raw)
+    except ValueError:
+        _log.warning("ignoring AICORP_JOB_LEASE_S=%r (not a number)", raw)
+        return DEFAULT_LEASE_S
+    return max(value, MIN_LEASE_S) if value == value else DEFAULT_LEASE_S
+
+
 def run_worker(settings: Any, *, worker_id: str | None = None, once: bool = False,
                fake: bool = False, demo: str | None = None, poll_s: float = 1.0,
-               max_parallel: int = 4) -> int:
+               max_parallel: int = 4, on_lease_lost: Any = None) -> int:
     """`aicorp worker`: claim and run jobs until stopped (or, with once=True, until the
     queue has nothing ready). Runs up to max_parallel jobs at a time (threads), each with
     its own Services + Company. Returns the number of jobs run."""
@@ -356,7 +373,7 @@ def run_worker(settings: Any, *, worker_id: str | None = None, once: bool = Fals
 
     worker = Worker(settings, worker_id=worker_id or default_worker_id(), fake=fake,
                     demo=demo or "todo", max_parallel=max_parallel,
-                    lease_s=float(os.environ.get("AICORP_JOB_LEASE_S") or DEFAULT_LEASE_S))
+                    lease_s=_lease_from_env(), on_lease_lost=on_lease_lost)
     return worker.run(once=once, poll_s=poll_s)
 
 

@@ -30,13 +30,17 @@ def test_summary_math() -> None:
     rows = [
         ForecastRow(task="a", actual_usd=1.0, expected_usd=1.2, low_usd=0.5, high_usd=2.0),
         ForecastRow(task="b", actual_usd=3.0, expected_usd=1.5, low_usd=0.5, high_usd=2.0),
-        ForecastRow(task="c", actual_usd=1.0),  # no forecast: not counted
+        ForecastRow(task="c", actual_usd=1.0),  # no forecast: a miss
     ]
     s = summarize_forecasts(rows)
     assert (s["tasks"], s["forecast"], s["inside"]) == (3, 2, 1)
-    assert s["hit_rate"] == 0.5 and not s["ok"]
+    assert s["hit_rate"] == pytest.approx(1 / 3) and not s["ok"]
     assert s["mean_abs_pct_error"] == pytest.approx((0.2 + 0.5) / 2)
-    assert "1/2" in format_forecast_check(rows)
+    assert "1/3 tasks" in format_forecast_check(rows)
+    # a forecaster that fails on most tasks cannot pass (V6 review)
+    one_hit = [ForecastRow(task="h", actual_usd=1.0, expected_usd=1.0, low_usd=0.5, high_usd=2.0)]
+    none = [ForecastRow(task=f"n{i}", actual_usd=1.0) for i in range(19)]
+    assert not summarize_forecasts(one_hit + none)["ok"]
     assert not summarize_forecasts([])["ok"]
 
 

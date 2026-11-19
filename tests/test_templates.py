@@ -313,11 +313,12 @@ def test_cli_org(cli_env: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -
 def test_cli_save_template_and_list(cli_env: SimpleNamespace,
                                     capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["templates"]) == 0
-    assert "No saved templates" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "code_company  (built-in" in out and "todo_team" not in out
     assert cli.main(["save-template", cli_env.run.id, "todo_team"]) == 0
     assert "Saved template 'todo_team'" in capsys.readouterr().out
     assert cli.main(["templates"]) == 0
-    assert f"todo_team  (from run {cli_env.run.id}" in capsys.readouterr().out
+    assert f"todo_team  (saved, from run {cli_env.run.id}" in capsys.readouterr().out
     assert cli.main(["save-template", cli_env.run.id, "../bad"]) == 1
     assert "invalid template name" in capsys.readouterr().err
     store = cli_env.svc.store

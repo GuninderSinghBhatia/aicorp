@@ -234,3 +234,59 @@ def test_every_job_state_change_has_an_event(env: Settings) -> None:
     for e in events:
         per_job.setdefault(e.payload["job_id"], []).append(str(e.type))
     assert per_job == {j.id: ["job.queued", "job.claimed", "job.done"] for j in jobs}
+
+
+# ---- V6 review fixes ------------------------------------------------------------------
+
+
+def test_lease_env_is_guarded(monkeypatch) -> None:  # noqa: ANN001
+    from aicorp.runtime import queue as q
+
+    monkeypatch.setenv("AICORP_JOB_LEASE_S", "banana")
+    assert q._lease_from_env() == q.DEFAULT_LEASE_S
+    monkeypatch.setenv("AICORP_JOB_LEASE_S", "0")
+    assert q._lease_from_env() == q.MIN_LEASE_S  # 0 would make every job instantly re-claimable
+    monkeypatch.setenv("AICORP_JOB_LEASE_S", "nan")
+    assert q._lease_from_env() == q.DEFAULT_LEASE_S
+    monkeypatch.setenv("AICORP_JOB_LEASE_S", "90")
+    assert q._lease_from_env() == 90.0
+    monkeypatch.delenv("AICORP_JOB_LEASE_S")
+    assert q._lease_from_env() == q.DEFAULT_LEASE_S
+
+
+def test_a_lost_lease_fences_the_worker(settings) -> None:  # noqa: ANN001
+    """The heartbeat finds the lease gone (another worker took the job): the worker's
+    fencing hook fires, so a CLI worker exits instead of driving the run twice."""
+    import threading
+
+    from aicorp.runtime.queue import Job, LeaseLost
+    from aicorp.runtime.worker_cli import Worker
+
+    fenced: list[str] = []
+    w = Worker(settings, worker_id="w1", lease_s=0.3, on_lease_lost=lambda j: fenced.append(j.id))
+
+    class _Queue:
+        def heartbeat(self, job_id: str, worker_id: str) -> None:
+            raise LeaseLost("taken")
+
+    w.queue = _Queue()  # type: ignore[assignment]
+    gate = threading.Event()
+    t = threading.Thread(target=gate.wait, daemon=True)
+    t.start()
+    w._active["j1"] = (Job(id="j1", run_id="r1", kind="start"), t)
+    hb = threading.Thread(target=w._heartbeat_loop, daemon=True)
+    hb.start()
+    deadline = __import__("time").time() + 5
+    while not fenced and __import__("time").time() < deadline:
+        __import__("time").sleep(0.05)
+    w._stop.set()
+    gate.set()
+    assert fenced == ["j1"]
+
+
+def test_an_approve_job_without_an_answer_never_approves() -> None:
+    import inspect
+
+    from aicorp.runtime import worker_cli
+
+    assert 'args.get("approved", False)' in inspect.getsource(worker_cli.Worker._dispatch)
