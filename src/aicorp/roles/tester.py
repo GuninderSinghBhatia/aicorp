@@ -197,7 +197,7 @@ def _hidden_isolated(services: Services, run_id: str) -> bool:
     """True only when this run's commands run in a DockerSandbox (the hidden dir is then
     mounted into the tester's own container only). Never raises."""
     try:
-        return getattr(sandbox_for(services, run_id), "kind", "") == "docker"
+        return getattr(sandbox_for(services, run_id, "tester"), "kind", "") == "docker"
     except Exception:
         return False
 
@@ -495,7 +495,7 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
     # Read the files before team code runs, so the review sees what the team delivered.
     files_digest = _files_digest(services, run_id)
     prepared = _prepared_payload(services, run_id) or {}
-    sandbox = sandbox_for(services, run_id)
+    sandbox = sandbox_for(services, run_id, "tester")  # V7: always its own sandbox
 
     def stop() -> bool:
         return services.killswitch.is_engaged(run_id)

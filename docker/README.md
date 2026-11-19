@@ -54,3 +54,10 @@ These tests skip when the daemon is not answering.
 
 Leftover containers after a crash: `docker ps -a --filter name=aicorp-` and
 `docker rm -f <name>`.
+
+## V7: per-agent sandboxes, limits, egress allowlist
+
+- `AICORP_SANDBOX_PER_AGENT=1`: one container per agent (`aicorp-<run>-<agent>`) plus a separate one for the tester; only the project workspace is shared. Each gets a private `/scratch` tmpfs sized `sandbox_disk_mb`.
+- Limits: `--cpus`, `--memory`, per-command wall time (`sandbox_wall_s`), `/scratch` size. `sandbox_create(limits)` can only lower them.
+- `sandbox_network_allow` (hostnames): containers join the internal network `aicorp-egress` and reach only an in-process allowlisting proxy (`workspace/egress.py`) through `HTTP(S)_PROXY`. Untested against a Docker daemon; see docs/decisions.md "V7 S1 Sandbox".
+- Docker runtime is billed at `sandbox_usd_per_second` per agent.
