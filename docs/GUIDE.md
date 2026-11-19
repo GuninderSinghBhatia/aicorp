@@ -158,3 +158,10 @@ The icons on the left open one panel at a time: Team, Activity, Meeting, Org, Co
 and, once the tester has spoken, Verdict. Badges show how many agents and memos there are, a
 "!" when it is your turn in a meeting, and a warning when spend passes 80% of the cap. Esc
 closes the panel. The address keeps your place (`...?run=<id>#costs`).
+
+Two more icons appear once a run uses the new modules. **Sandbox** lists every agent's
+sandbox with its limits, the time billed to it, any limit it hit and whether it is still
+running (a warning shows if agent code runs on your machine instead of Docker). **Repo**
+shows the project repository, its branches and pushes, each pull request with its tester
+status, anything that was refused and why, and whether access to the repository has been
+revoked.

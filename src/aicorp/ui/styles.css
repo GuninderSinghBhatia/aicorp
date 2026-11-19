@@ -695,3 +695,21 @@ body.replaying .toast { bottom: 96px; }
 }
 .annex .sign-note { display: none; }
 .sign { white-space: nowrap; }
+
+/* ---- V7: sandbox and repo panels ---- */
+.sb-sum { margin: 0 0 8px; font-size: 15px; }
+.sb-list, .rp-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.sb-card, .rp-card { border: var(--line); background: var(--paper-2); padding: 8px 10px; }
+.sb-card[data-status="destroyed"] { opacity: 0.7; border-style: dashed; }
+.rp-card[data-tone="warn"] { background: var(--blocked-soft); }
+.sb-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.sb-meta { margin: 4px 0 0; font-size: 13px; color: var(--ink-soft); }
+.sb-hits { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--blocked-ink); }
+.warn-text { color: var(--blocked-ink); font-weight: 700; }
+.banner-line { margin: 0 0 8px; padding: 6px 10px; border: var(--line); background: var(--blocked-soft); font-weight: 600; font-size: 13px; }
+.rp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 4px; }
+.rp-name { font-family: var(--font-pixel); font-size: 20px; }
+.rp-row { display: flex; justify-content: space-between; gap: 8px; border-top: 2px solid var(--paper-3); padding: 4px 0; font-size: 14px; }
+.rp-row:first-child { border-top: 0; }
+.drawer h3 { margin: 12px 0 6px; font-size: 15px; }
+.drawer a { color: var(--owner-dark); word-break: break-all; }

@@ -8,6 +8,8 @@
 - A repo per project (`AICORP_REPO_BACKEND=local|github`): the CEO creates it (`repo_create`), builders and fixers branch, push and open pull requests, and the CEO merges only when the independent tester's latest passing verdict names exactly the pull request's head commit. Limits on commits per run and pushes per hour. The GitHub token lives only in the host-side repo manager, never in a sandbox, event, prompt or log, and is dropped when the run ends or the kill switch fires. A local bare-repo backend runs the same flow offline.
 - Office UI: a side menu (an icon rail with live badges and one slide-out panel at a time) replaces the three fixed columns, so the floor has the full width; panels deep-link by URL hash. Pixel polish: a break room, memo envelopes that fly between desks, bubbles that stay inside their rooms.
 
+- Office UI panels for the new modules: **Sandbox** (each agent's sandbox, limits, billing, limit hits, state, a warning for host-mode code) and **Repo** (the project repo, branches, pushes, pull requests with tester status, refusals with reasons, access revoked). The icons appear only once a run produces such events.
+
 ### Changed
 - Both modules are off by default; with them off nothing in a run changes.
 - The tester's verdict now records the commit and branch it ran on.
