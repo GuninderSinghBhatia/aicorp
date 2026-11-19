@@ -1,0 +1,150 @@
+name: 18_inventory
+difficulty: medium
+prompt: |
+  Build a Python module `inventory.py` (standard library only) with `class Inventory`:
+  - `add(sku: str, qty: int) -> int` adds stock and returns the new quantity. qty must be
+    a positive int, else ValueError. SKUs are case-insensitive and stored upper-case.
+  - `remove(sku: str, qty: int) -> int` removes stock and returns the new quantity; an
+    unknown SKU raises KeyError; removing more than is in stock raises ValueError and
+    changes nothing. A SKU whose quantity reaches 0 is dropped (no longer listed).
+  - `quantity(sku: str) -> int` (0 for unknown SKUs).
+  - `skus() -> list[str]` sorted.
+  - `total_value(prices: dict[str, float]) -> float` sum of qty * price; price keys are
+    case-insensitive too; a stocked SKU with no price raises KeyError.
+  - `low_stock(threshold: int) -> list[tuple[str, int]]` (sku, qty) pairs with
+    qty < threshold, lowest qty first, then by sku.
+  - `to_json() -> str` and `Inventory.from_json(s: str) -> Inventory` (classmethod) round
+    trip the stock.
+  Include pytest tests in `test_inventory.py`.
+budget_usd: 0.8
+hidden_tests:
+  test_hidden_inventory.py: |
+    import json
+
+    import pytest
+
+    from inventory import Inventory
+
+
+    def make():
+        inv = Inventory()
+        inv.add("ab-1", 5)
+        inv.add("CD-2", 2)
+        inv.add("ef-3", 2)
+        return inv
+
+
+    def test_add_remove_case_insensitive():
+        inv = make()
+        assert inv.add("AB-1", 3) == 8
+        assert inv.quantity("ab-1") == 8
+        assert inv.remove("ab-1", 8) == 0
+        assert inv.quantity("AB-1") == 0
+        assert inv.skus() == ["CD-2", "EF-3"]
+
+
+    def test_errors_change_nothing():
+        inv = make()
+        with pytest.raises(KeyError):
+            inv.remove("zz", 1)
+        with pytest.raises(ValueError):
+            inv.remove("cd-2", 3)
+        assert inv.quantity("CD-2") == 2
+        for bad in (0, -1, 1.5, True):
+            with pytest.raises(ValueError):
+                inv.add("x", bad)
+        assert inv.skus() == ["AB-1", "CD-2", "EF-3"]
+
+
+    def test_total_value():
+        inv = make()
+        prices = {"AB-1": 1.5, "cd-2": 10, "Ef-3": 0.25}
+        assert inv.total_value(prices) == pytest.approx(7.5 + 20 + 0.5)
+        with pytest.raises(KeyError):
+            inv.total_value({"AB-1": 1})
+
+
+    def test_low_stock_order():
+        inv = make()
+        inv.add("aa-0", 2)
+        assert inv.low_stock(3) == [("AA-0", 2), ("CD-2", 2), ("EF-3", 2)]
+        assert inv.low_stock(2) == []
+        assert inv.low_stock(6)[-1] == ("AB-1", 5)
+
+
+    def test_json_roundtrip():
+        inv = make()
+        data = inv.to_json()
+        assert json.loads(data)  # real JSON
+        back = Inventory.from_json(data)
+        assert back.skus() == inv.skus()
+        assert all(back.quantity(s) == inv.quantity(s) for s in inv.skus())
+fake_script:
+  summary: inventory.py implements Inventory with JSON round trip; tests pass.
+  files:
+    inventory.py: |
+      """A small stock inventory."""
+
+      import json
+
+
+      def _check_qty(qty) -> None:
+          if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
+              raise ValueError(f"invalid quantity: {qty!r}")
+
+
+      class Inventory:
+          def __init__(self) -> None:
+              self._stock: dict[str, int] = {}
+
+          def add(self, sku: str, qty: int) -> int:
+              _check_qty(qty)
+              key = sku.upper()
+              self._stock[key] = self._stock.get(key, 0) + qty
+              return self._stock[key]
+
+          def remove(self, sku: str, qty: int) -> int:
+              _check_qty(qty)
+              key = sku.upper()
+              if key not in self._stock:
+                  raise KeyError(sku)
+              if qty > self._stock[key]:
+                  raise ValueError(f"only {self._stock[key]} of {key} in stock")
+              left = self._stock[key] - qty
+              if left:
+                  self._stock[key] = left
+              else:
+                  del self._stock[key]
+              return left
+
+          def quantity(self, sku: str) -> int:
+              return self._stock.get(sku.upper(), 0)
+
+          def skus(self) -> list[str]:
+              return sorted(self._stock)
+
+          def total_value(self, prices: dict[str, float]) -> float:
+              upper = {k.upper(): v for k, v in prices.items()}
+              return sum(qty * upper[sku] for sku, qty in self._stock.items())
+
+          def low_stock(self, threshold: int) -> list[tuple[str, int]]:
+              return sorted(((s, q) for s, q in self._stock.items() if q < threshold),
+                            key=lambda p: (p[1], p[0]))
+
+          def to_json(self) -> str:
+              return json.dumps(self._stock, sort_keys=True)
+
+          @classmethod
+          def from_json(cls, s: str) -> "Inventory":
+              inv = cls()
+              for sku, qty in json.loads(s).items():
+                  inv.add(sku, qty)
+              return inv
+    test_inventory.py: |
+      from inventory import Inventory
+
+
+      def test_add_and_low_stock():
+          inv = Inventory()
+          inv.add("a", 1)
+          assert inv.low_stock(2) == [("A", 1)]

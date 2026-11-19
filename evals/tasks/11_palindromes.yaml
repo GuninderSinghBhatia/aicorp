@@ -1,0 +1,74 @@
+name: 11_palindromes
+difficulty: easy
+prompt: |
+  Build a Python module `palindrome.py` (standard library only) with two functions:
+  - `is_palindrome(s: str) -> bool` is True when s reads the same backwards, ignoring case
+    and every character that is not a letter or digit (str.isalnum). The empty string is
+    a palindrome.
+  - `longest_palindrome(s: str) -> str` returns the longest substring of s (exact
+    characters, case-sensitive, no filtering) that is a palindrome. On a tie return the
+    one that starts first. Returns "" for "".
+  Include pytest tests in `test_palindrome.py`.
+budget_usd: 0.5
+hidden_tests:
+  test_hidden_palindrome.py: |
+    from palindrome import is_palindrome, longest_palindrome
+
+
+    def test_is_palindrome_ignores_case_and_punctuation():
+        assert is_palindrome("A man, a plan, a canal: Panama")
+        assert is_palindrome("No 'x' in Nixon")
+        assert is_palindrome("")
+        assert is_palindrome("12321")
+        assert not is_palindrome("hello")
+        assert not is_palindrome("ab1")
+
+
+    def test_longest_palindrome():
+        assert longest_palindrome("babad") == "bab"
+        assert longest_palindrome("cbbd") == "bb"
+        assert longest_palindrome("forgeeksskeegfor") == "geeksskeeg"
+        assert longest_palindrome("a") == "a"
+        assert longest_palindrome("") == ""
+
+
+    def test_longest_is_case_sensitive_and_first_on_tie():
+        assert longest_palindrome("Abba") == "bb"
+        assert longest_palindrome("abc") == "a"
+        assert longest_palindrome("xyzracecarxyz") == "racecar"
+fake_script:
+  summary: palindrome.py implements is_palindrome and longest_palindrome; tests pass.
+  files:
+    palindrome.py: |
+      """Palindrome helpers."""
+
+
+      def is_palindrome(s: str) -> bool:
+          chars = [c.lower() for c in s if c.isalnum()]
+          return chars == chars[::-1]
+
+
+      def longest_palindrome(s: str) -> str:
+          best = ""
+          for center in range(2 * len(s) - 1):
+              lo = center // 2
+              hi = lo + center % 2
+              while lo >= 0 and hi < len(s) and s[lo] == s[hi]:
+                  lo -= 1
+                  hi += 1
+              cand = s[lo + 1:hi]
+              # Centers go left to right, so an equal-length later one starts later.
+              if len(cand) > len(best):
+                  best = cand
+          return best
+    test_palindrome.py: |
+      from palindrome import is_palindrome, longest_palindrome
+
+
+      def test_is_palindrome():
+          assert is_palindrome("Race car")
+          assert not is_palindrome("race cars")
+
+
+      def test_longest():
+          assert longest_palindrome("abacdc") == "aba"

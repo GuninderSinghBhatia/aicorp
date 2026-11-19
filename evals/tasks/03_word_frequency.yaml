@@ -1,4 +1,5 @@
 name: 03_word_frequency
+difficulty: easy
 prompt: |
   Build a Python module `wordfreq.py` (standard library only) with:
   - `word_frequencies(text: str) -> dict[str, int]`: lowercase the text; words are maximal

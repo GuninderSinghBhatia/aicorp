@@ -1,0 +1,118 @@
+name: 20_text_wrap
+difficulty: medium
+prompt: |
+  Build a Python module `wrap.py` (standard library only; do not use `textwrap`):
+  - `wrap(text: str, width: int) -> list[str]`: split text on any whitespace into words
+    and fill lines greedily: a line holds as many words as fit, joined by single spaces,
+    with length <= width. A word longer than width is split into chunks of exactly width
+    characters (the last chunk may be shorter) and each chunk is placed like a word.
+    Empty or whitespace-only text gives []. width < 1 raises ValueError.
+  - `justify(text: str, width: int) -> list[str]`: the lines of wrap(text, width), each
+    padded to exactly `width` by adding spaces between words, extra spaces going to the
+    leftmost gaps first. The last line and any single-word line are left-aligned and
+    padded with trailing spaces to width.
+  Include pytest tests in `test_wrap.py`.
+budget_usd: 1.0
+hidden_tests:
+  test_hidden_wrap.py: |
+    import pytest
+
+    from wrap import justify, wrap
+
+    TEXT = "The quick brown fox jumps over the lazy dog"
+
+
+    def test_wrap_greedy():
+        assert wrap(TEXT, 10) == ["The quick", "brown fox", "jumps over", "the lazy", "dog"]
+        assert wrap(TEXT, 100) == [TEXT]
+        assert wrap("  a \n\t b  ", 3) == ["a b"]
+        assert wrap("", 5) == [] and wrap("   ", 5) == []
+
+
+    def test_wrap_long_words():
+        assert wrap("abcdefghij xy", 4) == ["abcd", "efgh", "ij", "xy"]
+        assert wrap("ab abcdefg", 5) == ["ab", "abcde", "fg"]
+        assert wrap("a bcdefgh", 3) == ["a", "bcd", "efg", "h"]
+
+
+    def test_every_line_fits_and_words_survive():
+        text = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod"
+        for width in range(11, 30):
+            lines = wrap(text, width)
+            assert all(len(line) <= width for line in lines)
+            assert " ".join(lines).split() == text.split()
+
+
+    def test_width_validation():
+        with pytest.raises(ValueError):
+            wrap("abc", 0)
+
+
+    def test_justify():
+        assert justify("This is an example of text justification.", 16) == [
+            "This    is    an",
+            "example  of text",
+            "justification.  ",
+        ]
+        assert justify("a b c d", 6) == ["a  b c", "d     "]
+        assert justify("one", 6) == ["one   "]
+        assert all(len(line) == 12 for line in justify(TEXT, 12))
+fake_script:
+  summary: wrap.py implements greedy wrap and full justification; tests pass.
+  files:
+    wrap.py: |
+      """Greedy word wrap and full justification."""
+
+
+      def _words(text: str, width: int) -> list[str]:
+          out: list[str] = []
+          for word in text.split():
+              out += [word[i:i + width] for i in range(0, len(word), width)]
+          return out
+
+
+      def wrap(text: str, width: int) -> list[str]:
+          if width < 1:
+              raise ValueError("width must be >= 1")
+          lines: list[str] = []
+          current = ""
+          for word in _words(text, width):
+              if not current:
+                  current = word
+              elif len(current) + 1 + len(word) <= width:
+                  current += " " + word
+              else:
+                  lines.append(current)
+                  current = word
+          if current:
+              lines.append(current)
+          return lines
+
+
+      def _justify_line(words: list[str], width: int) -> str:
+          gaps = len(words) - 1
+          spaces = width - sum(len(w) for w in words)
+          base, extra = divmod(spaces, gaps)
+          out = ""
+          for i, w in enumerate(words[:-1]):
+              out += w + " " * (base + (1 if i < extra else 0))
+          return out + words[-1]
+
+
+      def justify(text: str, width: int) -> list[str]:
+          lines = wrap(text, width)
+          out = []
+          for i, line in enumerate(lines):
+              words = line.split(" ")
+              if i == len(lines) - 1 or len(words) == 1:
+                  out.append(line.ljust(width))
+              else:
+                  out.append(_justify_line(words, width))
+          return out
+    test_wrap.py: |
+      from wrap import justify, wrap
+
+
+      def test_wrap_and_justify():
+          assert wrap("aa bb cc", 5) == ["aa bb", "cc"]
+          assert justify("aa b cc", 6) == ["aa   b", "cc    "]

@@ -1,0 +1,91 @@
+name: 12_temperature
+difficulty: easy
+prompt: |
+  Build a Python module `temps.py` (standard library only):
+  - `c_to_f(c: float) -> float` and `f_to_c(f: float) -> float` convert between Celsius and
+    Fahrenheit (F = C * 9 / 5 + 32), not rounded.
+  - `parse_temp(s: str) -> tuple[float, str]` parses strings like "21.5C", "-40 F" or
+    "98.6f": a number, optional spaces, then a unit letter C or F (case-insensitive).
+    Leading/trailing spaces are allowed. Returns (value, "C" or "F"). Anything else raises
+    ValueError.
+  - `convert(s: str, to: str) -> str` parses s and returns the value in unit `to` ("C" or
+    "F", case-insensitive; anything else raises ValueError) formatted with exactly one
+    decimal place followed by the unit, e.g. convert("100F", "C") == "37.8C".
+  Include pytest tests in `test_temps.py`.
+budget_usd: 0.5
+hidden_tests:
+  test_hidden_temps.py: |
+    import pytest
+
+    from temps import c_to_f, convert, f_to_c, parse_temp
+
+
+    def test_conversions():
+        assert c_to_f(0) == 32
+        assert c_to_f(100) == 212
+        assert f_to_c(-40) == -40
+        assert f_to_c(212) == pytest.approx(100)
+        assert c_to_f(37) == pytest.approx(98.6)
+
+
+    def test_parse():
+        assert parse_temp("21.5C") == (21.5, "C")
+        assert parse_temp(" -40 F ") == (-40.0, "F")
+        assert parse_temp("98.6f") == (98.6, "F")
+        assert parse_temp("0c") == (0.0, "C")
+
+
+    @pytest.mark.parametrize("bad", ["", "C", "12", "12K", "abcF", "1.2.3C", "12 C F"])
+    def test_parse_rejects(bad):
+        with pytest.raises(ValueError):
+            parse_temp(bad)
+
+
+    def test_convert_formats_one_decimal():
+        assert convert("100F", "C") == "37.8C"
+        assert convert("37.8c", "f") == "100.0F"
+        assert convert("-40C", "F") == "-40.0F"
+        assert convert("20C", "C") == "20.0C"
+        with pytest.raises(ValueError):
+            convert("20C", "K")
+fake_script:
+  summary: temps.py converts and parses temperatures; tests pass.
+  files:
+    temps.py: |
+      """Temperature conversion."""
+
+      import re
+
+      _PATTERN = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*([cCfF])\s*$")
+
+
+      def c_to_f(c: float) -> float:
+          return c * 9 / 5 + 32
+
+
+      def f_to_c(f: float) -> float:
+          return (f - 32) * 5 / 9
+
+
+      def parse_temp(s: str) -> tuple[float, str]:
+          m = _PATTERN.match(s)
+          if not m:
+              raise ValueError(f"not a temperature: {s!r}")
+          return float(m.group(1)), m.group(2).upper()
+
+
+      def convert(s: str, to: str) -> str:
+          value, unit = parse_temp(s)
+          to = to.upper()
+          if to not in ("C", "F"):
+              raise ValueError(f"unknown unit: {to!r}")
+          if unit != to:
+              value = c_to_f(value) if to == "F" else f_to_c(value)
+          return f"{value:.1f}{to}"
+    test_temps.py: |
+      from temps import convert, parse_temp
+
+
+      def test_parse_and_convert():
+          assert parse_temp("10C") == (10.0, "C")
+          assert convert("0C", "F") == "32.0F"

@@ -1,0 +1,79 @@
+name: 13_caesar_cipher
+difficulty: easy
+prompt: |
+  Build a Python module `caesar.py` (standard library only):
+  - `encrypt(text: str, shift: int) -> str` shifts every ASCII letter by `shift` places in
+    the alphabet, wrapping around (z + 1 = a), keeping its case. Any other character
+    (digits, spaces, punctuation, non-ASCII letters such as "é") is unchanged. `shift` may
+    be negative or larger than 26.
+  - `decrypt(text: str, shift: int) -> str` reverses encrypt.
+  - `crack(text: str) -> int` returns the shift in 0..25 such that decrypt(text, shift)
+    contains the most occurrences of the letter "e" (case-insensitive); on a tie the
+    smallest shift.
+  Include pytest tests in `test_caesar.py`.
+budget_usd: 0.5
+hidden_tests:
+  test_hidden_caesar.py: |
+    from caesar import crack, decrypt, encrypt
+
+
+    def test_encrypt_wraps_and_keeps_case():
+        assert encrypt("abc xyz", 3) == "def abc"
+        assert encrypt("Hello, World!", 13) == "Uryyb, Jbeyq!"
+        assert encrypt("Zz", 1) == "Aa"
+
+
+    def test_negative_and_large_shifts():
+        assert encrypt("abc", -1) == "zab"
+        assert encrypt("abc", 27) == "bcd"
+        assert encrypt("abc", 52) == "abc"
+
+
+    def test_non_letters_unchanged():
+        assert encrypt("123 é!?", 5) == "123 é!?"
+
+
+    def test_roundtrip():
+        text = "The Quick Brown Fox, 42 times."
+        for shift in (-30, -1, 0, 7, 25, 100):
+            assert decrypt(encrypt(text, shift), shift) == text
+
+
+    def test_crack():
+        secret = "meet me here at seven, three sheets fell"
+        assert crack(encrypt(secret, 11)) == 11
+        assert crack(encrypt(secret, 0)) == 0
+        assert crack("xyz") == 19  # decrypt("xyz", 19) == "efg"
+fake_script:
+  summary: caesar.py encrypts, decrypts and cracks Caesar ciphers; tests pass.
+  files:
+    caesar.py: |
+      """Caesar cipher."""
+
+      import string
+
+
+      def _shift_char(c: str, shift: int) -> str:
+          if c in string.ascii_lowercase:
+              return chr((ord(c) - 97 + shift) % 26 + 97)
+          if c in string.ascii_uppercase:
+              return chr((ord(c) - 65 + shift) % 26 + 65)
+          return c
+
+
+      def encrypt(text: str, shift: int) -> str:
+          return "".join(_shift_char(c, shift) for c in text)
+
+
+      def decrypt(text: str, shift: int) -> str:
+          return encrypt(text, -shift)
+
+
+      def crack(text: str) -> int:
+          return max(range(26), key=lambda s: (decrypt(text, s).lower().count("e"), -s))
+    test_caesar.py: |
+      from caesar import decrypt, encrypt
+
+
+      def test_roundtrip():
+          assert decrypt(encrypt("Hi there", 5), 5) == "Hi there"

@@ -1,0 +1,183 @@
+name: 30_build_order
+difficulty: hard
+prompt: |
+  Build a Python module `buildorder.py` (standard library only) that orders build
+  targets. `deps` is a dict mapping a target to the list of targets it depends on;
+  targets that only appear as dependencies are targets too (with no dependencies).
+  - `class CycleError(ValueError)` with an attribute `cycle: list[str]`: the targets of
+    one dependency cycle in dependency order, starting at its alphabetically smallest
+    target and repeating it at the end, e.g. ["a", "b", "c", "a"] for a -> b -> c -> a
+    (a depends on b, b on c, c on a). A self-dependency gives ["x", "x"].
+  - `build_order(deps) -> list[str]`: every target after all of its dependencies; among
+    targets that are ready at the same time, the alphabetically smallest goes first.
+    Raises CycleError if the graph has a cycle.
+  - `build_levels(deps) -> list[list[str]]`: level 0 = targets with no dependencies,
+    level n = targets whose deepest dependency is on level n - 1; each level sorted.
+    Raises CycleError on a cycle.
+  - `affected(deps, changed: str) -> list[str]`: every target that depends on `changed`
+    directly or transitively, plus `changed` itself, in build_order order. An unknown
+    target raises KeyError.
+  Include pytest tests in `test_buildorder.py`.
+budget_usd: 2.5
+hidden_tests:
+  test_hidden_buildorder.py: |
+    import pytest
+
+    from buildorder import CycleError, affected, build_levels, build_order
+
+    DEPS = {
+        "app": ["lib", "ui", "log"],
+        "ui": ["lib"],
+        "lib": ["core"],
+        "tests": ["app"],
+        "docs": [],
+        "log": [],
+    }
+
+
+    def test_build_order_smallest_ready_first():
+        assert build_order(DEPS) == ["core", "docs", "lib", "log", "ui", "app", "tests"]
+        assert build_order({"b": [], "a": []}) == ["a", "b"]
+        assert build_order({}) == []
+
+
+    def test_order_respects_every_edge():
+        deps = {f"t{i}": [f"t{j}" for j in range(i) if (i * j) % 3 == 1] for i in range(15)}
+        order = build_order(deps)
+        pos = {t: i for i, t in enumerate(order)}
+        assert sorted(order) == sorted(deps)
+        for t, ds in deps.items():
+            assert all(pos[d] < pos[t] for d in ds)
+
+
+    def test_levels():
+        assert build_levels(DEPS) == [["core", "docs", "log"], ["lib"], ["ui"], ["app"],
+                                      ["tests"]]
+
+
+    def test_cycle_reported_from_smallest():
+        with pytest.raises(CycleError) as e:
+            build_order({"c": ["a"], "a": ["b"], "b": ["c"], "z": []})
+        assert e.value.cycle == ["a", "b", "c", "a"]
+        assert isinstance(e.value, ValueError)
+        with pytest.raises(CycleError) as e:
+            build_levels({"x": ["x"]})
+        assert e.value.cycle == ["x", "x"]
+
+
+    def test_cycle_behind_a_dependency():
+        with pytest.raises(CycleError) as e:
+            build_order({"top": ["m"], "m": ["q"], "q": ["n"], "n": ["m"]})
+        assert e.value.cycle == ["m", "q", "n", "m"]
+
+
+    def test_affected():
+        assert affected(DEPS, "lib") == ["lib", "ui", "app", "tests"]
+        assert affected(DEPS, "docs") == ["docs"]
+        assert affected(DEPS, "core") == ["core", "lib", "ui", "app", "tests"]
+        with pytest.raises(KeyError):
+            affected(DEPS, "nope")
+fake_script:
+  summary: buildorder.py orders targets, finds levels, cycles and affected targets.
+  files:
+    buildorder.py: |
+      """Dependency ordering for build targets."""
+
+      import heapq
+
+
+      class CycleError(ValueError):
+          def __init__(self, cycle: list[str]) -> None:
+              super().__init__("dependency cycle: " + " -> ".join(cycle))
+              self.cycle = cycle
+
+
+      def _graph(deps) -> dict[str, set[str]]:
+          g: dict[str, set[str]] = {}
+          for t, ds in deps.items():
+              g.setdefault(t, set()).update(ds)
+              for d in ds:
+                  g.setdefault(d, set())
+          return g
+
+
+      def _find_cycle(g: dict[str, set[str]]) -> list[str]:
+          state: dict[str, int] = {}  # 1 = on stack, 2 = done
+          stack: list[str] = []
+
+          def visit(n: str):
+              state[n] = 1
+              stack.append(n)
+              for d in sorted(g[n]):
+                  if state.get(d) == 1:
+                      return stack[stack.index(d):]
+                  if d not in state:
+                      found = visit(d)
+                      if found:
+                          return found
+              stack.pop()
+              state[n] = 2
+              return None
+
+          for n in sorted(g):
+              if n not in state:
+                  cyc = visit(n)
+                  if cyc:
+                      i = cyc.index(min(cyc))
+                      cyc = cyc[i:] + cyc[:i]
+                      return cyc + [cyc[0]]
+          raise AssertionError("no cycle found")
+
+
+      def build_order(deps) -> list[str]:
+          g = _graph(deps)
+          waiting = {t: len(ds) for t, ds in g.items()}
+          users: dict[str, list[str]] = {t: [] for t in g}
+          for t, ds in g.items():
+              for d in ds:
+                  users[d].append(t)
+          ready = [t for t, n in waiting.items() if n == 0]
+          heapq.heapify(ready)
+          order = []
+          while ready:
+              t = heapq.heappop(ready)
+              order.append(t)
+              for u in users[t]:
+                  waiting[u] -= 1
+                  if waiting[u] == 0:
+                      heapq.heappush(ready, u)
+          if len(order) != len(g):
+              raise CycleError(_find_cycle(g))
+          return order
+
+
+      def build_levels(deps) -> list[list[str]]:
+          g = _graph(deps)
+          level: dict[str, int] = {}
+          for t in build_order(deps):
+              level[t] = 1 + max((level[d] for d in g[t]), default=-1)
+          out: list[list[str]] = [[] for _ in range(max(level.values(), default=-1) + 1)]
+          for t, lv in level.items():
+              out[lv].append(t)
+          return [sorted(x) for x in out]
+
+
+      def affected(deps, changed: str) -> list[str]:
+          g = _graph(deps)
+          if changed not in g:
+              raise KeyError(changed)
+          hit = {changed}
+          for t in build_order(deps):
+              if g[t] & hit:
+                  hit.add(t)
+          return [t for t in build_order(deps) if t in hit]
+    test_buildorder.py: |
+      import pytest
+
+      from buildorder import CycleError, build_order
+
+
+      def test_order_and_cycle():
+          assert build_order({"a": ["b"]}) == ["b", "a"]
+          with pytest.raises(CycleError):
+              build_order({"a": ["b"], "b": ["a"]})

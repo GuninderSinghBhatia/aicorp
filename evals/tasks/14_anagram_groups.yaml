@@ -1,0 +1,63 @@
+name: 14_anagram_groups
+difficulty: easy
+prompt: |
+  Build a Python module `anagrams.py` (standard library only):
+  - `is_anagram(a: str, b: str) -> bool` is True when a and b use the same letters the same
+    number of times, ignoring case and spaces. A word is an anagram of itself.
+  - `group_anagrams(words: list[str]) -> list[list[str]]` groups words that are anagrams of
+    each other (case-insensitive, spaces ignored). Each group keeps the words' original
+    spelling, sorted alphabetically; duplicates are kept. Groups are sorted by their first
+    word.
+  Include pytest tests in `test_anagrams.py`.
+budget_usd: 0.5
+hidden_tests:
+  test_hidden_anagrams.py: |
+    from anagrams import group_anagrams, is_anagram
+
+
+    def test_is_anagram():
+        assert is_anagram("listen", "silent")
+        assert is_anagram("Dormitory", "dirty room")
+        assert is_anagram("abc", "abc")
+        assert not is_anagram("abc", "abcc")
+        assert not is_anagram("aab", "abb")
+        assert is_anagram("", "  ")
+
+
+    def test_group_anagrams():
+        words = ["tea", "eat", "bat", "ate", "tab", "nat"]
+        assert group_anagrams(words) == [["ate", "eat", "tea"], ["bat", "tab"], ["nat"]]
+
+
+    def test_group_case_and_duplicates():
+        assert group_anagrams(["Tea", "eat", "eat", "x"]) == [["Tea", "eat", "eat"], ["x"]]
+        assert group_anagrams([]) == []
+fake_script:
+  summary: anagrams.py implements is_anagram and group_anagrams; tests pass.
+  files:
+    anagrams.py: |
+      """Anagram helpers."""
+
+      from collections import defaultdict
+
+
+      def _key(word: str) -> str:
+          return "".join(sorted(word.lower().replace(" ", "")))
+
+
+      def is_anagram(a: str, b: str) -> bool:
+          return _key(a) == _key(b)
+
+
+      def group_anagrams(words: list[str]) -> list[list[str]]:
+          groups: dict[str, list[str]] = defaultdict(list)
+          for w in words:
+              groups[_key(w)].append(w)
+          return sorted((sorted(g) for g in groups.values()), key=lambda g: g[0])
+    test_anagrams.py: |
+      from anagrams import group_anagrams, is_anagram
+
+
+      def test_basic():
+          assert is_anagram("god", "dog")
+          assert group_anagrams(["dog", "god", "cat"]) == [["cat"], ["dog", "god"]]

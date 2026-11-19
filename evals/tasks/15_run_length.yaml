@@ -1,0 +1,84 @@
+name: 15_run_length
+difficulty: easy
+prompt: |
+  Build a Python module `rle.py` (standard library only) for run-length encoding:
+  - `encode(s: str) -> str` writes each run of the same character as its count followed by
+    the character: encode("aaabcc") == "3a1b2c". Runs longer than 9 are written with the
+    full decimal count: encode("a" * 12) == "12a". encode("") == "". If s contains a
+    digit, raise ValueError.
+  - `decode(s: str) -> str` reverses encode. Raise ValueError when s is malformed: a
+    character without a count before it, a count of 0, or a count at the end with no
+    character.
+  Include pytest tests in `test_rle.py`.
+budget_usd: 0.5
+hidden_tests:
+  test_hidden_rle.py: |
+    import pytest
+
+    from rle import decode, encode
+
+
+    def test_encode():
+        assert encode("aaabcc") == "3a1b2c"
+        assert encode("a" * 12 + "b") == "12a1b"
+        assert encode("") == ""
+        assert encode("  !") == "2 1!"
+        assert encode("aAa") == "1a1A1a"
+
+
+    def test_decode():
+        assert decode("3a1b2c") == "aaabcc"
+        assert decode("12a1b") == "a" * 12 + "b"
+        assert decode("") == ""
+
+
+    def test_roundtrip():
+        for s in ["x", "hello  world", "zzzzzzzzzzzzzzzzzzzzzzzzzz", "a.b..c...", "ÄÄß"]:
+            assert decode(encode(s)) == s
+
+
+    @pytest.mark.parametrize("bad", ["a", "3", "3a2", "0a", "3a0b", "a3"])
+    def test_decode_rejects_malformed(bad):
+        with pytest.raises(ValueError):
+            decode(bad)
+
+
+    def test_encode_rejects_digits():
+        with pytest.raises(ValueError):
+            encode("ab1")
+fake_script:
+  summary: rle.py encodes and decodes run-length strings; tests pass.
+  files:
+    rle.py: |
+      """Run-length encoding."""
+
+      from itertools import groupby
+
+
+      def encode(s: str) -> str:
+          if any(c.isdigit() for c in s):
+              raise ValueError("input must not contain digits")
+          return "".join(f"{len(list(g))}{c}" for c, g in groupby(s))
+
+
+      def decode(s: str) -> str:
+          out: list[str] = []
+          count = ""
+          for c in s:
+              if c.isdigit():
+                  count += c
+                  continue
+              if not count or int(count) == 0:
+                  raise ValueError(f"malformed run-length string: {s!r}")
+              out.append(c * int(count))
+              count = ""
+          if count:
+              raise ValueError(f"malformed run-length string: {s!r}")
+          return "".join(out)
+    test_rle.py: |
+      from rle import decode, encode
+
+
+      def test_roundtrip():
+          assert encode("aab") == "2a1b"
+          assert decode("2a1b") == "aab"
