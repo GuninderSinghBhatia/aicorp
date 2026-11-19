@@ -181,12 +181,19 @@ def _preview(content: Any, limit: int = 500) -> str:
 # S3 Runtime implements below this line.
 # ============================================================================
 
+import contextvars  # noqa: E402
 import logging  # noqa: E402
+import random  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 from collections.abc import Callable  # noqa: E402
+from typing import TypeVar  # noqa: E402
+
+from langchain_core.messages import SystemMessage  # noqa: E402
 
 _log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 # HTTP status codes worth retrying: timeouts, conflicts, rate limits, server errors and
 # Anthropic's "overloaded" (529).
@@ -203,6 +210,17 @@ _TRANSIENT_NAMES = (
     "Overloaded",
 )
 
+# V5 S4 defaults used by make_llm (Settings has no fields for them; see decisions).
+DEFAULT_LLM_TIMEOUT_S = 120.0  # wall-clock ceiling for ONE provider request
+DEFAULT_MAX_ATTEMPTS = 3
+DEFAULT_BASE_DELAY_S = 1.0
+DEFAULT_MAX_DELAY_S = 30.0
+DEFAULT_JITTER = 0.25  # each backoff delay is stretched by up to +25 %, at random
+
+
+class LLMTimeoutError(TimeoutError):
+    """One provider request ran past its per-call timeout (transient: retried)."""
+
 
 def is_transient(exc: BaseException) -> bool:
     """True for errors a retry can fix (rate limit, timeout, connection, 5xx)."""
@@ -217,13 +235,142 @@ def is_transient(exc: BaseException) -> bool:
     return any(marker in name for name in names for marker in _TRANSIENT_NAMES)
 
 
+def backoff_delay(
+    attempt: int,
+    *,
+    base_delay_s: float,
+    max_delay_s: float = DEFAULT_MAX_DELAY_S,
+    jitter: float = 0.0,
+    rand: Callable[[], float] = random.random,
+) -> float:
+    """Exponential backoff for retry number `attempt` (1-based): base * 2^(attempt-1),
+    capped at max_delay_s, then stretched by up to `jitter` (a fraction) at random so many
+    callers hitting one rate limit do not retry in lock step."""
+    delay = min(base_delay_s * (2 ** (attempt - 1)), max_delay_s)
+    if jitter > 0:
+        delay *= 1.0 + jitter * rand()
+    return delay
+
+
+def retry_call(
+    fn: Callable[[], _T],
+    *,
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+    base_delay_s: float = DEFAULT_BASE_DELAY_S,
+    max_delay_s: float = DEFAULT_MAX_DELAY_S,
+    jitter: float = 0.0,
+    sleep: Callable[[float], None] = time.sleep,
+    retryable: Callable[[BaseException], bool] = is_transient,
+    label: str = "call",
+) -> _T:
+    """Call fn(); retry errors `retryable` accepts with exponential backoff + jitter, at
+    most max_attempts calls in all. Re-raises the last error (or a non-retryable one at
+    once). Logs only the error TYPE: provider messages can echo request details."""
+    attempt = 1
+    while True:
+        try:
+            return fn()
+        except Exception as exc:
+            if attempt >= max_attempts or not retryable(exc):
+                raise
+            delay = backoff_delay(attempt, base_delay_s=base_delay_s,
+                                  max_delay_s=max_delay_s, jitter=jitter)
+            _log.warning("transient error (%s) in %s, attempt %d/%d, retrying in %.1fs",
+                         type(exc).__name__, label, attempt, max_attempts, delay)
+            sleep(delay)
+            attempt += 1
+
+
+def call_with_timeout(fn: Callable[[], _T], timeout_s: float | None) -> _T:
+    """Run fn() with a wall-clock ceiling. On timeout raise LLMTimeoutError (transient).
+
+    The call runs on a daemon thread (a blocked socket cannot be interrupted from Python),
+    so an abandoned request never keeps the process alive; context vars (trace context)
+    are copied into it. timeout_s None or <= 0 calls fn() inline."""
+    if not timeout_s or timeout_s <= 0:
+        return fn()
+    box: dict[str, Any] = {}
+    done = threading.Event()
+    ctx = contextvars.copy_context()
+
+    def target() -> None:
+        try:
+            box["value"] = ctx.run(fn)
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller below
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=target, name="aicorp-llm-call", daemon=True).start()
+    if not done.wait(timeout_s):
+        raise LLMTimeoutError(f"LLM request exceeded {timeout_s:g}s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def supports_prompt_cache(model: str) -> bool:
+    """Provider prompt caching is wired for Anthropic models (cache_control blocks)."""
+    return model.split(":", 1)[0].strip().lower() == "anthropic"
+
+
+def with_prompt_cache(model: str, messages: Sequence[BaseMessage]) -> list[BaseMessage]:
+    """Part C 2.16 item 2: mark the long shared prefix for provider prompt caching.
+
+    For "anthropic:" models the LAST leading system message becomes a content block with
+    cache_control {"type": "ephemeral"} (langchain-anthropic passes content blocks through
+    to the Messages API; the cached prefix is tools + system). Every other provider gets
+    the messages unchanged (OpenAI and Gemini cache long prefixes automatically).
+    The input list is never mutated."""
+    out = list(messages)
+    if not supports_prompt_cache(model):
+        return out
+    last_system = -1
+    for i, m in enumerate(out):
+        if not isinstance(m, SystemMessage):
+            break
+        last_system = i
+    if last_system < 0:
+        return out
+    sys_msg = out[last_system]
+    content = sys_msg.content
+    if isinstance(content, str):
+        if not content:
+            return out
+        blocks: list[Any] = [{"type": "text", "text": content,
+                              "cache_control": {"type": "ephemeral"}}]
+    else:
+        blocks = [dict(b) if isinstance(b, dict) else {"type": "text", "text": str(b)}
+                  for b in content]
+        if not blocks:
+            return out
+        blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+    out[last_system] = sys_msg.model_copy(update={"content": blocks})
+    return out
+
+
+def cache_read_tokens(msg: AIMessage) -> int:
+    """Prompt-cache read tokens the provider reported (0 when unknown). The frozen Usage
+    model has no field for it yet (change request), so it stays on
+    message.usage_metadata["input_token_details"]["cache_read"]."""
+    meta = msg.usage_metadata or {}
+    details = meta.get("input_token_details") or {}
+    try:
+        return int(details.get("cache_read", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 class LangChainLLM:
     """Real provider-agnostic client via langchain `init_chat_model`.
 
     - model strings are "provider:model" (e.g. "anthropic:claude-haiku-5-5").
     - cache one chat model per model string; bind_tools(tools) when tools is non-empty.
     - usage from AIMessage.usage_metadata (input_tokens / output_tokens), 0 if missing.
-    - retry transient errors with exponential backoff (max 3 attempts).
+    - retry transient errors with exponential backoff (+ optional jitter), max_attempts
+      calls in all; each call has a wall-clock timeout (timeout_s, None = none) that
+      counts as a transient error.
+    - V5: provider prompt caching of the shared system prefix (Anthropic models).
     - max_tokens (settings.max_tokens_per_call) caps every reply's output tokens, so the
       ledger's worst-case reservation holds.
     """
@@ -232,13 +379,21 @@ class LangChainLLM:
         self,
         *,
         max_tokens: int | None = None,
-        max_attempts: int = 3,
-        base_delay_s: float = 1.0,
+        max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+        base_delay_s: float = DEFAULT_BASE_DELAY_S,
+        max_delay_s: float = DEFAULT_MAX_DELAY_S,
+        jitter: float = 0.0,
+        timeout_s: float | None = None,
+        prompt_cache: bool = True,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.max_tokens = max_tokens
         self.max_attempts = max_attempts
         self.base_delay_s = base_delay_s
+        self.max_delay_s = max_delay_s
+        self.jitter = jitter
+        self.timeout_s = timeout_s
+        self.prompt_cache = prompt_cache
         self._sleep = sleep
         self._models: dict[str, Any] = {}
         self._lock = threading.Lock()
@@ -263,21 +418,17 @@ class LangChainLLM:
     ) -> LLMResponse:
         chat = self._chat_model(agent.model)
         runnable = chat.bind_tools(list(tools)) if tools else chat
-        msg: Any = None
-        for attempt in range(1, self.max_attempts + 1):
-            try:
-                msg = runnable.invoke(list(messages))
-                break
-            except Exception as exc:
-                if attempt >= self.max_attempts or not is_transient(exc):
-                    raise
-                delay = self.base_delay_s * (2 ** (attempt - 1))
-                # Log the error type only: provider messages can echo request details.
-                _log.warning(
-                    "transient LLM error (%s) for model %s, attempt %d/%d, retrying in %.1fs",
-                    type(exc).__name__, agent.model, attempt, self.max_attempts, delay,
-                )
-                self._sleep(delay)
+        prepared = (with_prompt_cache(agent.model, messages) if self.prompt_cache
+                    else list(messages))
+
+        def once() -> Any:
+            return call_with_timeout(lambda: runnable.invoke(list(prepared)), self.timeout_s)
+
+        msg: Any = retry_call(
+            once, max_attempts=self.max_attempts, base_delay_s=self.base_delay_s,
+            max_delay_s=self.max_delay_s, jitter=self.jitter, sleep=self._sleep,
+            label=f"LLM call to {agent.model}",
+        )
         if not isinstance(msg, AIMessage):
             msg = AIMessage(content=getattr(msg, "content", str(msg)))
         meta = msg.usage_metadata or {}
@@ -285,11 +436,61 @@ class LangChainLLM:
             tokens_in=int(meta.get("input_tokens", 0) or 0),
             tokens_out=int(meta.get("output_tokens", 0) or 0),
         )
+        if (read := cache_read_tokens(msg)) > 0:
+            _log.debug("prompt cache read %d tokens for %s", read, agent.model)
         return LLMResponse(message=msg, usage=usage, model=agent.model)
 
 
+class FallbackLLM:
+    """Graceful degradation (V5 S4): call the primary client (which already retried
+    transient errors); if it still fails, ask `fallback_model` once through the same
+    client. The answer carries model=<fallback model> and fallback_from=<primary model>,
+    so governed_call prices it at the fallback's rate and emits llm.fallback.
+    When both fail the PRIMARY error is raised (the fallback's is chained as context)."""
+
+    def __init__(self, primary: LLMClient, fallback_model: str) -> None:
+        self.primary = primary
+        self.fallback_model = fallback_model
+
+    def call(
+        self,
+        agent: AgentSpec,
+        messages: Sequence[BaseMessage],
+        tools: Sequence[dict[str, Any]],
+    ) -> LLMResponse:
+        try:
+            return self.primary.call(agent, messages, tools)
+        except Exception as primary_exc:
+            if agent.model == self.fallback_model:
+                raise
+            _log.warning("model %s failed (%s); falling back to %s", agent.model,
+                         type(primary_exc).__name__, self.fallback_model)
+            substitute = agent.model_copy(update={"model": self.fallback_model})
+            try:
+                resp = self.primary.call(substitute, messages, tools)
+            except Exception as fallback_exc:
+                raise primary_exc from fallback_exc
+            return resp.model_copy(update={"model": self.fallback_model,
+                                           "fallback_from": agent.model})
+
+
 def make_llm(settings: Any) -> LLMClient:
-    """The real client for build_services (V5 S4 owns this): LangChainLLM with
-    settings.max_tokens_per_call; S4 adds settings.fallback_model and, when
-    settings.llm_cache_dir is set, the response cache (runtime/cache.py)."""
-    return LangChainLLM(max_tokens=settings.max_tokens_per_call)
+    """The real client for build_services (V5 S4): LangChainLLM with
+    settings.max_tokens_per_call, retries with backoff + jitter and a per-call timeout;
+    wrapped by FallbackLLM when settings.fallback_model is set, and by the response cache
+    (runtime/cache.py, outermost) when settings.llm_cache_dir is set. With neither, the
+    plain LangChainLLM is returned."""
+    client: LLMClient = LangChainLLM(
+        max_tokens=settings.max_tokens_per_call,
+        jitter=DEFAULT_JITTER,
+        timeout_s=DEFAULT_LLM_TIMEOUT_S,
+    )
+    fallback = getattr(settings, "fallback_model", None)
+    if fallback:
+        client = FallbackLLM(client, fallback)
+    cache_dir = getattr(settings, "llm_cache_dir", None)
+    if cache_dir:
+        from aicorp.runtime.cache import CachedLLM, FileResponseCache
+
+        client = CachedLLM(client, FileResponseCache(cache_dir))
+    return client
