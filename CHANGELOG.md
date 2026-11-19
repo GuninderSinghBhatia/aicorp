@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0] V7 sandboxes, GitHub repos, calmer office (2026-11-19)
+
+### Added
+- Per-agent sandboxes (`AICORP_SANDBOX_PER_AGENT=1`): each agent gets its own container, the tester always its own, with only the project folder shared. Limits for CPU, memory, per-command time and scratch disk; hitting one kills the command and emits `sandbox.limit_hit`. No network unless an allowlist is set (`AICORP_SANDBOX_NETWORK_ALLOW`), enforced by an allowlisting proxy that refuses raw IPs, private addresses and unlisted ports. No secrets inside. Docker sandbox runtime is billed to the agent like tokens, so it counts toward the budget cap, the hiring freeze and the payroll report.
+- Sandbox tools for builders and fixers (`AICORP_SANDBOX_TOOLS=1`): `sandbox_create`, `sandbox_exec`, `sandbox_read`, `sandbox_write`, `sandbox_destroy`, each limited to the caller's own sandbox. HR destroys an agent's sandbox when it retires; the kill switch and the end of a run destroy them all.
+- A repo per project (`AICORP_REPO_BACKEND=local|github`): the CEO creates it (`repo_create`), builders and fixers branch, push and open pull requests, and the CEO merges only when the independent tester's latest passing verdict names exactly the pull request's head commit. Limits on commits per run and pushes per hour. The GitHub token lives only in the host-side repo manager, never in a sandbox, event, prompt or log, and is dropped when the run ends or the kill switch fires. A local bare-repo backend runs the same flow offline.
+- Office UI: a side menu (an icon rail with live badges and one slide-out panel at a time) replaces the three fixed columns, so the floor has the full width; panels deep-link by URL hash. Pixel polish: a break room, memo envelopes that fly between desks, bubbles that stay inside their rooms.
+
+### Changed
+- Both modules are off by default; with them off nothing in a run changes.
+- The tester's verdict now records the commit and branch it ran on.
+
+### Not verified
+- Nothing was run against a Docker daemon or real GitHub on the dev machine; the Docker network wiring and the GitHub REST calls are covered by argv and fake-transport tests only (see docs/decisions.md).
+
 ## [0.6.0] V6 scale and polish (2026-11-19)
 
 ### Added

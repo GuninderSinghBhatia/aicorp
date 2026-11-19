@@ -8,8 +8,8 @@ Built in Python on [LangGraph](https://github.com/langchain-ai/langgraph), with 
 event-first core: every action is an immutable event on one log, and everything else
 (budgets, the kill switch, the tester, later the UI and replay) reads from it.
 
-> **Status: V6 (scale and polish: concurrent runs, cost forecast, model routing, company
-> handbook, template sharing) released.** New here? Read [docs/GUIDE.md](docs/GUIDE.md).
+> **Status: V7 (per-agent sandboxes, a GitHub repo per project, a calmer office UI) on top of
+> V6 (concurrent runs, cost forecast, model routing, company handbook, template sharing).** New here? Read [docs/GUIDE.md](docs/GUIDE.md).
 > See [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
