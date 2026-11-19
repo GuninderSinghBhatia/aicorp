@@ -618,4 +618,4 @@ body.replaying .toast { bottom: 96px; }
 .field-template { flex: 0 1 200px; }
 
 /* V6 polish: a room sign stays readable above memo bubbles from the desks below it */
-.sign { position: relative; z-index: 5; }
+.sign { z-index: 5; }
