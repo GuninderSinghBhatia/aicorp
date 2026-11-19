@@ -166,6 +166,6 @@ def test_cli_routing_show_suggest_apply(
     assert HAIKU in capsys.readouterr().out
     # the change is an event (pseudo-run "routing")
     applied = services.store.events.query("routing")
-    assert applied and applied[-1].payload["tool"] == "routing_apply"
+    assert applied and applied[-1].payload["path"]
     assert applied[-1].payload["role_models"] == {"builder": HAIKU}
     assert applied[-1].type == EventType.TOOL_CALL

@@ -14,8 +14,7 @@ V6 S2 notes (builder's call, docs/decisions.md "V6 S2"):
 - Results from the scripted fake model are ignored: they say nothing about real models,
   and writing "fake:scripted" into routing.json would break real runs.
 - `apply` is a state change, so it emits an event. There is no routing event type, so it
-  is a tool.call (payload tool "routing_apply") on the pseudo-run "routing", as the V2
-  eval runner did before eval.hidden_tests existed (change request filed).
+  is a routing.applied event on the pseudo-run "routing".
 """
 
 from __future__ import annotations
@@ -192,8 +191,8 @@ def cmd_routing(args: Any, settings: Settings) -> int:
             return 0
         path = save_routing(settings, table)
         services.store.events.emit(
-            ROUTING_RUN_ID, EventType.TOOL_CALL, OWNER,
-            payload={"tool": "routing_apply", "path": str(path),
+            ROUTING_RUN_ID, EventType.ROUTING_APPLIED, OWNER,
+            payload={"path": str(path),
                      "role_models": table.role_models(), "max_pass_drop": drop,
                      "source": table.source})
         print(f"Wrote {path}. New runs use it (explicit AICORP_MODEL_* env vars still win).")

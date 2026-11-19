@@ -17,7 +17,7 @@ export const EVENT_TYPES = [
   "sandbox.started", "sandbox.killed", "sandbox.closed",
   "llm.fallback", "security.flagged", "tool.approval_requested", "alert.raised", "run.resumed",
   "job.queued", "job.claimed", "job.done", "org.forecast", "handbook.entry",
-  "template.exported", "template.imported",
+  "template.exported", "template.imported", "routing.applied",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

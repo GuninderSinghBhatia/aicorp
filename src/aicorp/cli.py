@@ -351,6 +351,7 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         return _exit_code(report)
 
     _print_proposal(report)
+    _print_forecast(company.services, report.run_id)
     note = ""
     answer: bool | None = None
     if args.yes:
@@ -564,6 +565,14 @@ def _usd(value: float) -> str:
     return f"${value:.4f}"
 
 
+def _print_forecast(services: Services, run_id: str) -> None:
+    """V6: the cost forecast under the proposed org chart (nothing when there is none)."""
+    from aicorp.economics.forecast_cli import forecast_lines_for_run
+
+    for line in forecast_lines_for_run(services, run_id):
+        _out(line)
+
+
 def _print_proposal(report: RunReport) -> None:
     proposal = report.proposal
     _out()
@@ -713,13 +722,14 @@ def _cmd_save_template(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _cmd_templates(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.roles.templates_store import template_library
+
     services = _offline_services(settings)
-    rows = services.store.list_templates()
-    if not rows:
-        _out("No saved templates. Built-in: code_company.")
-        return EXIT_OK
-    for r in rows:
-        _out(f"{r['name']}  (from run {r['source_run_id']}, {r['created_at']})")
+    for t in template_library(services):
+        kind = "built-in" if t.get("builtin") else "saved"
+        seats = ", ".join(r if isinstance(r, str) else str(r.get("name", "")) for r in t.get("roles", []))
+        src = f", from run {t['saved_from_run']}" if t.get("saved_from_run") else ""
+        _out(f"{t['name']}  ({kind}{src}; {t.get('domain', 'code')}; seats: {seats})")
     return EXIT_OK
 
 

@@ -71,6 +71,7 @@ class EventType(StrEnum):
     HANDBOOK_ENTRY = "handbook.entry"  # a lesson learned, written at run end
     TEMPLATE_EXPORTED = "template.exported"  # a template written to a portable file
     TEMPLATE_IMPORTED = "template.imported"  # a template file imported (secrets scrubbed)
+    ROUTING_APPLIED = "routing.applied"  # `aicorp routing apply` wrote <home>/routing.json
 
 
 class Event(BaseModel):
