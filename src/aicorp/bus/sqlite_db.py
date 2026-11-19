@@ -68,6 +68,9 @@ class SqliteDb:
         ("runs", "hiring_frozen", "INTEGER NOT NULL DEFAULT 0"),
         ("agents", "last_active_superstep", "INTEGER NOT NULL DEFAULT 0"),
         ("templates", "source_run_id", "TEXT"),
+        # V5 hash-chained audit log (bus/hashchain.py); NULL on rows written before V5.
+        ("events", "prev_hash", "TEXT"),
+        ("events", "hash", "TEXT"),
     )
 
     def _migrate(self) -> None:

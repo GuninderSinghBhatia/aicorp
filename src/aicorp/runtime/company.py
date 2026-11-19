@@ -6,10 +6,9 @@ RunReport and Company method signatures are FROZEN (S5 CLI depends on them).
 from __future__ import annotations
 
 import logging
-import sqlite3
 from typing import Any
 
-from langgraph.checkpoint.sqlite import SqliteSaver
+from aicorp.runtime.checkpoint import open_checkpointer
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
@@ -49,17 +48,13 @@ class Company:
     def __init__(self, services: Services) -> None:
         self.services = services
         services.settings.ensure_dirs()
-        # Agent turns run on worker threads, so the connection must be shareable;
-        # SqliteSaver serialises its own access with a lock.
-        self._conn = sqlite3.connect(
-            str(services.settings.checkpoint_path), check_same_thread=False
-        )
-        self.checkpointer = SqliteSaver(self._conn)
+        # V5: SqliteSaver by default, PostgresSaver with a Postgres database_url.
+        self.checkpointer, self._close_checkpointer = open_checkpointer(services.settings)
         self.graph = build_graph(services, self.checkpointer)
 
     def close(self) -> None:
         """Close the checkpoint connection (optional; releases the file on Windows)."""
-        self._conn.close()
+        self._close_checkpointer()
 
     def start(
         self, goal: str, *, budget_usd: float | None = None, template: str = "code_company",

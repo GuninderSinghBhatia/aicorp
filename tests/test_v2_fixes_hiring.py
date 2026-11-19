@@ -10,7 +10,6 @@ import pytest
 
 from aicorp.bus.store import SqliteStore
 from aicorp.config import FAKE_MODEL, Settings
-from aicorp.errors import HireDenied
 from aicorp.governance.ledger import BudgetLedger
 from aicorp.governance.policies import apply_hr_policies
 from aicorp.models.events import EventType

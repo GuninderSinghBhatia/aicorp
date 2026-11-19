@@ -10,6 +10,9 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
 
+from aicorp.observability import tracing
+from aicorp.security.untrusted import wrap_tool_result
+
 from aicorp.errors import Halted, TurnAborted
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec
@@ -37,7 +40,9 @@ def run_agent_turn(
     store.touch_agent(agent_id, superstep)
     steps = 0
     try:
-        steps, outcome = _turn_loop(services, run_id, agent)
+        with tracing.span("agent_turn", run_id=run_id, agent_id=agent.id,
+                          agent_name=agent.name, role=agent.role):
+            steps, outcome = _turn_loop(services, run_id, agent)
     except TurnAborted as exc:
         outcome = f"aborted ({exc.reason})"
     except Halted as exc:
@@ -58,6 +63,9 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
     inbox = store.unread_memos(agent.id)
     for memo in inbox:
         store.mark_read(memo.id, reader_id=agent.id)
+    from aicorp.security.untrusted import flag_memos
+
+    flag_memos(services, run_id, agent, inbox)  # V5: second-order injection via memos
     run = store.get_run(run_id)
     workspace = services.workspaces.get(run_id)
     messages: list[BaseMessage] = list(
@@ -86,7 +94,8 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
             result = services.tools.execute(ctx, call["name"], args)
             messages.append(
                 ToolMessage(
-                    content=result.output,
+                    # V5: tool output is untrusted data for the LLM (security/untrusted.py).
+                    content=wrap_tool_result(ctx, call["name"], result.output, result.ok),
                     tool_call_id=call.get("id") or "",
                     status="success" if result.ok else "error",
                 )

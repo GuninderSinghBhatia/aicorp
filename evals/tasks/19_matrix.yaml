@@ -1,0 +1,157 @@
+name: 19_matrix
+difficulty: medium
+prompt: |
+  Build a Python module `matrix.py` (standard library only; no numpy). A matrix is a
+  list of rows (lists of numbers), at least 1x1, every row the same length; anything else
+  passed to these functions raises ValueError. Inputs are never modified.
+  - `transpose(m)`
+  - `add(a, b)`: element-wise; ValueError on shape mismatch.
+  - `multiply(a, b)`: matrix product; ValueError unless len(a[0]) == len(b).
+  - `identity(n: int)`: n x n identity matrix of ints; n < 1 raises ValueError.
+  - `determinant(m)`: for square matrices only (ValueError otherwise); exact for int
+    inputs (return an int, use Laplace expansion or fraction-free elimination, not floats).
+  - `power(m, k: int)`: m multiplied by itself k times (k >= 0, k == 0 gives the identity);
+    square only.
+  Include pytest tests in `test_matrix.py`.
+budget_usd: 1.0
+hidden_tests:
+  test_hidden_matrix.py: |
+    import pytest
+
+    from matrix import add, determinant, identity, multiply, power, transpose
+
+    A = [[1, 2, 3], [4, 5, 6]]
+
+
+    def test_transpose_and_add():
+        assert transpose(A) == [[1, 4], [2, 5], [3, 6]]
+        assert add(A, A) == [[2, 4, 6], [8, 10, 12]]
+        with pytest.raises(ValueError):
+            add(A, [[1, 2], [3, 4]])
+
+
+    def test_multiply():
+        assert multiply(A, transpose(A)) == [[14, 32], [32, 77]]
+        assert multiply([[2]], [[3]]) == [[6]]
+        with pytest.raises(ValueError):
+            multiply(A, A)
+
+
+    def test_validation():
+        for bad in ([], [[]], [[1, 2], [3]], "ab"):
+            with pytest.raises(ValueError):
+                transpose(bad)
+
+
+    def test_identity_and_power():
+        assert identity(2) == [[1, 0], [0, 1]]
+        with pytest.raises(ValueError):
+            identity(0)
+        fib = [[1, 1], [1, 0]]
+        assert power(fib, 10) == [[89, 55], [55, 34]]
+        assert power(fib, 0) == identity(2)
+        with pytest.raises(ValueError):
+            power(A, 2)
+
+
+    def test_determinant_exact():
+        assert determinant([[5]]) == 5
+        assert determinant([[1, 2], [3, 4]]) == -2
+        assert determinant([[2, 0, 1], [1, 3, 2], [1, 1, 2]]) == 6
+        big = [[(i * 7 + j * 3) % 11 + (i == j) * 20 for j in range(6)] for i in range(6)]
+        d = determinant(big)
+        assert isinstance(d, int)
+        assert d == determinant(transpose(big))
+        assert determinant([[1, 2], [2, 4]]) == 0
+        with pytest.raises(ValueError):
+            determinant(A)
+
+
+    def test_inputs_not_modified():
+        m = [[1, 2], [3, 4]]
+        copy = [row[:] for row in m]
+        determinant(m)
+        power(m, 3)
+        transpose(m)
+        assert m == copy
+fake_script:
+  summary: matrix.py implements transpose, add, multiply, identity, determinant, power.
+  files:
+    matrix.py: |
+      """Pure-Python matrices."""
+
+
+      def _check(m) -> tuple[int, int]:
+          if not isinstance(m, list) or not m or not all(isinstance(r, list) for r in m):
+              raise ValueError("matrix must be a non-empty list of rows")
+          cols = len(m[0])
+          if cols == 0 or any(len(r) != cols for r in m):
+              raise ValueError("rows must be non-empty and the same length")
+          return len(m), cols
+
+
+      def _square(m) -> int:
+          rows, cols = _check(m)
+          if rows != cols:
+              raise ValueError("matrix must be square")
+          return rows
+
+
+      def transpose(m):
+          _check(m)
+          return [list(col) for col in zip(*m)]
+
+
+      def add(a, b):
+          if _check(a) != _check(b):
+              raise ValueError("shape mismatch")
+          return [[x + y for x, y in zip(ra, rb)] for ra, rb in zip(a, b)]
+
+
+      def multiply(a, b):
+          _, ac = _check(a)
+          br, _ = _check(b)
+          if ac != br:
+              raise ValueError("inner dimensions differ")
+          bt = transpose(b)
+          return [[sum(x * y for x, y in zip(row, col)) for col in bt] for row in a]
+
+
+      def identity(n: int):
+          if n < 1:
+              raise ValueError("n must be >= 1")
+          return [[int(i == j) for j in range(n)] for i in range(n)]
+
+
+      def determinant(m):
+          n = _square(m)
+          if n == 1:
+              return m[0][0]
+          total = 0
+          for j in range(n):
+              if m[0][j] == 0:
+                  continue
+              minor = [row[:j] + row[j + 1:] for row in m[1:]]
+              total += (-1) ** j * m[0][j] * determinant(minor)
+          return total
+
+
+      def power(m, k: int):
+          n = _square(m)
+          if k < 0:
+              raise ValueError("k must be >= 0")
+          result = identity(n)
+          base = [row[:] for row in m]
+          while k:
+              if k & 1:
+                  result = multiply(result, base)
+              base = multiply(base, base)
+              k >>= 1
+          return result
+    test_matrix.py: |
+      from matrix import determinant, multiply
+
+
+      def test_basics():
+          assert multiply([[1, 0], [0, 1]], [[2, 3], [4, 5]]) == [[2, 3], [4, 5]]
+          assert determinant([[3, 1], [1, 2]]) == 5

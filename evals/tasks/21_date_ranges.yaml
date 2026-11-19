@@ -1,0 +1,108 @@
+name: 21_date_ranges
+difficulty: medium
+prompt: |
+  Build a Python module `dateranges.py` (standard library only). A range is a tuple of two
+  ISO dates as strings, ("2026-01-01", "2026-01-05"), inclusive on both ends.
+  - `parse_range(r) -> tuple[datetime.date, datetime.date]`: parse both dates; raise
+    ValueError for an invalid date or when the start is after the end.
+  - `merge_ranges(ranges: list[tuple[str, str]]) -> list[tuple[str, str]]`: merge
+    overlapping ranges AND ranges that touch (the next starts the day after the previous
+    ends), returning ISO-string ranges sorted by start. The input order does not matter.
+  - `days_covered(ranges) -> int`: the number of distinct days covered by all ranges.
+  - `gaps(ranges) -> list[tuple[str, str]]`: the uncovered ranges strictly between the
+    first covered day and the last covered day, sorted.
+  Include pytest tests in `test_dateranges.py`.
+budget_usd: 1.0
+hidden_tests:
+  test_hidden_dateranges.py: |
+    import datetime as dt
+
+    import pytest
+
+    from dateranges import days_covered, gaps, merge_ranges, parse_range
+
+
+    def test_parse_range():
+        assert parse_range(("2026-02-27", "2026-03-01")) == (dt.date(2026, 2, 27),
+                                                            dt.date(2026, 3, 1))
+        with pytest.raises(ValueError):
+            parse_range(("2026-02-30", "2026-03-01"))
+        with pytest.raises(ValueError):
+            parse_range(("2026-03-02", "2026-03-01"))
+
+
+    def test_merge_overlapping_touching_and_unsorted():
+        ranges = [("2026-01-10", "2026-01-12"), ("2026-01-01", "2026-01-05"),
+                  ("2026-01-04", "2026-01-07"), ("2026-01-08", "2026-01-08"),
+                  ("2026-01-20", "2026-01-21")]
+        assert merge_ranges(ranges) == [("2026-01-01", "2026-01-08"),
+                                        ("2026-01-10", "2026-01-12"),
+                                        ("2026-01-20", "2026-01-21")]
+        assert merge_ranges([]) == []
+
+
+    def test_merge_contained_and_month_boundary():
+        assert merge_ranges([("2024-02-01", "2024-03-31"), ("2024-02-10", "2024-02-11")]) \
+            == [("2024-02-01", "2024-03-31")]
+        assert merge_ranges([("2024-02-28", "2024-02-29"), ("2024-03-01", "2024-03-02")]) \
+            == [("2024-02-28", "2024-03-02")]
+
+
+    def test_days_covered():
+        assert days_covered([("2026-01-01", "2026-01-05"), ("2026-01-03", "2026-01-10")]) == 10
+        assert days_covered([("2024-01-01", "2024-12-31")]) == 366
+        assert days_covered([]) == 0
+
+
+    def test_gaps():
+        ranges = [("2026-01-01", "2026-01-03"), ("2026-01-07", "2026-01-07"),
+                  ("2026-01-04", "2026-01-04"), ("2026-01-10", "2026-01-11")]
+        assert gaps(ranges) == [("2026-01-05", "2026-01-06"), ("2026-01-08", "2026-01-09")]
+        assert gaps([("2026-01-01", "2026-01-02")]) == []
+fake_script:
+  summary: dateranges.py merges, counts and finds gaps in date ranges; tests pass.
+  files:
+    dateranges.py: |
+      """Inclusive ISO date ranges."""
+
+      import datetime as dt
+
+      ONE_DAY = dt.timedelta(days=1)
+
+
+      def parse_range(r) -> tuple[dt.date, dt.date]:
+          start, end = dt.date.fromisoformat(r[0]), dt.date.fromisoformat(r[1])
+          if start > end:
+              raise ValueError(f"start after end: {r!r}")
+          return start, end
+
+
+      def _merged(ranges) -> list[tuple[dt.date, dt.date]]:
+          out: list[tuple[dt.date, dt.date]] = []
+          for start, end in sorted(parse_range(r) for r in ranges):
+              if out and start <= out[-1][1] + ONE_DAY:
+                  out[-1] = (out[-1][0], max(out[-1][1], end))
+              else:
+                  out.append((start, end))
+          return out
+
+
+      def merge_ranges(ranges):
+          return [(s.isoformat(), e.isoformat()) for s, e in _merged(ranges)]
+
+
+      def days_covered(ranges) -> int:
+          return sum((e - s).days + 1 for s, e in _merged(ranges))
+
+
+      def gaps(ranges):
+          merged = _merged(ranges)
+          return [((a[1] + ONE_DAY).isoformat(), (b[0] - ONE_DAY).isoformat())
+                  for a, b in zip(merged, merged[1:])]
+    test_dateranges.py: |
+      from dateranges import merge_ranges
+
+
+      def test_touching_ranges_merge():
+          assert merge_ranges([("2026-01-01", "2026-01-01"), ("2026-01-02", "2026-01-03")]) \
+              == [("2026-01-01", "2026-01-03")]

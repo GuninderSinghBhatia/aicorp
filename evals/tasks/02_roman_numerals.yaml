@@ -1,4 +1,5 @@
 name: 02_roman_numerals
+difficulty: easy
 prompt: |
   Build a Python module `roman.py` (standard library only) with:
   - `to_roman(n: int) -> str` converting 1..3999 to standard Roman numerals using

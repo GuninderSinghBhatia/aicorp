@@ -1,0 +1,153 @@
+// View-layer extras folded from the SAME event stream as state.js (which stays frozen):
+// the activity feed, sandbox count, agent models and last-seen times. Pure, no DOM.
+// Nothing here is fetched from REST; replay folds it frame by frame like state.js.
+
+export const FEED_MAX = 80;
+
+// Events too frequent or too internal for the feed.
+const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "freeze.off"]);
+
+export function initialExtras() {
+  return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "" };
+}
+
+function slim(ev) {
+  const p = ev.payload || {};
+  const keep = {};
+  for (const k of ["name", "role", "subject", "kind", "tool", "reason", "path", "passed", "attempt", "agenda", "trigger",
+    "decision", "scope", "template", "status", "approved", "skipped", "model", "from_model", "level", "message"]) {
+    if (p[k] !== undefined && (typeof p[k] !== "object" || p[k] === null)) keep[k] = p[k];
+  }
+  return { seq: ev.seq, ts: typeof ev.ts === "string" ? ev.ts : "", type: ev.type, actor: ev.actor_id, target: ev.target_id, p: keep };
+}
+
+/** Fold one event into the extras (never mutates the input). */
+export function reduceExtras(x, ev) {
+  const n = { ...x };
+  const p = ev.payload || {};
+  if (typeof ev.ts === "string") n.lastTs = ev.ts;
+  if (typeof ev.actor_id === "string" && ev.actor_id && typeof ev.ts === "string") n.seen = { ...x.seen, [ev.actor_id]: ev.ts };
+  switch (ev.type) {
+    case "agent.hired":
+      if (typeof ev.target_id === "string" && typeof p.model === "string") n.models = { ...x.models, [ev.target_id]: p.model };
+      break;
+    case "sandbox.started":
+      n.sandboxes = x.sandboxes + 1;
+      break;
+    case "sandbox.closed":
+    case "sandbox.killed":
+      n.sandboxes = Math.max(0, x.sandboxes - 1);
+      break;
+    case "test.started":
+      n.testing = true;
+      break;
+    case "test.verdict":
+    case "run.finished":
+    case "run.failed":
+      n.testing = false;
+      if (ev.type !== "test.verdict") n.sandboxes = 0;
+      break;
+    default:
+      break;
+  }
+  if (!QUIET.has(ev.type) && !(ev.type === "tool.call" && p.tool === "send_memo")) {
+    const feed = x.feed.length >= FEED_MAX ? x.feed.slice(1) : x.feed.slice();
+    feed.push(slim(ev));
+    n.feed = feed;
+  }
+  return n;
+}
+
+/** Severity of a feed item: "alert" (red), "warn" (amber), "owner" (cobalt), "good" (green), "info". */
+export function feedLevel(item) {
+  const t = item.type;
+  if (["killswitch.engaged", "run.failed", "security.flagged", "budget.exceeded", "sandbox.killed"].includes(t)) return "alert";
+  if (t === "test.verdict") return item.p.passed ? "good" : "alert";
+  if (["tool.denied", "budget.warning", "freeze.on", "alert.raised", "llm.fallback", "org.rejected", "tool.approval_requested"].includes(t)) return "warn";
+  if (["human.interrupt", "human.reply", "org.approved", "run.started"].includes(t)) return "owner";
+  if (["run.finished", "artifact.written"].includes(t)) return "good";
+  return "info";
+}
+
+/** One readable line for a feed item. name(id) maps an actor/target id to a display name. */
+export function feedText(item, name) {
+  const a = name(item.actor);
+  const tg = name(item.target);
+  const p = item.p;
+  switch (item.type) {
+    case "run.started": return "You started the run";
+    case "org.template_selected": return `${a} picked the ${String(p.template || "").replace(/_/g, " ")} template`;
+    case "org.proposed": return `${a} proposed an org chart`;
+    case "org.approved": return "You approved the org";
+    case "org.rejected": return "You rejected the org";
+    case "agent.hired": return `${a} hired ${p.name || tg}${p.role ? ` (${String(p.role).replace(/_/g, " ")})` : ""}`;
+    case "agent.retired": return `${tg} retired`;
+    case "agent.idle": return `${tg} went idle`;
+    case "agent.reactivated": return `${tg} is back at work`;
+    case "agent.reparented": return `${tg} now reports elsewhere`;
+    case "memo.sent": return `${a} to ${tg}: ${p.subject || p.kind || "memo"}`;
+    case "tool.call": return `${a} used ${p.tool || "a tool"}`;
+    case "tool.denied": return `${a} was denied ${p.tool || "a tool"}`;
+    case "tool.approval_requested": return `${a} asks to use ${p.tool || "a tool"}`;
+    case "artifact.written": return `${a} wrote ${p.path || "a file"}`;
+    case "test.started": return `${a} started testing (attempt ${p.attempt ?? 1})`;
+    case "test.prepared": return `${a} prepared the acceptance tests`;
+    case "test.verdict": return `Verdict: ${p.passed ? "passed" : "failed"} (attempt ${p.attempt ?? 1})`;
+    case "budget.warning": return "Spend is close to the cap";
+    case "budget.exceeded": return p.scope === "agent" ? "An agent went over its budget" : "The company went over its cap";
+    case "budget.allocated": return `${tg} got a new budget`;
+    case "freeze.on": return "Hiring frozen";
+    case "meeting.started": return `Meeting: ${p.agenda || String(p.trigger || "").replace(/_/g, " ")}`;
+    case "meeting.decision": return `Meeting decided: ${p.decision || "no decision"}`;
+    case "human.interrupt": return p.kind === "org_approval" ? "Waiting for you: approve the org" : "Waiting for you: your turn in the meeting";
+    case "human.reply": return p.skipped ? "You skipped your turn" : "You answered";
+    case "killswitch.engaged": return "Kill switch engaged";
+    case "sandbox.started": return `Sandbox started${p.kind ? ` (${p.kind})` : ""}`;
+    case "sandbox.closed": return "Sandbox closed";
+    case "sandbox.killed": return "Sandbox killed";
+    case "hr.report": return "HR filed a payroll report";
+    case "template.saved": return "Org saved as a template";
+    case "eval.hidden_tests": return "Hidden tests ran";
+    case "llm.fallback": return `${a} fell back to another model`;
+    case "security.flagged": return `Security flag on ${a}`;
+    case "alert.raised": return `Alert: ${p.message || p.reason || "check the run"}`;
+    case "run.done_declared": return `${a} declared the work done`;
+    case "run.resumed": return "Run resumed";
+    case "run.finished": return "Run finished";
+    case "run.failed": return `Run ${p.status === "halted" ? "halted" : "failed"}${p.reason ? `: ${p.reason}` : ""}`;
+    default: return item.type;
+  }
+}
+
+/** "now", "42s", "5m", "3h" between two ISO timestamps (to defaults to the newest event). */
+export function ago(ts, to) {
+  const a = Date.parse(ts);
+  const b = Date.parse(to);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return "";
+  const s = Math.max(0, Math.round((b - a) / 1000));
+  if (s < 5) return "now";
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h`;
+}
+
+/**
+ * Kanban cards from task memos (a view(state)): TODO = task not yet read, DOING = read and
+ * the assignee has not reported back, REVIEW = assignee reported back (status/review memo
+ * after the task) and no passing verdict yet, DONE = reported back and the verdict passed,
+ * or the run finished.
+ */
+export function kanban(state) {
+  const cols = { todo: [], doing: [], review: [], done: [] };
+  const passed = Boolean(state.verdict && state.verdict.passed) || state.status === "finished";
+  for (const m of state.memos) {
+    if (m.kind !== "task") continue;
+    const back = state.memos.some((x) => x.seq > m.seq && x.from_id === m.to_id && ["status", "review", "answer"].includes(x.kind));
+    const card = { id: m.id, title: m.subject, to_id: m.to_id };
+    if (back && passed) cols.done.push(card);
+    else if (back) cols.review.push(card);
+    else if (m.read) cols.doing.push(card);
+    else cols.todo.push(card);
+  }
+  return cols;
+}

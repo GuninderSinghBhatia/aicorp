@@ -126,6 +126,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="show the company as it was right after event SEQ")
     rp.add_argument("--json", action="store_true", help="print the snapshot as JSON")
     rp.add_argument("--step", action="store_true", help="one line per event")
+    # V5 (stream-owned commands; each module implements its cmd_*)
+    au = sub.add_parser("audit", help="verify a run's hash-chained event log")
+    au.add_argument("run_id")
+    me = sub.add_parser("metrics", help="tokens, dollars and outcomes per agent, team and run")
+    me.add_argument("run_id", nargs="?", default=None)
+    me.add_argument("--json", action="store_true")
+    rs = sub.add_parser("resume", help="continue a run from its checkpoint after a restart")
+    rs.add_argument("run_id")
+    rs.add_argument("--fake", action="store_true", help="use the scripted fake LLM")
     return p
 
 
@@ -161,6 +170,9 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "say": _cmd_say,
         "serve": _cmd_serve,
         "replay": _cmd_replay,
+        "audit": _cmd_audit,
+        "metrics": _cmd_metrics,
+        "resume": _cmd_resume,
     }
     try:
         return handlers[args.command](args, settings)
@@ -170,6 +182,24 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
     except AicorpError as exc:
         _err(f"error: {exc}")
         return EXIT_FAILED
+
+
+def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.security.audit import cmd_audit
+
+    return cmd_audit(args, settings)
+
+
+def _cmd_metrics(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.observability.metrics import cmd_metrics
+
+    return cmd_metrics(args, settings)
+
+
+def _cmd_resume(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.runtime.resume import cmd_resume
+
+    return cmd_resume(args, settings)
 
 
 # ---- logging (Part C 2.14, V1 basic) ------------------------------------------

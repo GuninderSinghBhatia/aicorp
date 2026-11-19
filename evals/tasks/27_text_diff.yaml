@@ -1,0 +1,174 @@
+name: 27_text_diff
+difficulty: hard
+prompt: |
+  Build a Python module `textdiff.py` (standard library only; do NOT use `difflib`) for
+  line diffs.
+  - `diff(a: list[str], b: list[str]) -> list[str]`: a minimal line diff. Every output
+    line is "  " + line (kept, in both), "- " + line (only in a) or "+ " + line (only in
+    b). The kept lines form a LONGEST common subsequence of a and b, so the number of
+    "- " and "+ " lines is as small as possible. Inside each run of changed lines, all
+    "- " lines come before the "+ " lines (a "+ " line is never directly followed by a
+    "- " line).
+  - `apply(a: list[str], d: list[str]) -> list[str]`: rebuild b from a and a diff of a;
+    raise ValueError when d does not fit a (a kept or removed line differs from a, a line
+    lacks a valid prefix, or a has lines left over / too few lines).
+  - `reverse(d: list[str]) -> list[str]`: the diff that turns b back into a (swap "- "
+    and "+ ", keeping the "- " lines first inside each changed run).
+  - `stats(d) -> tuple[int, int]`: (added, removed) line counts.
+  Include pytest tests in `test_textdiff.py`.
+budget_usd: 2.0
+hidden_tests:
+  test_hidden_textdiff.py: |
+    import random
+
+    import pytest
+
+    from textdiff import apply, diff, reverse, stats
+
+
+    def lcs_len(a, b):
+        dp = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+        for i in range(len(a) - 1, -1, -1):
+            for j in range(len(b) - 1, -1, -1):
+                dp[i][j] = dp[i + 1][j + 1] + 1 if a[i] == b[j] else max(dp[i + 1][j],
+                                                                         dp[i][j + 1])
+        return dp[0][0]
+
+
+    def check(a, b):
+        d = diff(a, b)
+        assert apply(a, d) == b
+        assert apply(b, reverse(d)) == a
+        kept = sum(1 for line in d if line.startswith("  "))
+        assert kept == lcs_len(a, b)
+        added, removed = stats(d)
+        assert added == len(b) - kept and removed == len(a) - kept
+        assert len(d) == kept + added + removed
+        for x, y in zip(d, d[1:]):
+            assert not (x.startswith("+ ") and y.startswith("- ")), d
+        rd = reverse(d)
+        for x, y in zip(rd, rd[1:]):
+            assert not (x.startswith("+ ") and y.startswith("- ")), rd
+
+
+    def test_simple():
+        assert diff(["a", "b", "c"], ["a", "x", "c"]) == ["  a", "- b", "+ x", "  c"]
+        assert diff([], ["a"]) == ["+ a"]
+        assert diff(["a"], []) == ["- a"]
+        assert diff(["a", "b"], ["a", "b"]) == ["  a", "  b"]
+        assert diff([], []) == []
+
+
+    def test_minimality_on_classic_example():
+        a = list("ABCABBA")
+        b = list("CBABAC")
+        check(a, b)
+        assert stats(diff(a, b)) == (2, 3)
+
+
+    def test_random_pairs():
+        rng = random.Random(1234)
+        for _ in range(150):
+            a = [rng.choice("abcd") for _ in range(rng.randint(0, 12))]
+            b = [rng.choice("abcd") for _ in range(rng.randint(0, 12))]
+            check(a, b)
+
+
+    def test_lines_with_spaces_and_prefix_lookalikes():
+        a = ["- not removed", "  indented", "+ plus"]
+        b = ["  indented", "new", "+ plus"]
+        check(a, b)
+
+
+    def test_apply_rejects_mismatches():
+        d = diff(["a", "b"], ["a", "c"])
+        with pytest.raises(ValueError):
+            apply(["a", "z"], d)
+        with pytest.raises(ValueError):
+            apply(["a", "b", "extra"], d)
+        with pytest.raises(ValueError):
+            apply(["a"], d)
+        with pytest.raises(ValueError):
+            apply(["a"], ["? a"])
+fake_script:
+  summary: textdiff.py implements an LCS line diff with apply, reverse and stats.
+  files:
+    textdiff.py: |
+      """LCS-based line diff (no difflib)."""
+
+
+      def _normalize(d: list[str]) -> list[str]:
+          """Inside each changed run put the '- ' lines first, then the '+ ' lines."""
+          out: list[str] = []
+          minus: list[str] = []
+          plus: list[str] = []
+          for line in d + ["  <end>"]:
+              if line.startswith("- "):
+                  minus.append(line)
+              elif line.startswith("+ "):
+                  plus.append(line)
+              else:
+                  out += minus + plus
+                  minus, plus = [], []
+                  out.append(line)
+          return out[:-1]
+
+
+      def diff(a: list[str], b: list[str]) -> list[str]:
+          n, m = len(a), len(b)
+          dp = [[0] * (m + 1) for _ in range(n + 1)]
+          for i in range(n - 1, -1, -1):
+              for j in range(m - 1, -1, -1):
+                  dp[i][j] = dp[i + 1][j + 1] + 1 if a[i] == b[j] else max(dp[i + 1][j],
+                                                                           dp[i][j + 1])
+          out: list[str] = []
+          i = j = 0
+          while i < n and j < m:
+              if a[i] == b[j]:
+                  out.append("  " + a[i])
+                  i, j = i + 1, j + 1
+              elif dp[i + 1][j] >= dp[i][j + 1]:
+                  out.append("- " + a[i])
+                  i += 1
+              else:
+                  out.append("+ " + b[j])
+                  j += 1
+          out += ["- " + x for x in a[i:]] + ["+ " + x for x in b[j:]]
+          return _normalize(out)
+
+
+      def apply(a: list[str], d: list[str]) -> list[str]:
+          out: list[str] = []
+          i = 0
+          for line in d:
+              tag, body = line[:2], line[2:]
+              if tag == "+ ":
+                  out.append(body)
+                  continue
+              if tag not in ("  ", "- "):
+                  raise ValueError(f"bad diff line: {line!r}")
+              if i >= len(a) or a[i] != body:
+                  raise ValueError(f"diff does not fit at line {i}: {line!r}")
+              if tag == "  ":
+                  out.append(body)
+              i += 1
+          if i != len(a):
+              raise ValueError("diff does not cover every line")
+          return out
+
+
+      def reverse(d: list[str]) -> list[str]:
+          swap = {"- ": "+ ", "+ ": "- "}
+          return _normalize([swap.get(line[:2], line[:2]) + line[2:] for line in d])
+
+
+      def stats(d: list[str]) -> tuple[int, int]:
+          return (sum(1 for x in d if x.startswith("+ ")),
+                  sum(1 for x in d if x.startswith("- ")))
+    test_textdiff.py: |
+      from textdiff import apply, diff
+
+
+      def test_roundtrip():
+          a, b = ["x", "y"], ["y", "z"]
+          assert apply(a, diff(a, b)) == b

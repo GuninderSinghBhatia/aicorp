@@ -1,0 +1,145 @@
+name: 17_bank_account
+difficulty: medium
+prompt: |
+  Build a Python module `bank.py` (standard library only). Amounts are integers in cents.
+  - `class InsufficientFunds(Exception)`.
+  - `class Account(owner: str, balance: int = 0)`: `balance` attribute (read it, do not set
+    it from outside); a negative opening balance raises ValueError.
+    - `deposit(amount: int) -> int` adds and returns the new balance.
+    - `withdraw(amount: int) -> int` subtracts and returns the new balance; raises
+      InsufficientFunds (and changes nothing) if amount > balance.
+    - Both raise ValueError when amount <= 0 or amount is not an int (bool is not an int).
+    - `history` is a list of (kind, amount, balance_after) tuples, kind "deposit",
+      "withdraw", "transfer_in" or "transfer_out", oldest first; failed operations are
+      not recorded. The opening balance is not an entry.
+  - `transfer(src: Account, dst: Account, amount: int) -> None` moves money atomically:
+    if src cannot pay, raise InsufficientFunds and change neither account. Transferring
+    to the same account raises ValueError. Records "transfer_out" on src and
+    "transfer_in" on dst.
+  Include pytest tests in `test_bank.py`.
+budget_usd: 0.8
+hidden_tests:
+  test_hidden_bank.py: |
+    import pytest
+
+    from bank import Account, InsufficientFunds, transfer
+
+
+    def test_deposit_withdraw_history():
+        a = Account("ann", 100)
+        assert a.deposit(50) == 150
+        assert a.withdraw(30) == 120
+        assert a.balance == 120
+        assert a.history == [("deposit", 50, 150), ("withdraw", 30, 120)]
+
+
+    def test_overdraw_changes_nothing():
+        a = Account("bob", 10)
+        with pytest.raises(InsufficientFunds):
+            a.withdraw(11)
+        assert a.balance == 10 and a.history == []
+
+
+    @pytest.mark.parametrize("amount", [0, -5, 1.5, True, "10"])
+    def test_invalid_amounts(amount):
+        a = Account("cat", 100)
+        with pytest.raises(ValueError):
+            a.deposit(amount)
+        with pytest.raises(ValueError):
+            a.withdraw(amount)
+        assert a.balance == 100 and a.history == []
+
+
+    def test_negative_opening_balance():
+        with pytest.raises(ValueError):
+            Account("dan", -1)
+
+
+    def test_transfer_atomic():
+        a, b = Account("a", 100), Account("b", 5)
+        transfer(a, b, 60)
+        assert (a.balance, b.balance) == (40, 65)
+        assert a.history[-1] == ("transfer_out", 60, 40)
+        assert b.history[-1] == ("transfer_in", 60, 65)
+        with pytest.raises(InsufficientFunds):
+            transfer(a, b, 41)
+        assert (a.balance, b.balance) == (40, 65)
+        assert len(a.history) == 1 and len(b.history) == 1
+
+
+    def test_transfer_to_self_and_bad_amount():
+        a = Account("a", 100)
+        with pytest.raises(ValueError):
+            transfer(a, a, 10)
+        with pytest.raises(ValueError):
+            transfer(a, Account("b"), 0)
+        assert a.balance == 100 and a.history == []
+
+
+    def test_insufficient_funds_is_an_exception_not_valueerror():
+        assert issubclass(InsufficientFunds, Exception)
+        assert not issubclass(InsufficientFunds, ValueError)
+fake_script:
+  summary: bank.py implements Account, transfer and InsufficientFunds; tests pass.
+  files:
+    bank.py: |
+      """Bank accounts with integer cents."""
+
+
+      class InsufficientFunds(Exception):
+          pass
+
+
+      def _check_amount(amount) -> None:
+          if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+              raise ValueError(f"invalid amount: {amount!r}")
+
+
+      class Account:
+          def __init__(self, owner: str, balance: int = 0) -> None:
+              if balance < 0:
+                  raise ValueError("opening balance must not be negative")
+              self.owner = owner
+              self._balance = balance
+              self.history: list[tuple[str, int, int]] = []
+
+          @property
+          def balance(self) -> int:
+              return self._balance
+
+          def _apply(self, kind: str, delta: int) -> int:
+              self._balance += delta
+              self.history.append((kind, abs(delta), self._balance))
+              return self._balance
+
+          def deposit(self, amount: int) -> int:
+              _check_amount(amount)
+              return self._apply("deposit", amount)
+
+          def withdraw(self, amount: int) -> int:
+              _check_amount(amount)
+              if amount > self._balance:
+                  raise InsufficientFunds(f"{self.owner} cannot pay {amount}")
+              return self._apply("withdraw", -amount)
+
+
+      def transfer(src: Account, dst: Account, amount: int) -> None:
+          if src is dst:
+              raise ValueError("cannot transfer to the same account")
+          _check_amount(amount)
+          if amount > src.balance:
+              raise InsufficientFunds(f"{src.owner} cannot pay {amount}")
+          src._apply("transfer_out", -amount)
+          dst._apply("transfer_in", amount)
+    test_bank.py: |
+      import pytest
+
+      from bank import Account, InsufficientFunds, transfer
+
+
+      def test_flow():
+          a, b = Account("a", 10), Account("b")
+          transfer(a, b, 10)
+          assert b.balance == 10
+          with pytest.raises(InsufficientFunds):
+              a.withdraw(1)

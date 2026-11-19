@@ -2,6 +2,8 @@
 
 Paths are workspace-relative; Workspace.resolve blocks traversal. write_file records an
 artifact (store emits artifact.written).
+V5 (S4): write_file is idempotent: writing the content a path already holds (and whose
+latest artifact has that sha256) is a no-op that returns the existing artifact id.
 
 V2 (S3 Collaboration): read_file also takes an artifact id (a ULID, as returned by
 write_file and carried in memo artifact_refs). It reads the CURRENT content of that
@@ -11,13 +13,18 @@ unless a workspace file with exactly that name exists.
 
 from __future__ import annotations
 
+import hashlib
 import re
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
 from aicorp.errors import NotFound, ToolDenied
 from aicorp.models.run import Artifact
 from aicorp.tools.base import ToolContext, ToolSpec
+
+if TYPE_CHECKING:
+    from aicorp.workspace.manager import Workspace
 
 _ULID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$")
 
@@ -58,9 +65,33 @@ def _read_file(ctx: ToolContext, args: ReadFileArgs) -> str:
     return ws.read_text(path, max_chars=ctx.services.settings.shell_output_cap_chars)
 
 
+def _unchanged_artifact(ctx: ToolContext, ws: Workspace, rel: str, content: str) -> Artifact | None:
+    """V5 (S4, idempotency): the latest artifact of `rel` when the file on disk already
+    holds exactly `content` and that artifact recorded the same sha256, else None. A step
+    replayed after a crash then writes nothing and emits no second artifact.written."""
+    sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    latest = None
+    for art in ctx.services.store.list_artifacts(ctx.run_id):  # creation order
+        if art.path == rel:
+            latest = art
+    if latest is None or latest.sha256 != sha:
+        return None
+    try:
+        path = ws.resolve(rel)
+        on_disk = path.read_bytes() if path.is_file() else None
+    except OSError:
+        return None
+    if on_disk is None or hashlib.sha256(on_disk).hexdigest() != sha:
+        return None
+    return latest
+
+
 def _write_file(ctx: ToolContext, args: WriteFileArgs) -> str:
     ws = ctx.services.workspaces.get(ctx.run_id)
     rel = ws.relpath(args.path)
+    same = _unchanged_artifact(ctx, ws, rel, args.content)
+    if same is not None:
+        return f"wrote {rel} (artifact {same.id})"
     sha = ws.write_text(rel, args.content)
     art = ctx.services.store.record_artifact(
         Artifact(run_id=ctx.run_id, path=rel, sha256=sha, author_id=ctx.agent.id)

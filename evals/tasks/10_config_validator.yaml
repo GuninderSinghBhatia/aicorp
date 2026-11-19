@@ -1,4 +1,5 @@
 name: 10_config_validator
+difficulty: hard
 prompt: |
   Build a Python module `configcheck.py` (standard library only) that validates JSON
   configs against a small schema.

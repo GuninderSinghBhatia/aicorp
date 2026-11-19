@@ -57,7 +57,7 @@ def test_shell_output_and_events_are_redacted(settings: Settings,
     co = Company(settings)
     leak = "sk-" + "a" * 30
     res = co.call("builder", "run_shell",
-                  {"cmd": f"python -c \"print('{leak}', '{SECRET}')\""})
+                  {"cmd": "python -c \"print('sk-' + 'a' * 30, 'supersecret' + 'value-1234567890')\""})
     assert res.ok and leak not in res.output and SECRET not in res.output
     assert "[REDACTED]" in res.output
     for ev in co.events(EventType.TOOL_CALL):

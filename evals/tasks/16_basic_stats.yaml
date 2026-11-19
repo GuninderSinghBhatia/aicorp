@@ -1,0 +1,124 @@
+name: 16_basic_stats
+difficulty: easy
+prompt: |
+  Build a Python module `stats.py` (standard library only; do NOT import the `statistics`
+  module) with functions over a non-empty list of numbers. Every function raises
+  ValueError on an empty list.
+  - `mean(xs) -> float`
+  - `median(xs) -> float`: the middle value of the sorted list, or the mean of the two
+    middle values for an even length. Does not modify xs.
+  - `mode(xs)`: the most common value; on a tie the smallest of the tied values.
+  - `stdev(xs) -> float`: the population standard deviation (divide by n).
+  - `percentile(xs, p: float) -> float`: linear interpolation between closest ranks:
+    sort xs, k = (n - 1) * p / 100, interpolate between xs[floor(k)] and xs[ceil(k)].
+    p outside 0..100 raises ValueError.
+  Include pytest tests in `test_stats.py`.
+budget_usd: 0.5
+hidden_tests:
+  test_hidden_stats.py: |
+    import math
+
+    import pytest
+
+    from stats import mean, median, mode, percentile, stdev
+
+
+    def test_mean_median():
+        assert mean([1, 2, 3, 4]) == 2.5
+        assert median([3, 1, 2]) == 2
+        assert median([4, 1, 3, 2]) == 2.5
+        xs = [5, 1, 4]
+        median(xs)
+        assert xs == [5, 1, 4]
+
+
+    def test_mode_smallest_on_tie():
+        assert mode([1, 2, 2, 3]) == 2
+        assert mode([3, 3, 1, 1, 2]) == 1
+        assert mode([7]) == 7
+
+
+    def test_stdev_population():
+        assert stdev([2, 4, 4, 4, 5, 5, 7, 9]) == pytest.approx(2.0)
+        assert stdev([1, 1, 1]) == 0
+        assert stdev([1, 2]) == pytest.approx(0.5)
+
+
+    def test_percentile():
+        xs = [15, 20, 35, 40, 50]
+        assert percentile(xs, 0) == 15
+        assert percentile(xs, 100) == 50
+        assert percentile(xs, 50) == 35
+        assert percentile(xs, 40) == pytest.approx(29.0)
+        assert percentile([1, 2], 25) == pytest.approx(1.25)
+        with pytest.raises(ValueError):
+            percentile(xs, 101)
+        with pytest.raises(ValueError):
+            percentile(xs, -1)
+
+
+    @pytest.mark.parametrize("fn", [mean, median, mode, stdev])
+    def test_empty_raises(fn):
+        with pytest.raises(ValueError):
+            fn([])
+
+
+    def test_no_statistics_import():
+        import stats
+        assert "statistics" not in vars(stats)
+        assert math.isclose(mean([0.1, 0.2]), 0.15)
+fake_script:
+  summary: stats.py implements mean, median, mode, stdev and percentile; tests pass.
+  files:
+    stats.py: |
+      """Basic statistics without the statistics module."""
+
+      import math
+      from collections import Counter
+
+
+      def _check(xs) -> None:
+          if not xs:
+              raise ValueError("empty data")
+
+
+      def mean(xs) -> float:
+          _check(xs)
+          return sum(xs) / len(xs)
+
+
+      def median(xs) -> float:
+          _check(xs)
+          s = sorted(xs)
+          mid = len(s) // 2
+          return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
+
+
+      def mode(xs):
+          _check(xs)
+          counts = Counter(xs)
+          top = max(counts.values())
+          return min(v for v, c in counts.items() if c == top)
+
+
+      def stdev(xs) -> float:
+          m = mean(xs)
+          return math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs))
+
+
+      def percentile(xs, p: float) -> float:
+          _check(xs)
+          if not 0 <= p <= 100:
+              raise ValueError("p must be within 0..100")
+          s = sorted(xs)
+          k = (len(s) - 1) * p / 100
+          lo, hi = math.floor(k), math.ceil(k)
+          return s[lo] + (s[hi] - s[lo]) * (k - lo)
+    test_stats.py: |
+      from stats import mean, median, mode
+
+
+      def test_basics():
+          assert mean([2, 4]) == 3
+          assert median([1, 3, 2]) == 2
+          assert mode([1, 1, 2]) == 1

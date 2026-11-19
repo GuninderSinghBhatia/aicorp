@@ -1,0 +1,234 @@
+name: 26_mini_sql
+difficulty: hard
+prompt: |
+  Build a Python module `minisql.py` (standard library only) with
+  `query(rows: list[dict], sql: str) -> list[dict]`, a tiny SELECT over a list of dicts.
+  Grammar (keywords case-insensitive, any whitespace between tokens):
+    SELECT <* | col[, col ...]> [WHERE cond [AND cond ...]] [ORDER BY col [ASC|DESC]] [LIMIT n]
+  - cond is `col op literal` with op one of = != < <= > >=; a literal is an integer
+    (-3), a float (2.5) or a single-quoted string ('it''s' escapes a quote by doubling).
+    Columns are identifiers [A-Za-z_][A-Za-z0-9_]*.
+  - A row matches a cond only if it has the column AND the value compares to the literal
+    without a TypeError (numbers compare with numbers, str with str; bool values never
+    match a number literal; a None value never matches). All conds must match.
+  - ORDER BY sorts matching rows by the column (ASC by default) and is stable; rows
+    without the column, or whose value is None, go LAST in both directions.
+  - LIMIT n (n >= 0 integer) keeps the first n rows after sorting.
+  - SELECT * returns a copy of each row; SELECT cols returns dicts with exactly those keys
+    in that order (None for a missing column).
+  - The input rows are never modified. Anything that does not fit the grammar (unknown
+    operator, missing parts, trailing tokens, unterminated string) raises ValueError.
+  Include pytest tests in `test_minisql.py`.
+budget_usd: 2.0
+hidden_tests:
+  test_hidden_minisql.py: |
+    import pytest
+
+    from minisql import query
+
+    ROWS = [
+        {"name": "ann", "age": 31, "city": "Oslo"},
+        {"name": "bob", "age": 25, "city": "Rome"},
+        {"name": "cy", "age": 42},
+        {"name": "dee", "age": 25, "city": "Oslo"},
+        {"name": "eve", "city": "Rome", "age": None},
+        {"name": "o'neil", "age": 50, "city": "Rome", "vip": True},
+    ]
+
+
+    def names(rows):
+        return [r["name"] for r in rows]
+
+
+    def test_select_star_copies_rows():
+        out = query(ROWS, "SELECT *")
+        assert out == ROWS and out[0] is not ROWS[0]
+        out[0]["name"] = "changed"
+        assert ROWS[0]["name"] == "ann"
+
+
+    def test_select_columns_order_and_missing():
+        out = query(ROWS, "select city , name")
+        assert list(out[0]) == ["city", "name"]
+        assert out[2] == {"city": None, "name": "cy"}
+
+
+    def test_where_and():
+        assert names(query(ROWS, "SELECT * WHERE city = 'Oslo'")) == ["ann", "dee"]
+        assert names(query(ROWS, "SELECT * WHERE age >= 31 AND city != 'Oslo'")) == ["o'neil"]
+        assert names(query(ROWS, "SELECT name WHERE age < 30")) == ["bob", "dee"]
+        assert names(query(ROWS, "SELECT * WHERE name = 'o''neil'")) == ["o'neil"]
+        assert names(query(ROWS, "SELECT * WHERE age > 24.5")) == [
+            "ann", "bob", "cy", "dee", "o'neil"]
+
+
+    def test_type_mismatch_and_bool_never_match():
+        assert query(ROWS, "SELECT * WHERE name > 3") == []
+        assert query(ROWS, "SELECT * WHERE vip = 1") == []
+        assert names(query(ROWS, "SELECT * WHERE age != 25")) == ["ann", "cy", "o'neil"]
+
+
+    def test_order_by_stable_missing_last():
+        assert names(query(ROWS, "SELECT * ORDER BY age")) == [
+            "bob", "dee", "ann", "cy", "o'neil", "eve"]
+        assert names(query(ROWS, "SELECT * ORDER BY age DESC")) == [
+            "o'neil", "cy", "ann", "bob", "dee", "eve"]
+        assert names(query(ROWS, "SELECT * ORDER BY city desc")) == [
+            "bob", "eve", "o'neil", "ann", "dee", "cy"]
+
+
+    def test_limit_and_case_insensitive_keywords():
+        out = query(ROWS, "  select name   where age >= 25 order   by age asc limit 2 ")
+        assert out == [{"name": "bob"}, {"name": "dee"}]
+        assert query(ROWS, "SELECT * LIMIT 0") == []
+
+
+    @pytest.mark.parametrize("bad", [
+        "", "SELECT", "SELEC *", "SELECT * WHERE", "SELECT * WHERE age ~ 3",
+        "SELECT * WHERE age = ", "SELECT * WHERE name = 'abc", "SELECT * LIMIT -1",
+        "SELECT * LIMIT x", "SELECT * ORDER age", "SELECT * extra", "SELECT name,",
+        "SELECT * WHERE age = 3 OR age = 4",
+    ])
+    def test_syntax_errors(bad):
+        with pytest.raises(ValueError):
+            query(ROWS, bad)
+fake_script:
+  summary: minisql.py implements SELECT/WHERE/ORDER BY/LIMIT over dict rows; tests pass.
+  files:
+    minisql.py: |
+      """A tiny SELECT over a list of dicts."""
+
+      import operator
+      import re
+
+      _TOKEN = re.compile(r"""
+          \s*(?:
+            (?P<str>'(?:[^']|'')*')
+           |(?P<num>-?\d+(?:\.\d+)?)
+           |(?P<op><=|>=|!=|=|<|>)
+           |(?P<ident>[A-Za-z_][A-Za-z0-9_]*)
+           |(?P<punct>[,*])
+          )""", re.VERBOSE)
+      _OPS = {"=": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le,
+              ">": operator.gt, ">=": operator.ge}
+
+
+      def _tokenize(sql: str) -> list[tuple[str, object]]:
+          tokens = []
+          pos = 0
+          sql = sql.rstrip()
+          while pos < len(sql):
+              m = _TOKEN.match(sql, pos)
+              if not m or m.end() == pos:
+                  raise ValueError(f"cannot parse at {sql[pos:]!r}")
+              kind = m.lastgroup
+              raw = m.group(kind)
+              if kind == "str":
+                  tokens.append(("lit", raw[1:-1].replace("''", "'")))
+              elif kind == "num":
+                  tokens.append(("lit", float(raw) if "." in raw else int(raw)))
+              else:
+                  tokens.append((kind, raw))
+              pos = m.end()
+          return tokens
+
+
+      class _Parser:
+          def __init__(self, tokens):
+              self.t = tokens
+              self.i = 0
+
+          def peek_kw(self, word: str) -> bool:
+              return (self.i < len(self.t) and self.t[self.i][0] == "ident"
+                      and str(self.t[self.i][1]).upper() == word)
+
+          def kw(self, word: str) -> None:
+              if not self.peek_kw(word):
+                  raise ValueError(f"expected {word}")
+              self.i += 1
+
+          def take(self, kind: str):
+              if self.i >= len(self.t) or self.t[self.i][0] != kind:
+                  raise ValueError(f"expected {kind}")
+              self.i += 1
+              return self.t[self.i - 1][1]
+
+
+      def _parse(sql: str) -> dict:
+          p = _Parser(_tokenize(sql))
+          p.kw("SELECT")
+          cols = None
+          if p.i < len(p.t) and p.t[p.i] == ("punct", "*"):
+              p.i += 1
+          else:
+              cols = [p.take("ident")]
+              while p.i < len(p.t) and p.t[p.i] == ("punct", ","):
+                  p.i += 1
+                  cols.append(p.take("ident"))
+          conds = []
+          if p.peek_kw("WHERE"):
+              p.i += 1
+              while True:
+                  col = p.take("ident")
+                  op = p.take("op")
+                  conds.append((col, _OPS[op], p.take("lit")))
+                  if not p.peek_kw("AND"):
+                      break
+                  p.i += 1
+          order = None
+          if p.peek_kw("ORDER"):
+              p.i += 1
+              p.kw("BY")
+              col = p.take("ident")
+              desc = False
+              if p.peek_kw("DESC"):
+                  desc, p.i = True, p.i + 1
+              elif p.peek_kw("ASC"):
+                  p.i += 1
+              order = (col, desc)
+          limit = None
+          if p.peek_kw("LIMIT"):
+              p.i += 1
+              limit = p.take("lit")
+              if isinstance(limit, float) or limit < 0:
+                  raise ValueError("LIMIT needs a non-negative integer")
+          if p.i != len(p.t):
+              raise ValueError(f"unexpected tokens after position {p.i}")
+          return {"cols": cols, "conds": conds, "order": order, "limit": limit}
+
+
+      def _matches(row: dict, col: str, op, lit) -> bool:
+          if col not in row:
+              return False
+          value = row[col]
+          if value is None:
+              return False
+          if isinstance(value, bool) and not isinstance(lit, str):
+              return False
+          try:
+              return bool(op(value, lit))
+          except TypeError:
+              return False
+
+
+      def query(rows: list[dict], sql: str) -> list[dict]:
+          q = _parse(sql)
+          out = [r for r in rows if all(_matches(r, c, op, lit) for c, op, lit in q["conds"])]
+          if q["order"]:
+              col, desc = q["order"]
+              present = [r for r in out if r.get(col) is not None]
+              missing = [r for r in out if r.get(col) is None]
+              present.sort(key=lambda r: r[col], reverse=desc)
+              out = present + missing
+          if q["limit"] is not None:
+              out = out[:q["limit"]]
+          if q["cols"] is None:
+              return [dict(r) for r in out]
+          return [{c: r.get(c) for c in q["cols"]} for r in out]
+    test_minisql.py: |
+      from minisql import query
+
+
+      def test_where_order_limit():
+          rows = [{"a": 2}, {"a": 1}, {"a": 3}]
+          assert query(rows, "SELECT a WHERE a > 1 ORDER BY a DESC LIMIT 1") == [{"a": 3}]

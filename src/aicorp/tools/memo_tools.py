@@ -22,11 +22,21 @@ decision). Routing rules:
   normalised path. Anything else is denied.
 
 Every delivered memo goes through store.send_memo, which emits memo.sent.
+
+V5 (S4, idempotency): each delivery gets a deterministic id (memo_key: sender, turn,
+recipient, arguments). Repeating the same send_memo call in the same turn (e.g. a step
+replayed by `aicorp resume` after a crash) delivers nothing new and returns the original
+memo ids and thread; it does not count against the rate limit again.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import threading
+
 from pydantic import BaseModel, Field
+from ulid import ULID
 
 from aicorp.errors import ToolDenied
 from aicorp.models.memos import Memo, MemoKind
@@ -125,29 +135,98 @@ def _check_thread(ctx: ToolContext, me: AgentSpec, thread_id: str) -> None:
         raise ToolDenied(f"you are not part of thread {thread_id!r}")
 
 
+def memo_key(run_id: str, me: AgentSpec, target_id: str, args: SendMemoArgs,
+             occurrence: int = 0) -> str:
+    """V5 (S4, idempotency): deterministic memo id for the `occurrence`-th identical
+    delivery of this send_memo call in the sender's current turn. The turn is the
+    superstep stamped on the sender at the start of its turn (last_active_superstep),
+    which a step replayed after a crash keeps; outside the graph (superstep 0) it is the
+    turn's start time. ULID-shaped, so code and caches that treat ids as ULIDs still work."""
+    turn = (f"s{me.last_active_superstep}" if me.last_active_superstep > 0
+            else f"t{me.last_active_at.isoformat()}")
+    raw = json.dumps([run_id, me.id, turn, target_id, args.kind, args.subject, args.body,
+                      list(args.artifact_refs), args.requires_response,
+                      args.thread_id.strip(), occurrence], ensure_ascii=False)
+    return str(ULID.from_bytes(hashlib.sha256(raw.encode("utf-8")).digest()[:16]))
+
+
+# Memos of an EARLIER execution of a turn (before a crash) that the current execution has
+# already matched, per (sender id, turn start). In-process only: a replay is a new process
+# with a new turn start.
+_claimed: dict[tuple[str, str], set[str]] = {}
+_claimed_lock = threading.Lock()
+
+
+def _plan_deliveries(ctx: ToolContext, me: AgentSpec, recipients: list[AgentSpec],
+                     args: SendMemoArgs, existing: dict[str, Memo]
+                     ) -> tuple[list[tuple[AgentSpec, str, Memo | None]], set[str]]:
+    """Per recipient: (agent, memo id, None) for a new delivery, or (agent, id, memo) when
+    an earlier execution of this same turn already delivered it (a replayed step), so
+    nothing is sent again. Returns the plan and the replayed ids it claimed.
+
+    Identical sends within ONE execution stay distinct deliveries (occurrence 0, 1, ...):
+    only memos created before this execution's turn start count as replays, and each is
+    matched at most once."""
+    turn = (me.id, me.last_active_at.isoformat())
+    plan: list[tuple[AgentSpec, str, Memo | None]] = []
+    new_claims: set[str] = set()
+    with _claimed_lock:
+        if len(_claimed) > 10_000:
+            _claimed.clear()
+        claimed = _claimed.setdefault(turn, set())
+        for target in recipients:
+            n = 0
+            while True:
+                key = memo_key(ctx.run_id, me, target.id, args, n)
+                memo = existing.get(key)
+                if memo is None:
+                    plan.append((target, key, None))
+                    break
+                if memo.created_at < me.last_active_at and key not in claimed:
+                    claimed.add(key)
+                    new_claims.add(key)
+                    plan.append((target, key, memo))
+                    break
+                n += 1
+    return plan, new_claims
+
+
+def _release(me: AgentSpec, keys: set[str]) -> None:
+    with _claimed_lock:
+        _claimed.get((me.id, me.last_active_at.isoformat()), set()).difference_update(keys)
+
+
 def _send_memo(ctx: ToolContext, args: SendMemoArgs) -> str:
     store = ctx.services.store
     me = store.get_agent(ctx.agent.id)
     if len(args.body.split()) > MAX_BODY_WORDS:
         raise ToolDenied(TOO_LONG)
     recipients = _recipients(ctx, me, args.to)
-    limit = ctx.services.settings.max_memos_per_turn
-    sent = sum(1 for m in store.list_memos(ctx.run_id)
-               if m.from_id == me.id and m.created_at >= me.last_active_at)
-    if sent + len(recipients) > limit:
-        left = max(limit - sent, 0)
-        raise ToolDenied(f"memo limit reached ({limit} per turn, {left} left for "
-                         f"{len(recipients)} recipient(s)); finish your turn")
     thread_id = args.thread_id.strip()
     if thread_id:
         _check_thread(ctx, me, thread_id)
-    else:
-        thread_id = new_id()
     refs = _resolve_refs(ctx, args.artifact_refs)
+    memos = store.list_memos(ctx.run_id)
+    plan, claims = _plan_deliveries(ctx, me, recipients, args, {m.id: m for m in memos})
+    new = sum(1 for _, _, dup in plan if dup is None)
+    limit = ctx.services.settings.max_memos_per_turn
+    sent = sum(1 for m in memos
+               if m.from_id == me.id and m.created_at >= me.last_active_at)
+    if new and sent + new > limit:
+        _release(me, claims)
+        left = max(limit - sent, 0)
+        raise ToolDenied(f"memo limit reached ({limit} per turn, {left} left for "
+                         f"{len(recipients)} recipient(s)); finish your turn")
+    replayed = [dup for _, _, dup in plan if dup is not None]
+    if not thread_id:  # a replay keeps the thread its first delivery started
+        thread_id = replayed[0].thread_id if replayed else new_id()
     ids = []
-    for target in recipients:
+    for target, key, dup in plan:
+        if dup is not None:  # delivered before the crash: no second memo.sent
+            ids.append(dup.id)
+            continue
         memo = store.send_memo(Memo(
-            run_id=ctx.run_id, kind=args.kind, from_id=me.id, to_id=target.id,
+            id=key, run_id=ctx.run_id, kind=args.kind, from_id=me.id, to_id=target.id,
             subject=args.subject, body=args.body, artifact_refs=refs,
             requires_response=args.requires_response, thread_id=thread_id,
         ))

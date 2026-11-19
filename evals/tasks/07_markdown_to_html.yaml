@@ -1,4 +1,5 @@
 name: 07_markdown_to_html
+difficulty: medium
 prompt: |
   Build a Python module `md.py` (standard library only) with `to_html(text: str) -> str`
   converting this Markdown subset to HTML:

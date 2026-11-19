@@ -142,13 +142,16 @@ def request_problem(method: str, headers: dict[str, str], allowed: frozenset[str
 def create_app(settings: Settings, *, fake: bool = False, demo: str | None = None,
                controller: RunController | None = None,
                poll_interval_s: float = 0.25,
-               allowed_hosts: Iterable[str] | None = None) -> FastAPI:
+               allowed_hosts: Iterable[str] | None = None,
+               bind_host: str = "127.0.0.1") -> FastAPI:
     """controller=None builds the default api.runner.ThreadRunController(settings, fake=,
     demo=). poll_interval_s: how often the SSE stream polls the event log.
     allowed_hosts: host names the server answers to (default: 127.0.0.1, localhost, ::1;
     `aicorp serve --host X` adds X). See request_problem."""
     from aicorp.api import voice
     from aicorp.cli import offline_services
+    from aicorp.observability import api as obs_api
+    from aicorp.security.auth import RequestGuard
 
     if controller is None:
         from aicorp.api.runner import ThreadRunController
@@ -159,6 +162,7 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     store = getattr(ctl, "services", None)
     store = store.store if store is not None else offline_services(settings).store
 
+    guard = RequestGuard(settings, host=bind_host)
     allowed = frozenset(LOCAL_HOSTS | {h.strip("[]").lower() for h in (allowed_hosts or ())})
     app = FastAPI(title="AI Corporation", version="4")
 
@@ -167,7 +171,17 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         problem = request_problem(request.method, dict(request.headers), allowed)
         if problem is not None:
             return JSONResponse({"detail": problem[1]}, status_code=problem[0])
-        return await call_next(request)
+        # V5 (security/auth.py): bearer / cookie auth and rate limits.
+        client = request.client.host if request.client else ""
+        query = dict(request.query_params)
+        denied = guard.check(request.method, request.url.path, dict(request.headers), query,
+                             client)
+        if denied is not None:
+            return JSONResponse({"detail": denied[1]}, status_code=denied[0])
+        response = await call_next(request)
+        if (cookie := guard.login_cookie(query)) is not None:
+            response.headers.append("set-cookie", cookie)
+        return response
 
     app.state.controller = ctl
     app.state.store = store
@@ -273,7 +287,11 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         return ActionAccepted(run_id=run_id, action="kill")
 
     app.include_router(voice.router)
+    app.include_router(obs_api.router)  # V5 S3: metrics routes
     # Static UI last, so it never shadows an /api route.
+    if (UI_DIR / "dashboard").is_dir():  # V5 S3: observability dashboard
+        app.mount("/dashboard", StaticFiles(directory=str(UI_DIR / "dashboard"), html=True),
+                  name="dashboard")
     if UI_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
     return app

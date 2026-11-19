@@ -3,96 +3,130 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <title>AI Corporation office</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='14' height='14' rx='3' fill='%232f5fd0'/%3E%3Crect x='4' y='6' width='8' height='4' rx='1' fill='white'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='3' y='1' width='10' height='15' fill='%231d1b2f'/%3E%3Crect x='4' y='2' width='8' height='13' fill='%233c4266'/%3E%3Crect x='5' y='4' width='2' height='2' fill='%23ffd86b'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%23ffd86b'/%3E%3Crect x='5' y='8' width='2' height='2' fill='%23ffd86b'/%3E%3Crect x='9' y='8' width='2' height='2' fill='%2326283f'/%3E%3Crect x='7' y='12' width='2' height='3' fill='%23c08552'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/PixelifySans.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="bar">
-    <a class="brand" href="./" aria-label="All runs">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <span class="brand-name">AI Corporation</span>
+  <a class="skip" href="#main-area">Skip to the office</a>
+  <header class="toolbar">
+    <a class="brand" href="./" aria-label="AI Corporation: all runs">
+      <span class="brand-mark" id="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">AI Corp</span>
     </a>
-    <div class="bar-run" id="bar-run" hidden>
-      <p class="bar-goal" id="bar-goal"></p>
-      <span class="pill" id="bar-status"></span>
-      <span class="pill pill-replay" id="bar-replay" hidden>Replay</span>
+    <div class="tb-run" id="bar-run" hidden>
+      <p class="tb-goal" id="bar-goal"></p>
+      <span class="chip" id="bar-status"></span>
+      <span class="chip chip-replay" id="bar-replay" hidden>Replay</span>
       <span class="conn" id="bar-conn" hidden></span>
     </div>
-    <div class="bar-spend" id="bar-spend" hidden>
-      <span class="bar-spend-text" id="bar-spend-text"></span>
-      <span class="meter" aria-hidden="true"><span id="bar-spend-fill"></span></span>
+    <div class="tb-tools" id="bar-tools" hidden>
+      <span class="pxbtn sandbox" id="tb-sandbox" title="Docker or subprocess sandboxes running now"><span class="led" aria-hidden="true"></span><span id="tb-sandbox-text">Sandbox · 0</span></span>
+      <button class="pxbtn spend" id="bar-spend" type="button" title="Spend against the company cap: open the cost panel">
+        <span class="spend-text" id="bar-spend-text"></span>
+        <span class="meter" aria-hidden="true"><span id="bar-spend-fill"></span></span>
+      </button>
+      <button class="pxbtn action-items" id="tb-items" type="button" hidden>Action items · <span id="tb-items-n">0</span></button>
+      <button class="pxbtn" id="tb-org" type="button">Org chart</button>
+      <a class="pxbtn" id="tb-replay" href="#" hidden>Replay</a>
     </div>
-    <button class="kill" id="kill" type="button" hidden>Kill run</button>
+    <button class="kill" id="kill" type="button" hidden><span class="kill-icon" aria-hidden="true"></span><span id="kill-text">Kill run</span></button>
   </header>
 
-  <div class="kill-confirm" id="kill-confirm" role="alertdialog" aria-labelledby="kill-q" hidden>
-    <p id="kill-q"><strong>Stop every agent in this run now?</strong> Work in progress is kept, but the run ends as halted and cannot be resumed.</p>
-    <div class="row">
-      <button class="kill" id="kill-yes" type="button">Kill run</button>
-      <button class="ghost" id="kill-no" type="button">Keep running</button>
+  <div class="kill-confirm window" id="kill-confirm" role="alertdialog" aria-labelledby="kill-title" aria-describedby="kill-q" hidden>
+    <p class="window-title danger" id="kill-title">Kill switch</p>
+    <div class="window-body">
+      <p id="kill-q"><strong>Stop every agent in this run now?</strong> Work in progress is kept, but the run ends as halted and cannot be resumed.</p>
+      <div class="row">
+        <button class="kill" id="kill-yes" type="button">Kill run</button>
+        <button class="pxbtn" id="kill-no" type="button">Keep running</button>
+      </div>
     </div>
   </div>
 
   <main id="home" class="home" hidden>
-    <section class="new-run" aria-labelledby="new-run-h">
-      <h1 id="new-run-h">Give the company a goal</h1>
-      <p class="lede">The CEO proposes an org chart for you to approve, hires a team and works until the independent tester gives a verdict.</p>
-      <form id="new-run-form">
-        <label for="goal">Goal</label>
-        <textarea id="goal" name="goal" rows="3" required maxlength="4000" placeholder="Build a CLI todo app in Python with add, list, done"></textarea>
-        <div class="row">
-          <div class="field-budget">
-            <label for="budget">Budget cap (USD)</label>
-            <input id="budget" name="budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
-          </div>
-          <button class="primary" type="submit" id="start-btn">Start run</button>
+    <section class="new-run window" aria-labelledby="new-run-h">
+      <p class="window-title">New run</p>
+      <div class="window-body home-hero">
+        <div class="hero-art" id="hero-art" aria-hidden="true"></div>
+        <div class="hero-form">
+          <h1 id="new-run-h">Give the company a goal</h1>
+          <p class="lede">The CEO proposes an org chart for you to approve, hires a team and works until the independent tester gives a verdict.</p>
+          <form id="new-run-form">
+            <label for="goal">Goal</label>
+            <textarea id="goal" name="goal" rows="3" required maxlength="4000" placeholder="Build a CLI todo app in Python with add, list, done"></textarea>
+            <div class="row">
+              <div class="field-budget">
+                <label for="budget">Budget cap (USD)</label>
+                <input id="budget" name="budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
+              </div>
+              <button class="pxbtn primary" type="submit" id="start-btn">Start run</button>
+            </div>
+          </form>
         </div>
-      </form>
+      </div>
     </section>
-    <section class="runs" aria-labelledby="runs-h">
-      <h2 id="runs-h">Runs</h2>
+    <section class="runs window" aria-labelledby="runs-h">
+      <h2 class="window-title" id="runs-h">Runs</h2>
       <ul class="run-list" id="run-list"><li class="empty">Loading runs…</li></ul>
     </section>
   </main>
 
   <main id="office" class="office" hidden>
-    <section class="floor-wrap" aria-label="Office floor">
-      <div class="banner" id="banner" hidden></div>
-      <div class="floor" id="floor"></div>
-    </section>
-    <aside class="side">
-      <section class="panel verdict" id="verdict" hidden aria-label="Verdict"></section>
-      <nav class="tabs" role="tablist" aria-label="Panels">
-        <button role="tab" id="tab-meeting" aria-controls="panel-meeting" aria-selected="true">Meeting</button>
-        <button role="tab" id="tab-org" aria-controls="panel-org" aria-selected="false">Org chart</button>
-        <button role="tab" id="tab-costs" aria-controls="panel-costs" aria-selected="false">Costs</button>
-        <button role="tab" id="tab-memos" aria-controls="panel-memos" aria-selected="false">Memos</button>
-      </nav>
-      <section class="panel" id="panel-meeting" role="tabpanel" aria-labelledby="tab-meeting">
-        <div id="meeting-body"></div>
-        <form class="say" id="say-form" hidden>
-          <label for="say-text">Your turn in the meeting</label>
-          <textarea id="say-text" rows="2" maxlength="2000" placeholder="Say something to the team, or skip this round"></textarea>
-          <div class="row wrap">
-            <button class="primary" type="submit" id="say-btn">Say it</button>
-            <button class="ghost" type="button" id="skip-btn">Skip round</button>
-            <button class="ptt" type="button" id="ptt-btn" hidden aria-pressed="false">Hold to talk</button>
-          </div>
-          <label class="check"><input type="checkbox" id="skip-later"> Also skip my seat in later meetings</label>
-          <p class="hint" id="voice-hint"></p>
-        </form>
-        <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
+    <aside class="left" aria-label="Team and activity">
+      <section class="team window" aria-labelledby="team-h">
+        <h2 class="window-title" id="team-h">Team</h2>
+        <ol class="team-list" id="team-list"></ol>
       </section>
-      <section class="panel" id="panel-org" role="tabpanel" aria-labelledby="tab-org" hidden></section>
-      <section class="panel" id="panel-costs" role="tabpanel" aria-labelledby="tab-costs" hidden></section>
-      <section class="panel" id="panel-memos" role="tabpanel" aria-labelledby="tab-memos" hidden></section>
+      <section class="activity" aria-labelledby="feed-h">
+        <h2 class="activity-title" id="feed-h"><span class="dot" aria-hidden="true"></span>Activity</h2>
+        <ol class="feed" id="feed" aria-live="off"></ol>
+      </section>
+    </aside>
+
+    <section class="stage-wrap" id="main-area" aria-label="Office floor" tabindex="-1">
+      <div class="banner" id="banner" hidden></div>
+      <div class="stage" id="stage">
+        <div class="wall" id="wall"></div>
+        <div class="floor" id="floor"></div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="verdict window" id="verdict" hidden aria-label="Verdict"></section>
+      <div class="window panels">
+        <div class="tabs" role="tablist" aria-label="Panels">
+          <button role="tab" id="tab-meeting" aria-controls="panel-meeting" aria-selected="true">Meeting</button>
+          <button role="tab" id="tab-org" aria-controls="panel-org" aria-selected="false" tabindex="-1">Org</button>
+          <button role="tab" id="tab-costs" aria-controls="panel-costs" aria-selected="false" tabindex="-1">Costs</button>
+          <button role="tab" id="tab-memos" aria-controls="panel-memos" aria-selected="false" tabindex="-1">Memos</button>
+        </div>
+        <section class="panel" id="panel-meeting" role="tabpanel" aria-labelledby="tab-meeting">
+          <div id="meeting-body"></div>
+          <form class="say" id="say-form" hidden>
+            <label for="say-text">Your turn in the meeting</label>
+            <textarea id="say-text" rows="2" maxlength="2000" placeholder="Say something to the team, or skip this round"></textarea>
+            <div class="row wrap">
+              <button class="pxbtn primary" type="submit" id="say-btn">Say it</button>
+              <button class="pxbtn" type="button" id="skip-btn">Skip round</button>
+              <button class="pxbtn ptt" type="button" id="ptt-btn" hidden aria-pressed="false">Hold to talk</button>
+            </div>
+            <label class="check"><input type="checkbox" id="skip-later"> Also skip my seat in later meetings</label>
+            <p class="hint" id="voice-hint"></p>
+          </form>
+          <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
+        </section>
+        <section class="panel" id="panel-org" role="tabpanel" aria-labelledby="tab-org" hidden></section>
+        <section class="panel" id="panel-costs" role="tabpanel" aria-labelledby="tab-costs" hidden></section>
+        <section class="panel" id="panel-memos" role="tabpanel" aria-labelledby="tab-memos" hidden></section>
+      </div>
     </aside>
   </main>
 
   <div class="replay" id="replay" hidden>
-    <button class="ghost play" id="replay-play" type="button" aria-label="Play">Play</button>
+    <button class="pxbtn play" id="replay-play" type="button" aria-label="Play">Play</button>
     <input type="range" id="replay-range" min="0" max="0" value="0" aria-label="Replay position">
     <select id="replay-speed" aria-label="Replay speed">
       <option value="4">Slow</option>
@@ -103,15 +137,17 @@
   </div>
 
   <div class="scrim" id="approval" hidden>
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="approval-h">
-      <h2 id="approval-h">The CEO proposes this org</h2>
-      <div id="approval-body"></div>
-      <label for="approval-note">Note to the CEO (optional)</label>
-      <textarea id="approval-note" rows="2" maxlength="2000"></textarea>
-      <div class="row wrap">
-        <button class="primary" type="button" id="approve-btn">Approve and hire</button>
-        <button class="ghost danger" type="button" id="reject-btn">Reject</button>
-        <button class="ghost" type="button" id="approval-later">Review later</button>
+    <div class="dialog window" role="dialog" aria-modal="true" aria-labelledby="approval-h">
+      <h2 class="window-title" id="approval-h">The CEO proposes this org</h2>
+      <div class="window-body">
+        <div id="approval-body"></div>
+        <label for="approval-note">Note to the CEO (optional)</label>
+        <textarea id="approval-note" rows="2" maxlength="2000"></textarea>
+        <div class="row wrap">
+          <button class="pxbtn primary" type="button" id="approve-btn">Approve and hire</button>
+          <button class="pxbtn danger" type="button" id="reject-btn">Reject</button>
+          <button class="pxbtn" type="button" id="approval-later">Review later</button>
+        </div>
       </div>
     </div>
   </div>
