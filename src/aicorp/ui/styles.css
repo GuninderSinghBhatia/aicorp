@@ -122,6 +122,7 @@ textarea, input { caret-color: var(--owner); }
 .pxbtn:disabled { cursor: not-allowed; color: var(--ink-soft); background: var(--paper-2); box-shadow: none; }
 .pxbtn.primary { background: var(--owner); color: #ffffff; }
 .pxbtn.primary:hover:not(:disabled) { background: var(--owner-dark); }
+.pxbtn.primary:disabled { background: var(--paper-2); color: var(--ink-soft); }
 .pxbtn.danger { color: var(--kill-dark); }
 .pxbtn.small { min-height: 30px; font-size: 13px; padding: 4px 8px; }
 .linkish { background: none; border: 0; padding: 0 2px; color: var(--owner-dark); text-decoration: underline; font-weight: 700; cursor: pointer; }
@@ -230,7 +231,10 @@ textarea { resize: vertical; }
 .rail {
   grid-area: rail; position: sticky; top: 78px; display: grid; gap: 8px; align-content: start;
   background: var(--paper); border: var(--line); box-shadow: var(--shadow); padding: 8px 6px;
+  /* never taller than the window (the office must fit without scrolling the page) */
+  max-height: calc(100dvh - 92px); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin;
 }
+body.replaying .rail { max-height: calc(100dvh - 92px - 84px); }
 .rail-btn {
   position: relative; display: grid; justify-items: center; gap: 2px; width: 100%;
   background: none; border: 2px solid transparent; border-radius: 0; color: var(--ink-soft);
@@ -284,6 +288,21 @@ textarea { resize: vertical; }
 
 /* ------------------------------------------------------------ the stage */
 .stage { border: var(--line); box-shadow: var(--shadow); background: var(--ink); }
+/* the living office: a pixel canvas scaled by whole numbers (see ui/iso/scene.js) */
+.iso {
+  /* height is set by app.js (sizeIso) to exactly the room left on screen: no page scroll */
+  display: block; width: 100%; height: calc(100dvh - 120px); min-height: 280px;
+  image-rendering: pixelated; image-rendering: crisp-edges; background: var(--ground);
+  cursor: grab; touch-action: none;
+}
+.iso[hidden] { display: none; }
+.iso-ctl { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 2; }
+.iso-ctl[hidden] { display: none; }
+.stage[data-view="iso"] > .wall, .stage[data-view="iso"] > .floor { display: none; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 .wall {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px;
   padding: 12px 14px 10px;
@@ -505,6 +524,15 @@ kbd { font-family: var(--font-pixel); font-size: 12px; line-height: 1; padding: 
 .tabs [role="tab"]:focus-visible { outline-offset: -4px; }
 .panel { padding: 12px; overflow: auto; min-height: 0; }
 
+/* New run from inside the office: the rail's first button, set apart from the run's own panels */
+.rail-new { color: var(--owner-dark); border-bottom: 2px dashed var(--paper-3); padding-bottom: 8px; }
+.panel-newrun > .hint { margin-bottom: 12px; }
+.panel-newrun form { display: grid; gap: 4px; }
+.panel-newrun label { margin-top: 8px; }
+.panel-newrun label:first-child { margin-top: 0; }
+.nr-count { text-align: right; margin: 0; }
+.nr-actions { margin-top: 14px; align-items: center; gap: 12px; }
+
 .verdict { overflow: hidden; }
 .verdict[data-passed="true"] .window-title { background: var(--working); color: #ffffff; }
 .verdict[data-passed="false"] .window-title { background: var(--kill); color: #ffffff; }
@@ -654,6 +682,26 @@ body.replaying .toast { bottom: 96px; }
 .forecast-bar span { display: block; height: 100%; background: var(--working); }
 .forecast details { margin-top: 6px; }
 .forecast summary { cursor: pointer; font-weight: 600; }
+
+/* ---- Claude account on the home screen ---- */
+.account-body { display: grid; gap: 14px; }
+.account-body h3 { margin: 0 0 6px; }
+.acct-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 700; }
+.acct-status .chip[data-state="connected"] { background: var(--working-soft); color: var(--working-ink); border-color: var(--working-ink); }
+.acct-status .chip[data-state="missing"] { background: var(--blocked-soft); color: var(--blocked-ink); border-color: var(--blocked-ink); }
+.acct-status .chip[data-state="fake"] { background: var(--idle-soft); color: var(--idle-ink); border-color: var(--idle-ink); }
+.acct-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.acct-connect, .acct-actions { border: var(--line); background: var(--paper-2); padding: 10px 12px; display: grid; gap: 8px; align-content: start; }
+.acct-connect input[type="password"] { width: 100%; background: #ffffff; border: var(--line); border-radius: 0; padding: 8px 10px; box-shadow: inset 2px 2px 0 var(--paper-3); font-family: ui-monospace, monospace; }
+.acct-connect .row, .acct-actions .row, .acct-models .row { margin-top: 6px; gap: 10px; align-items: center; }
+.acct-alt summary { cursor: pointer; font-weight: 700; font-size: 13px; }
+.acct-alt p { margin: 6px 0 0; font-size: 13px; }
+.acct-test-ok { color: var(--working-ink); font-weight: 700; }
+.acct-test-bad { color: var(--kill-dark); font-weight: 700; }
+.acct-models select { min-width: 0; }
+.acct-models td { vertical-align: middle; }
+.notice { background: var(--blocked-soft); color: var(--blocked-ink); border: 2px solid var(--blocked-ink); padding: 8px 10px; font-weight: 700; margin: 0 0 12px; }
+.notice a { color: inherit; }
 
 /* ---- V6: company library on the home screen ---- */
 .library-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }

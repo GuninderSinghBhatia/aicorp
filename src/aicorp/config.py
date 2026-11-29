@@ -27,15 +27,25 @@ class ModelPrice(BaseModel):
     output_per_mtok: float
 
 
-# Builder's call: placeholder prices. Override with AICORP_PRICES (JSON object
-# {"provider:model": {"input_per_mtok": x, "output_per_mtok": y}}). Unknown models use
-# DEFAULT_PRICE, which is deliberately expensive so an unpriced model can never run free.
+# Claude API list prices per million tokens (first-party, 2026-11). Haiku 5.5 is the
+# rate card for prompts up to 100K tokens ($0.50 / $2.50 above). Override with
+# AICORP_PRICES (JSON object {"provider:model": {"input_per_mtok": x,
+# "output_per_mtok": y}}). Unknown models use DEFAULT_PRICE, which is deliberately
+# expensive so an unpriced model can never run free.
 DEFAULT_PRICES: dict[str, ModelPrice] = {
     FAKE_MODEL: ModelPrice(input_per_mtok=1.0, output_per_mtok=2.0),
-    "anthropic:claude-opus-5-5": ModelPrice(input_per_mtok=5.0, output_per_mtok=25.0),
-    "anthropic:claude-sonnet-5-5": ModelPrice(input_per_mtok=3.0, output_per_mtok=15.0),
-    "anthropic:claude-haiku-5-5": ModelPrice(input_per_mtok=1.0, output_per_mtok=5.0),
+    "anthropic:claude-opus-5-5": ModelPrice(input_per_mtok=4.0, output_per_mtok=20.0),
+    "anthropic:claude-sonnet-5-5": ModelPrice(input_per_mtok=2.0, output_per_mtok=10.0),
+    "anthropic:claude-haiku-5-5": ModelPrice(input_per_mtok=0.10, output_per_mtok=0.50),
+    # Targets of Anthropic's server-side fallback (a refused Opus 5.5 request).
+    "anthropic:claude-opus-5": ModelPrice(input_per_mtok=5.0, output_per_mtok=25.0),
+    "anthropic:claude-opus-4-8": ModelPrice(input_per_mtok=5.0, output_per_mtok=25.0),
+    "anthropic:claude-sonnet-5": ModelPrice(input_per_mtok=2.0, output_per_mtok=10.0),
 }
+# Claude models the owner can pick per role in the account panel.
+CLAUDE_MODELS = ("anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5",
+                 "anthropic:claude-haiku-5-5")
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_PRICE = ModelPrice(input_per_mtok=15.0, output_per_mtok=75.0)
 
 
@@ -48,11 +58,20 @@ class Settings(BaseModel):
     # Role -> model id ("provider:model"). Roles not listed use role_models["default"].
     role_models: dict[str, str] = Field(
         default_factory=lambda: {
-            "ceo": "anthropic:claude-sonnet-5-5",
-            "tester": "anthropic:claude-sonnet-5-5",
+            "ceo": "anthropic:claude-opus-5-5",
+            "tester": "anthropic:claude-opus-5-5",
             "default": "anthropic:claude-haiku-5-5",
         }
     )
+    # Claude models: adaptive thinking at this effort per role (role, else "default").
+    # Low keeps the cheap seats fast and inside max_tokens_per_call; the CEO and the
+    # tester think more.
+    role_effort: dict[str, str] = Field(
+        default_factory=lambda: {"ceo": "medium", "tester": "medium", "default": "low"}
+    )
+    # Claude models that support it get Anthropic's server-side fallback: a refused request
+    # is answered by another model in the same round trip (billed at that model's rate).
+    anthropic_server_fallback: bool = True
     prices: dict[str, ModelPrice] = Field(default_factory=lambda: dict(DEFAULT_PRICES))
 
     shell_timeout_s: int = 60
@@ -184,6 +203,9 @@ class Settings(BaseModel):
         # the explicit AICORP_MODEL_* env vars that follow.
         routed = _load_routed_models(s)
         s.role_models.update(routed)
+        # The owner's choices from the Claude account panel (<home>/models.json) sit above
+        # routing and below the env vars.
+        apply_model_choices(s, load_model_choices(home))
         if strong := os.environ.get("AICORP_MODEL_STRONG"):
             s.role_models["ceo"] = strong
             s.role_models["tester"] = strong
@@ -224,6 +246,42 @@ class Settings(BaseModel):
     def ensure_dirs(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
         self.workspaces_dir.mkdir(parents=True, exist_ok=True)
+
+
+MODEL_CHOICES_FILE = "models.json"
+
+
+def load_model_choices(home: Path) -> dict[str, dict[str, str]]:
+    """{"role_models": {role: model}, "role_effort": {role: level}} from
+    <home>/models.json; {} when missing or unreadable (never stops the CLI)."""
+    try:
+        data = json.loads((Path(home) / MODEL_CHOICES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for field in ("role_models", "role_effort"):
+        table = data.get(field)
+        if isinstance(table, dict):
+            out[field] = {str(k): str(v) for k, v in table.items() if k and v}
+    return out
+
+
+def apply_model_choices(settings: Settings, choices: dict[str, dict[str, str]]) -> None:
+    for role, model in (choices.get("role_models") or {}).items():
+        settings.role_models[role] = model
+    for role, level in (choices.get("role_effort") or {}).items():
+        if level in EFFORT_LEVELS:
+            settings.role_effort[role] = level
+
+
+def save_model_choices(home: Path, choices: dict[str, dict[str, str]]) -> None:
+    path = Path(home) / MODEL_CHOICES_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(choices, indent=2, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _load_routed_models(settings: Settings) -> dict[str, str]:

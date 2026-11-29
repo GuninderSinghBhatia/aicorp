@@ -64,11 +64,14 @@ uv run aicorp run "create a content studio plan: 3 short-video scripts and posti
 uv run aicorp serve --fake
 uv run aicorp replay <run_id> [--at SEQ] [--json] [--step]   # no LLM calls
 
-# Real models: any LangChain provider, "provider:model" strings
-export ANTHROPIC_API_KEY=...            # or your provider's key
-export AICORP_MODEL_STRONG=anthropic:claude-sonnet-5-5   # CEO and tester
-export AICORP_MODEL_CHEAP=anthropic:claude-haiku-5-5     # everyone else
+# Real Claude models: connect your Claude Console account once (billed per token to it;
+# a Claude Pro/Max subscription cannot be used by apps like this one, only API keys)
+uv run aicorp serve                     # then use the "Claude account" panel on the home screen
+uv run aicorp account set-key           # or from the terminal (hidden prompt), then:
+uv run aicorp account test              # one tiny Haiku 5.5 call: latency and cost
 uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget 2
+# Defaults: Opus 5.5 for the CEO and tester, Haiku 5.5 for everyone else (change them in the
+# panel, or with AICORP_MODEL_STRONG / AICORP_MODEL_CHEAP; any LangChain "provider:model" works)
 ```
 
 | Command | What it does |
@@ -76,6 +79,7 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget
 | `aicorp run "<goal>" [--budget USD] [--yes] [--fake]` | Start a run, show the proposed org chart, approve, build, test, print a cost report |
 | `aicorp approve <run_id> [--reject]` | Approve or reject a proposed org chart (resumes from the checkpoint) |
 | `aicorp kill <run_id>` | Stop a live run, from any terminal |
+| `aicorp account [status\|set-key\|clear-key\|test]` | Connect your Claude Console account: show what is connected, save a key (OS keyring), forget it, or make one tiny test call |
 | `aicorp say <run_id> "<words>" \| --skip [--skip-meetings]` | Speak (or skip) in the meeting a run is waiting on |
 | `aicorp serve [--fake] [--demo todo\|shortener\|content] [--port 8765]` | Pixel-art office UI and API: live office, org chart, costs, approvals, meetings with push-to-talk voice, kill button, replay; metrics dashboard at `/dashboard/`. Off-loopback binds need `AICORP_API_TOKEN` (open `/?token=<t>` once) |
 | `aicorp replay <run_id> [--at SEQ] [--json] [--step]` | The company as it was at any event, rebuilt from the log with no LLM call |

@@ -167,6 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
     ti.add_argument("path")
     ti.add_argument("--name", default=None)
     ti.add_argument("--force", action="store_true")
+    ac = sub.add_parser("account", help="connect your Claude Console account (API key)")
+    ac.add_argument("action", nargs="?", default="status",
+                    choices=["status", "set-key", "clear-key", "test"])
     return p
 
 
@@ -186,6 +189,46 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         _remove_handlers(log_handlers)
         logging.getLogger().setLevel(root_level)
+
+
+def _cmd_account(args: argparse.Namespace, settings: Settings) -> int:
+    """status | set-key (read from a hidden prompt or stdin, never argv: argv lands in
+    shell history) | clear-key | test (one tiny Claude Haiku 5.5 call)."""
+    import getpass
+
+    from aicorp import account, credentials
+
+    if args.action == "set-key":
+        key = (getpass.getpass("Claude Console API key (hidden): ") if sys.stdin.isatty()
+               else sys.stdin.readline())
+        try:
+            where = credentials.save_key(settings.home, key)
+        except credentials.CredentialError as exc:
+            print(f"Not saved: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        print(f"Saved ({'OS keyring' if where == 'keyring' else 'owner-only file'}).")
+    elif args.action == "clear-key":
+        print("Removed the saved key." if credentials.clear_key(settings.home)
+              else "No saved key to remove.")
+    elif args.action == "test":
+        res = account.test_connection(settings)
+        if not res["ok"]:
+            print(f"Connection failed: {res['reason']}", file=sys.stderr)
+            return EXIT_FAILED
+        print(f"Connected: {res['model']} answered in {res['latency_ms']} ms, "
+              f"{res['tokens_in']}+{res['tokens_out']} tokens, ${res['cost_usd']:.6f}.")
+        return EXIT_OK
+    info = account.describe(settings)
+    labels = {"env": "ANTHROPIC_API_KEY environment variable", "keyring": "OS keyring",
+              "file": "owner-only file", "profile": "`ant auth login` profile",
+              "none": "not connected"}
+    print(f"Claude account: {labels[info['method']]}"
+          + (f" ({info['hint']})" if info["hint"] else ""))
+    for role, model in info["role_models"].items():
+        print(f"  {role:8} {model}  effort {info['role_effort'].get(role, '')}")
+    if not info["connected"]:
+        print("Connect with: aicorp account set-key   (or `ant auth login`)")
+    return EXIT_OK
 
 
 def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
@@ -213,6 +256,7 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "handbook": _cmd_v6,
         "template-export": _cmd_v6,
         "template-import": _cmd_v6,
+        "account": _cmd_account,
     }
     try:
         return handlers[args.command](args, settings)
@@ -337,6 +381,13 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     if args.budget is not None and not (0 < args.budget <= MAX_BUDGET_USD):
         # Also rejects inf / nan, which would switch the company cap off.
         _err(f"--budget must be a positive number of US dollars, at most {MAX_BUDGET_USD:g}")
+        return EXIT_USAGE
+    from aicorp import account, credentials
+
+    try:
+        account.require_connected(settings, fake=args.fake)
+    except credentials.CredentialError as exc:
+        _err(str(exc))
         return EXIT_USAGE
     company = Company(_services(settings, fake=args.fake, skip_planning=False,
                                 demo=args.demo))

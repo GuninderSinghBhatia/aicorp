@@ -6,9 +6,9 @@
 //   k outline ink   h hair   s skin   S skin shade   e eye   t shirt   T shirt shade
 //   C cap (shirt shade)   . transparent
 
-const SKIN = ["#f4d0a8", "#dba375", "#a86a40", "#6f4229"];
-const SKIN_SHADE = ["#d9ab80", "#b9814f", "#87512d", "#52301c"];
-const HAIR = ["#2b1d1a", "#5c3421", "#c08a2c", "#9c3a2b", "#cfcbd8", "#3b3f78"];
+export const SKIN = ["#f4d0a8", "#dba375", "#a86a40", "#6f4229"];
+export const SKIN_SHADE = ["#d9ab80", "#b9814f", "#87512d", "#52301c"];
+export const HAIR = ["#2b1d1a", "#5c3421", "#c08a2c", "#9c3a2b", "#cfcbd8", "#3b3f78"];
 const STYLES = ["short", "long", "bun", "cap"];
 
 /** Shirt + rug colours per team. Leadership is fixed; other teams take a slot by name. */

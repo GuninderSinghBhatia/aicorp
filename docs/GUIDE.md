@@ -51,9 +51,19 @@ uv run aicorp serve --fake --demo shortener      # http://127.0.0.1:8765
 
 - **Home:** start a run, pick a template, browse the **company library** (templates and
   the handbook of lessons from past runs), and see recent runs.
-- **Office floor:** a desk per agent with a live status, the kanban wall, the memo board,
-  the meeting room with your seat, the tester and HR in their independent room, and the
-  sandbox rack.
+- **The living office:** a pixel-art office, seen straight on from a little above and filling the screen, where the company moves. New hires
+  walk in through the door and find a desk; working agents type (their screen glows green);
+  a memo sends the sender over to the recipient's desk; meetings gather everyone at the
+  table with speech bubbles; idle agents drift to the break room; the tester walks out to
+  collect the work and shows a green check or a red cross with the verdict; retired agents
+  walk out; the kill switch turns the lights red and everyone freezes. A status icon over
+  each head (typing, warning, meeting, zZ) says the same thing without the animation.
+  Click someone to select them, click the memo board, the meeting room, the task board or
+  your own seat to open that panel. Drag to pan, scroll or use + / − to zoom, double-click
+  someone to follow them, **Fit** to see everything. **2D view** in the toolbar brings back
+  the flat floor (your choice is remembered); the page also falls back to it if the canvas
+  cannot start. With "reduce motion" set in your system, people appear where they are going
+  instead of walking.
 - **Approval dialog:** seats, spec, criteria, test command and the cost forecast.
 - **Kill run:** stops every agent within one LLM call.
 - **Replay:** scrub through any finished run.
@@ -63,13 +73,18 @@ To serve beyond localhost, set `AICORP_API_TOKEN` and open `/?token=<token>` onc
 
 ## 4. Real models
 
+Connect your Claude Console account (an API key; a Claude Pro/Max subscription cannot be
+used by apps like this one) in the **Claude account** panel on the home screen, or:
+
 ```bash
-export ANTHROPIC_API_KEY=...
-export AICORP_MODEL_STRONG=anthropic:claude-sonnet-5-5   # CEO and tester
-export AICORP_MODEL_CHEAP=anthropic:claude-haiku-5-5     # everyone else
-export AICORP_MODEL_FALLBACK=anthropic:claude-haiku-5-5  # if the primary model is down
+uv run aicorp account set-key          # hidden prompt; stored in the OS keyring
+uv run aicorp account test             # one tiny Claude Haiku 5.5 call: latency and cost
 uv run aicorp run "Build a URL shortener API with tests" --budget 2
 ```
+
+Defaults: Claude Opus 5.5 for the CEO and tester, Claude Haiku 5.5 for everyone else; change
+them per seat in the panel or with `AICORP_MODEL_STRONG` / `AICORP_MODEL_CHEAP`
+(`ANTHROPIC_API_KEY` in the environment also works and wins over a saved key).
 
 The budget is a hard cap. Every call reserves its worst case first, HR freezes hiring at
 80% of the cap, and the run stops at 100%.

@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Connect your Claude account** (docs/claude-connect-plan.md, Path A). A Claude account panel on the home screen: paste a Claude Console API key (stored in the OS keyring, never in the database, logs, events, prompts or sandboxes; only `sk-ant-…last4` is shown), or sign in with Anthropic's CLI (`ant auth login`), which is detected but never read. "Test connection" makes one tiny Claude Haiku 5.5 call and shows its latency and cost. Models and thinking effort per seat (CEO, tester, everyone else) are saved to `<home>/models.json`. CLI: `aicorp account [status|set-key|clear-key|test]`; `set-key` reads a hidden prompt, never argv. Precedence: `ANTHROPIC_API_KEY` > saved key > `ant` profile.
+- Claude models run through `langchain-anthropic` with the official `anthropic` SDK client: adaptive thinking with an effort level per role (CEO and tester medium, everyone else low), no sampling parameters, and Anthropic's server-side fallback (`fallbacks: "default"`) on Opus 5.5. A reply served by a fallback model is billed at that model's price and emits `llm.fallback`; the reservation prices the possible fallback models in. A refusal (`stop_reason: "refusal"`) raises `ModelRefused`, which the configured fallback model (`AICORP_MODEL_FALLBACK`) can then answer.
+- Starting a real run (UI, `aicorp run`) without a Claude credential is refused up front with instructions, instead of failing at the first agent turn. `--fake` runs never need one.
+- **The living office** (docs/superpowers/specs/2026-11-29-living-office-design.md): the office floor is now a pixel-art canvas (a straight-on grid seen from a little above, filling the screen) where agents walk around because of what the run does: hires walk in, workers type, memo senders walk to the recipient, meetings gather at the table with speech bubbles, idle agents go to the break room, the tester collects the work and shows the verdict, retirees walk out, and the kill switch freezes everyone under a red light. Positions come from the event log, so a reload or a replay jump puts everyone in place without replaying walks; replay plays walks at the replay speed. Click agents, the memo board, the meeting room, the task board or your seat; drag to pan, zoom, follow someone. Art is drawn in code (no image files, no new dependency, `ui/iso/`). The loop sleeps when nothing moves and when the tab is hidden; reduced motion skips walking. A **2D view** toggle keeps the flat floor, and the page falls back to it if the canvas cannot start.
+- UI files are served with `Cache-Control: no-cache` (revalidated each load), so an upgrade never mixes a cached old page with new scripts.
+- Office UI: a **New run** button at the top of the side menu (shortcut `N`) opens a panel with goal, template and budget, so you can hand the company a new project without leaving the office. Ctrl+Enter starts it and the page jumps to the new run.
+
+### Changed
+- Default models: Claude Opus 5.5 for the CEO and the tester (was Sonnet 5.5), Claude Haiku 5.5 for everyone else.
+- The price table holds Claude list prices (it held placeholders): Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50 per million tokens; Opus 5, Opus 4.8 and Sonnet 5 were added.
+- Meetings, HR reports and the handbook read only the text blocks of a reply, so thinking blocks never leak into what they say.
+
+### Not verified
+- No call reached the real Claude API: every request shape (headers, thinking, effort, fallbacks, replayed thinking and fallback blocks, refusals) is tested against a mock transport. The `ant auth login` path is untested end to end (the CLI is not installed on the dev machine).
+
 ## [0.7.0] V7 sandboxes, GitHub repos, calmer office (2026-11-19)
 
 ### Added

@@ -198,7 +198,7 @@ from aicorp.models.meeting import MEETING_TRIGGERS
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, AgentSpec
 from aicorp.redact import redact
-from aicorp.runtime.llm import governed_call
+from aicorp.runtime.llm import content_text, governed_call
 
 AGENDAS: dict[str, str] = {
     "after_planning": "Kickoff: confirm plan, risks, who does what",
@@ -259,8 +259,7 @@ def _transcript_text(services: Services, run_id: str, meeting_id: str) -> str:
 
 
 def _clean(content: Any, limit: int = _SPEECH_LIMIT) -> str:
-    text = content if isinstance(content, str) else str(content or "")
-    text = redact(text.strip())
+    text = redact(content_text(content).strip())
     return text if len(text) <= limit else text[:limit] + "..."
 
 

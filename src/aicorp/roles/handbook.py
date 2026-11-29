@@ -76,7 +76,9 @@ def _clean(text: Any, limit: int) -> str:
 def parse_lessons(content: Any) -> list[str]:
     """Lessons from the HR reply: a JSON object {"lessons": [...]} or a JSON list of
     strings, else bullet lines ("- ..."). Anything else yields no lessons."""
-    raw = content if isinstance(content, str) else str(content or "")
+    from aicorp.runtime.llm import content_text
+
+    raw = content_text(content)
     items: list[Any] = []
     for start, end in (("{", "}"), ("[", "]")):
         i, j = raw.find(start), raw.rfind(end)

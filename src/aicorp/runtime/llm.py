@@ -87,6 +87,8 @@ def _governed_call(
     fallback = getattr(services.settings, "fallback_model", None)
     if fallback and fallback != agent.model:
         models.append(fallback)
+    # Anthropic's server-side fallback may answer with another model (billed at its rate).
+    models += server_fallback_models(services.settings, agent.model)
     worst = max(services.ledger.cost_of(m, estimate) for m in models)
     reservation = _reserve(services, agent, worst)
     try:
@@ -181,8 +183,64 @@ def _preview(content: Any, limit: int = 500) -> str:
     """Truncated, redacted text for the llm.call event (secrets never reach the log)."""
     from aicorp.redact import redact  # local import: leaves the frozen import block as-is
 
-    text = redact(content if isinstance(content, str) else str(content))
+    text = redact(content_text(content))
     return text if len(text) <= limit else text[:limit] + "..."
+
+
+def content_text(content: Any) -> str:
+    """The plain text of a message's content. Claude models with thinking on reply with a
+    list of blocks (thinking, text, tool_use, fallback): only the text blocks are words
+    meant for a reader; thinking blocks are kept in the message (it is replayed unchanged)
+    but never shown or parsed."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return "" if content is None else str(content)
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            parts.append(str(block.get("text") or ""))
+    return "".join(parts)
+
+
+# Claude models that accept Anthropic's server-side `fallbacks: "default"` (a refused
+# request is retried on another model in the same round trip). Haiku 5.5 has none.
+SERVER_FALLBACK_MODELS = frozenset({
+    "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1",
+    "claude-sonnet-5-5",
+})
+# Models the server may answer with after a decline: priced into the reservation.
+SERVER_FALLBACK_TARGETS = ("anthropic:claude-opus-5", "anthropic:claude-opus-4-8")
+
+
+def _anthropic_id(model: str) -> str | None:
+    provider, _, name = model.partition(":")
+    return name.strip() if provider.strip().lower() == "anthropic" and name else None
+
+
+def server_fallback_models(settings: Any, model: str) -> list[str]:
+    """The models Anthropic may substitute for `model` on a refusal ([] when server-side
+    fallback is off or the model has none)."""
+    mid = _anthropic_id(model)
+    if not mid or mid not in SERVER_FALLBACK_MODELS:
+        return []
+    if not getattr(settings, "anthropic_server_fallback", True):
+        return []
+    return [m for m in SERVER_FALLBACK_TARGETS if m != model]
+
+
+class ModelRefused(Exception):  # noqa: N818 - reads as the event it is
+    """The model declined the request (stop_reason "refusal"). Not transient: retrying the
+    same request on the same model gets the same answer. The category (cyber, bio, ...)
+    is kept; the explanation is not (it may echo the request)."""
+
+    def __init__(self, model: str, category: str | None) -> None:
+        super().__init__(f"{model} declined the request"
+                         + (f" (category: {category})" if category else ""))
+        self.model = model
+        self.category = category
 
 
 # ============================================================================
@@ -394,7 +452,11 @@ class LangChainLLM:
         timeout_s: float | None = None,
         prompt_cache: bool = True,
         sleep: Callable[[float], None] = time.sleep,
+        settings: Any = None,
     ) -> None:
+        # Settings (optional): Claude models read the owner's credential from settings.home,
+        # the per-role effort from settings.role_effort and settings.anthropic_server_fallback.
+        self.settings = settings
         self.max_tokens = max_tokens
         self.max_attempts = max_attempts
         self.base_delay_s = base_delay_s
@@ -406,17 +468,29 @@ class LangChainLLM:
         self._models: dict[str, Any] = {}
         self._lock = threading.Lock()
 
-    def _chat_model(self, model: str) -> Any:
-        with self._lock:
-            if model not in self._models:
-                from langchain.chat_models import init_chat_model
+    def _effort(self, role: str) -> str | None:
+        table = getattr(self.settings, "role_effort", None) or {}
+        return table.get(role) or table.get("default")
 
-                # Provider packages read their own API keys from the environment.
-                kwargs: dict[str, Any] = {}
-                if self.max_tokens is not None:
-                    kwargs["max_tokens"] = self.max_tokens
-                self._models[model] = init_chat_model(model, **kwargs)
-            return self._models[model]
+    def _chat_model(self, model: str, role: str = "") -> Any:
+        mid = _anthropic_id(model)
+        effort = self._effort(role) if mid else None
+        key = f"{model}|{effort or ''}"
+        with self._lock:
+            if key not in self._models:
+                if mid and self.settings is not None:
+                    self._models[key] = anthropic_chat_model(
+                        mid, settings=self.settings, max_tokens=self.max_tokens,
+                        effort=effort)
+                else:
+                    from langchain.chat_models import init_chat_model
+
+                    # Provider packages read their own API keys from the environment.
+                    kwargs: dict[str, Any] = {}
+                    if self.max_tokens is not None:
+                        kwargs["max_tokens"] = self.max_tokens
+                    self._models[key] = init_chat_model(model, **kwargs)
+            return self._models[key]
 
     def call(
         self,
@@ -424,7 +498,7 @@ class LangChainLLM:
         messages: Sequence[BaseMessage],
         tools: Sequence[dict[str, Any]],
     ) -> LLMResponse:
-        chat = self._chat_model(agent.model)
+        chat = self._chat_model(agent.model, agent.role)
         runnable = chat.bind_tools(list(tools)) if tools else chat
         prepared = (with_prompt_cache(agent.model, messages) if self.prompt_cache
                     else list(messages))
@@ -439,6 +513,12 @@ class LangChainLLM:
         )
         if not isinstance(msg, AIMessage):
             msg = AIMessage(content=getattr(msg, "content", str(msg)))
+        rmeta = msg.response_metadata or {}
+        msg = _clean_fallback_blocks(msg)
+        if rmeta.get("stop_reason") == "refusal":
+            details = rmeta.get("stop_details") or {}
+            category = details.get("category") if isinstance(details, dict) else None
+            raise ModelRefused(agent.model, category)
         meta = msg.usage_metadata or {}
         usage = Usage(
             tokens_in=int(meta.get("input_tokens", 0) or 0),
@@ -446,6 +526,12 @@ class LangChainLLM:
         )
         if (read := cache_read_tokens(msg)) > 0:
             _log.debug("prompt cache read %d tokens for %s", read, agent.model)
+        # Anthropic's server-side fallback: another model answered; bill at its rate.
+        served = str(rmeta.get("model_name") or rmeta.get("model") or "")
+        mid = _anthropic_id(agent.model)
+        if mid and served and not served.startswith(mid):
+            return LLMResponse(message=msg, usage=usage, model=f"anthropic:{served}",
+                               fallback_from=agent.model)
         return LLMResponse(message=msg, usage=usage, model=agent.model)
 
 
@@ -488,6 +574,71 @@ class FallbackLLM:
                                            "fallback_from": agent.model})
 
 
+SERVER_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def _clean_fallback_blocks(msg: AIMessage) -> AIMessage:
+    """A server-side fallback leaves a `fallback` block in the reply, which must be echoed
+    back in place on later turns. The SDK dump adds Python-only keys (`from_`, null
+    fields) the API does not accept; keep the wire shape {type, from, to[, trigger]}."""
+    content = msg.content
+    if not isinstance(content, list) or not any(
+            isinstance(b, dict) and b.get("type") == "fallback" for b in content):
+        return msg
+    cleaned: list[Any] = []
+    for b in content:
+        if isinstance(b, dict) and b.get("type") == "fallback":
+            block: dict[str, Any] = {"type": "fallback",
+                                     "from": b.get("from") or b.get("from_"),
+                                     "to": b.get("to")}
+            if b.get("trigger") is not None:
+                block["trigger"] = b["trigger"]
+            cleaned.append(block)
+        else:
+            cleaned.append(b)
+    return msg.model_copy(update={"content": cleaned})
+
+
+def anthropic_chat_model(model_id: str, *, settings: Any, max_tokens: int | None,
+                         effort: str | None, client: Any = None) -> Any:
+    """A ChatAnthropic for a Claude model with the owner's Console credential.
+
+    - Credential: aicorp.credentials (env key > saved key > `ant auth login` profile). A
+      profile has no key to pass, so the chat model gets an SDK client that discovers it.
+    - Adaptive thinking with an effort level per role (current models reject manual
+      thinking budgets and sampling parameters; neither is sent).
+    - Server-side fallback (`fallbacks: "default"`) on models that support it, unless
+      settings.anthropic_server_fallback is False.
+    `client` (tests): an Anthropic SDK client to use instead of building one."""
+    from langchain_anthropic import ChatAnthropic
+
+    from aicorp import credentials
+
+    home = getattr(settings, "home", None)
+    key, method = (None, "test") if client is not None else credentials.resolve_api_key(home)
+    if method == "none":
+        raise credentials.CredentialError(
+            "no Claude Console credential: connect your Claude account in the office UI "
+            "(or run `aicorp account set-key`, or set ANTHROPIC_API_KEY)")
+    kwargs: dict[str, Any] = {"model": model_id, "thinking": {"type": "adaptive"}}
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
+    if effort:
+        kwargs["effort"] = effort
+    if (model_id in SERVER_FALLBACK_MODELS
+            and getattr(settings, "anthropic_server_fallback", True)):
+        kwargs["betas"] = [SERVER_FALLBACK_BETA]
+        kwargs["model_kwargs"] = {"fallbacks": "default"}
+    chat = ChatAnthropic(**kwargs)
+    # Always the official SDK client built here (current API version, the SDK's own
+    # credential chain incl. `ant` profiles), never one ChatAnthropic builds from a key
+    # field. Retries stay in retry_call. Primes ChatAnthropic's cached `_client`.
+    if client is None:
+        client = credentials.anthropic_client(home, max_retries=0)
+    chat.__dict__["_client"] = client
+    return chat
+
+
 def make_llm(settings: Any) -> LLMClient:
     """The real client for build_services (V5 S4): LangChainLLM with
     settings.max_tokens_per_call, retries with backoff + jitter and a per-call timeout;
@@ -498,6 +649,7 @@ def make_llm(settings: Any) -> LLMClient:
         max_tokens=settings.max_tokens_per_call,
         jitter=DEFAULT_JITTER,
         timeout_s=DEFAULT_LLM_TIMEOUT_S,
+        settings=settings,
     )
     fallback = getattr(settings, "fallback_model", None)
     if fallback:

@@ -56,8 +56,9 @@ def w(settings: Settings) -> World:
 
 def test_cost_of_uses_price_per_million_tokens(w: World) -> None:
     assert w.ledger.cost_of(FAKE_MODEL, CALL) == pytest.approx(CALL_USD)
+    # Claude Opus 5.5 list price: $4 in + $20 out per million tokens.
     assert w.ledger.cost_of("anthropic:claude-opus-5-5",
-                            Usage(tokens_in=1_000_000, tokens_out=1_000_000)) == pytest.approx(30.0)
+                            Usage(tokens_in=1_000_000, tokens_out=1_000_000)) == pytest.approx(24.0)
     assert w.ledger.cost_of(FAKE_MODEL, Usage()) == 0.0
 
 

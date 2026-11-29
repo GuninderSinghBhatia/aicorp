@@ -31,6 +31,7 @@
       <button class="pxbtn action-items" id="tb-items" type="button" hidden>Action items · <span id="tb-items-n">0</span></button>
       <button class="pxbtn" id="tb-org" type="button" hidden>Org chart</button>
       <a class="pxbtn" id="tb-replay" href="#" hidden>Replay</a>
+      <button class="pxbtn" id="tb-view" type="button" aria-pressed="false" title="Switch between the living office and the flat floor">2D view</button>
     </div>
     <button class="kill" id="kill" type="button" hidden><span class="kill-icon" aria-hidden="true"></span><span id="kill-text">Kill run</span></button>
   </header>
@@ -54,6 +55,7 @@
         <div class="hero-form">
           <h1 id="new-run-h">Give the company a goal</h1>
           <p class="lede">The CEO proposes an org chart for you to approve, hires a team and works until the independent tester gives a verdict.</p>
+          <p class="notice" id="connect-notice" hidden>Connect your Claude account below before starting a run.</p>
           <form id="new-run-form">
             <label for="goal">Goal</label>
             <textarea id="goal" name="goal" rows="3" required maxlength="4000" placeholder="Build a CLI todo app in Python with add, list, done"></textarea>
@@ -73,6 +75,57 @@
             </div>
           </form>
         </div>
+      </div>
+    </section>
+    <section class="account window" id="account" aria-labelledby="account-h">
+      <h2 class="window-title" id="account-h">Claude account</h2>
+      <div class="window-body account-body">
+        <div class="acct-status" id="acct-status" aria-live="polite">
+          <span class="chip" id="acct-chip">Checking…</span>
+          <span id="acct-detail"></span>
+        </div>
+        <p class="hint">Your agents run on Claude models through your own <strong>Claude Console</strong> account, billed per token to that account. Each run is still capped by its budget. A Claude Pro or Max subscription can't be used here: Anthropic only allows apps like this one to use API keys.</p>
+
+        <div class="acct-grid">
+          <div class="acct-connect" id="acct-connect">
+            <h3>Connect</h3>
+            <form id="acct-key-form" autocomplete="off">
+              <label for="acct-key">API key</label>
+              <input id="acct-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-api03-…" maxlength="400">
+              <p class="hint">Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">platform.claude.com → API keys</a>. It is stored in your system's credential store (Windows Credential Manager on this machine), never in the database, the logs or the browser.</p>
+              <div class="row wrap">
+                <button class="pxbtn primary" type="submit" id="acct-save">Save key</button>
+              </div>
+            </form>
+            <details class="acct-alt">
+              <summary>Or sign in with Anthropic's CLI</summary>
+              <p>Run <code>ant auth login</code> in a terminal. It signs you in to your Console organisation through Anthropic's own page, and AI Corp picks it up without seeing any secret. Then refresh this page.</p>
+            </details>
+          </div>
+
+          <div class="acct-actions">
+            <h3>Check it</h3>
+            <div class="row wrap">
+              <button class="pxbtn" type="button" id="acct-test">Test connection</button>
+              <button class="pxbtn danger" type="button" id="acct-clear" hidden>Forget key</button>
+            </div>
+            <p class="hint" id="acct-test-out">Sends one tiny message to Claude Haiku 5.5 (a fraction of a cent).</p>
+          </div>
+        </div>
+
+        <form class="acct-models" id="acct-models">
+          <h3>Models</h3>
+          <div class="table-scroll">
+            <table class="roles">
+              <thead><tr><th scope="col">Seat</th><th scope="col">Model</th><th scope="col">Thinking effort</th></tr></thead>
+              <tbody id="acct-model-rows"></tbody>
+            </table>
+          </div>
+          <div class="row wrap">
+            <button class="pxbtn" type="submit" id="acct-models-save">Save models</button>
+            <span class="hint" id="acct-models-out"></span>
+          </div>
+        </form>
       </div>
     </section>
     <section class="runs window" aria-labelledby="runs-h">
@@ -97,6 +150,9 @@
 
   <main id="office" class="office" hidden>
   <nav class="rail" id="rail" aria-label="Sections">
+    <button class="rail-btn rail-new" id="rail-newrun" type="button" data-panel="newrun" aria-pressed="false" aria-controls="drawer" title="Give the company a new goal (N)">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v4h4v2H7v4H5V7H1V5h4z"/></svg></span><span class="rail-label">New run</span>
+    </button>
     <button class="rail-btn" id="rail-team" type="button" data-panel="team" aria-pressed="false" aria-controls="drawer" title="Team">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h3v3H2zM7 2h3v3H7zM1 6h5v4H1zM6 6h5v4H6z"/></svg></span><span class="rail-label">Team</span><span class="rail-badge" id="rail-team-badge" hidden></span>
     </button>
@@ -129,6 +185,13 @@
     <section class="stage-wrap" id="main-area" aria-label="Office floor" tabindex="-1">
       <div class="banner" id="banner" hidden></div>
       <div class="stage" id="stage">
+        <canvas class="iso" id="iso" hidden role="img" aria-label="Office floor"></canvas>
+        <div class="iso-ctl" id="iso-ctl" hidden>
+          <button class="pxbtn small" type="button" id="iso-in" aria-label="Zoom in">+</button>
+          <button class="pxbtn small" type="button" id="iso-out" aria-label="Zoom out">−</button>
+          <button class="pxbtn small" type="button" id="iso-fit">Fit</button>
+        </div>
+        <ul class="sr-only" id="floor-a11y" aria-label="Who is where"></ul>
         <div class="wall" id="wall"></div>
         <div class="floor" id="floor"></div>
       </div>
@@ -140,6 +203,26 @@
         <button class="pxbtn small" type="button" id="drawer-close" aria-label="Close panel">Close</button>
       </header>
       <div class="drawer-body">
+        <section class="panel panel-newrun" id="panel-newrun" hidden aria-labelledby="drawer-title">
+          <p class="hint">Hand the company a new project. The CEO proposes an org chart for you to approve, then the team works until the independent tester gives a verdict. The run you are watching keeps going.</p>
+          <p class="notice" id="nr-connect-notice" hidden>Your Claude account isn't connected. <a href="./#account">Connect it on the home screen</a> first.</p>
+          <form id="nr-form">
+            <label for="nr-goal">Goal</label>
+            <textarea id="nr-goal" name="goal" rows="5" required maxlength="4000" placeholder="Build a URL shortener API with tests"></textarea>
+            <p class="hint nr-count" id="nr-count">0 / 4000</p>
+            <label for="nr-template">Template</label>
+            <select id="nr-template" name="template">
+              <option value="">Default</option>
+              <option value="auto">Let the CEO pick</option>
+            </select>
+            <label for="nr-budget">Budget cap (USD)</label>
+            <input id="nr-budget" name="budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
+            <div class="row wrap nr-actions">
+              <button class="pxbtn primary" type="submit" id="nr-start">Start run</button>
+              <span class="hint">Ctrl+Enter starts it</span>
+            </div>
+          </form>
+        </section>
         <section class="panel" id="panel-team" hidden aria-labelledby="drawer-title">
           <ol class="team-list" id="team-list"></ol>
         </section>

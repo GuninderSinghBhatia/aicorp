@@ -147,12 +147,138 @@ async function loadLibrary() {
   }
 }
 
+// ---------------------------------------------------------------- Claude account
+
+const ACCT_METHOD = {
+  env: "ANTHROPIC_API_KEY environment variable",
+  keyring: "key saved in your system's credential store",
+  file: "key saved in an owner-only file",
+  profile: "Anthropic CLI login (ant auth login)",
+};
+const SEAT_LABEL = { ceo: "CEO", tester: "Tester (independent)", default: "Everyone else" };
+const modelLabel = (id) => id.replace(/^anthropic:claude-/, "Claude ").replace(/-(\d+)-(\d+)$/, " $1.$2")
+  .replace(/Claude (\w)/, (_, c) => `Claude ${c.toUpperCase()}`);
+
+function renderAccount(a) {
+  const chip = $("acct-chip");
+  if (a.fake) {
+    chip.dataset.state = "fake";
+    chip.textContent = "Demo mode";
+    $("acct-detail").textContent = "This server runs with --fake: no Claude calls are made, whatever is connected.";
+  } else if (a.connected) {
+    chip.dataset.state = "connected";
+    chip.textContent = "Connected";
+    $("acct-detail").textContent = `${ACCT_METHOD[a.method] || a.method}${a.hint ? ` · ${a.hint}` : ""}`;
+  } else {
+    chip.dataset.state = "missing";
+    chip.textContent = "Not connected";
+    $("acct-detail").textContent = "Add a Claude Console API key to run real agents.";
+  }
+  $("acct-clear").hidden = !(a.method === "keyring" || a.method === "file");
+  $("acct-test").disabled = !a.connected;
+  $("connect-notice").hidden = !a.needs_connection;
+  $("start-btn").disabled = !!a.needs_connection;
+
+  const models = Array.isArray(a.models) ? a.models : [];
+  const efforts = Array.isArray(a.effort_levels) ? a.effort_levels : [];
+  $("acct-model-rows").innerHTML = Object.keys(SEAT_LABEL).map((role) => {
+    const cur = (a.role_models || {})[role] || "";
+    const eff = (a.role_effort || {})[role] || "";
+    const opts = models.map((m) => `<option value="${esc(m.id)}"${m.id === cur ? " selected" : ""}>${esc(modelLabel(m.id))} · $${esc(String(m.input_per_mtok))} / $${esc(String(m.output_per_mtok))} per M tokens</option>`).join("")
+      + (cur && !models.some((m) => m.id === cur) ? `<option value="" selected disabled>${esc(cur)} (set outside this panel)</option>` : "");
+    const effOpts = efforts.map((e) => `<option value="${esc(e)}"${e === eff ? " selected" : ""}>${esc(e)}</option>`).join("");
+    return `<tr><th scope="row">${esc(SEAT_LABEL[role])}</th>
+      <td><select data-role-model="${esc(role)}" aria-label="Model for ${esc(SEAT_LABEL[role])}">${opts}</select></td>
+      <td><select data-role-effort="${esc(role)}" aria-label="Thinking effort for ${esc(SEAT_LABEL[role])}">${effOpts}</select></td></tr>`;
+  }).join("");
+}
+
+async function loadAccount() {
+  try {
+    renderAccount(await api.account());
+  } catch (err) {
+    $("acct-chip").dataset.state = "missing";
+    $("acct-chip").textContent = "Unknown";
+    $("acct-detail").textContent = errorText(err);
+  }
+}
+
+function bindAccount() {
+  $("acct-key-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("acct-key");
+    const key = input.value.trim();
+    if (!key) return input.focus();
+    const btn = $("acct-save");
+    btn.disabled = true;
+    try {
+      const a = await api.saveKey(key);
+      input.value = ""; // never keep the key in the page
+      renderAccount(a);
+      toast("Key saved. Testing the connection…");
+      runAccountTest();
+    } catch (err) {
+      toast(err && err.status === 422 ? err.message : errorText(err), "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("acct-test").addEventListener("click", runAccountTest);
+  $("acct-clear").addEventListener("click", async () => {
+    try {
+      renderAccount(await api.clearKey());
+      $("acct-test-out").textContent = "Key forgotten.";
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  $("acct-models").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const roleModels = {};
+    const roleEffort = {};
+    document.querySelectorAll("[data-role-model]").forEach((s) => { if (s.value) roleModels[s.dataset.roleModel] = s.value; });
+    document.querySelectorAll("[data-role-effort]").forEach((s) => { if (s.value) roleEffort[s.dataset.roleEffort] = s.value; });
+    try {
+      renderAccount(await api.saveModels(roleModels, roleEffort));
+      $("acct-models-out").textContent = "Saved. New runs use these models.";
+    } catch (err) {
+      $("acct-models-out").textContent = errorText(err);
+    }
+  });
+}
+
+async function runAccountTest() {
+  const out = $("acct-test-out");
+  const btn = $("acct-test");
+  btn.disabled = true;
+  out.className = "hint";
+  out.textContent = "Testing…";
+  try {
+    const r = await api.testAccount();
+    if (r.ok) {
+      out.className = "hint acct-test-ok";
+      out.textContent = `Working: ${r.model} answered in ${r.latency_ms} ms (${r.tokens_in}+${r.tokens_out} tokens, $${Number(r.cost_usd).toFixed(6)}).`;
+    } else {
+      out.className = "hint acct-test-bad";
+      out.textContent = `Failed: ${r.reason}`;
+    }
+  } catch (err) {
+    out.className = "hint acct-test-bad";
+    out.textContent = errorText(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function initHome() {
   $("home").hidden = false;
   $("hero-art").innerHTML = buildingSvg();
   loadRuns();
   setInterval(loadRuns, 5000);
   loadLibrary();
+  bindAccount();
+  loadAccount();
+  if (location.hash === "#account") $("account").scrollIntoView();
   $("new-run-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const goal = $("goal").value.trim();
@@ -392,7 +518,129 @@ function loungeHtml(v, meeting) {
     </div>`;
 }
 
+// ---------------------------------------------------------------- the living office
+
+let scene = null; // iso/scene.js OfficeScene, when the living office is shown
+let floorMode = "iso"; // "iso" (living office) or "2d" (the flat floor)
+let sceneJump = true; // next scene update snaps (reload, replay scrub)
+let replaySpeed = 1;
+
+function wantedFloor() {
+  try {
+    if (sessionStorage.getItem("aicorp.floor.failed")) return "2d";
+    return localStorage.getItem("aicorp.floor") === "2d" ? "2d" : "iso";
+  } catch {
+    return "iso";
+  }
+}
+
+function applyFloorMode() {
+  const iso = floorMode === "iso" && !!scene;
+  $("stage").dataset.view = iso ? "iso" : "flat";
+  $("iso").hidden = !iso;
+  $("iso-ctl").hidden = !iso;
+  $("tb-view").textContent = floorMode === "iso" ? "2D view" : "Living office";
+  $("tb-view").setAttribute("aria-pressed", String(floorMode !== "iso"));
+}
+
+async function mountScene() {
+  floorMode = wantedFloor();
+  if (!$("iso")) return; // a stale cached page without the canvas: keep the flat floor, no flag
+  if (floorMode !== "iso" || scene) return applyFloorMode();
+  try {
+    const { OfficeScene } = await import("./iso/scene.js");
+    $("iso").hidden = false; // the scene measures it
+    const reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    scene = new OfficeScene($("iso"), {
+      reducedMotion: reduced,
+      onSelectAgent: (id) => selectAgent(id, { scroll: false }),
+      onHotspot: (kind) => {
+        if (kind === "memo_board") selectTab("memos", true);
+        else if (kind === "meeting") selectTab("meeting", true);
+        else if (kind === "owner") openActionItem();
+        else if (kind === "kanban") selectTab("activity", true);
+      },
+      onError: sceneFailed,
+    });
+    sceneJump = true;
+  } catch (err) {
+    sceneFailed(err);
+    return;
+  }
+  applyFloorMode();
+  scheduleRender();
+}
+
+/** The living office could not start or crashed: show the flat floor for this session. */
+function sceneFailed(err) {
+  console.error("living office failed; showing the flat floor", err);
+  try {
+    sessionStorage.setItem("aicorp.floor.failed", "1");
+  } catch {
+    /* storage may be blocked; the fallback still applies to this page */
+  }
+  if (scene) scene.destroy();
+  scene = null;
+  floorMode = "2d";
+  applyFloorMode();
+  scheduleRender();
+}
+
+function toggleFloor() {
+  floorMode = floorMode === "iso" ? "2d" : "iso";
+  try {
+    localStorage.setItem("aicorp.floor", floorMode);
+    sessionStorage.removeItem("aicorp.floor.failed");
+  } catch {
+    /* the choice still applies to this page */
+  }
+  if (floorMode === "iso" && !scene) mountScene();
+  else {
+    sceneJump = true;
+    applyFloorMode();
+    scheduleRender();
+  }
+}
+
+/** Make the canvas end exactly at the bottom of the window (above the replay bar), so the
+ *  whole office is on screen without scrolling the page. */
+function sizeIso() {
+  const iso = $("iso");
+  if (!iso || iso.hidden) return;
+  const top = iso.getBoundingClientRect().top + window.scrollY;
+  // only what sits under the canvas in its own column: the stage's bottom border, the
+  // office's bottom padding, and the body's bottom padding (it keeps the fixed replay bar
+  // clear). The side menu is not counted: it caps its own height.
+  const px = (el, prop) => parseFloat(getComputedStyle(el)[prop]) || 0;
+  const below = px($("stage"), "borderBottomWidth") + px($("stage"), "paddingBottom")
+    + px($("office"), "paddingBottom") + px(document.body, "paddingBottom") + px(document.body, "marginBottom");
+  const h = Math.max(280, Math.floor(window.innerHeight - top - below));
+  if (iso.style.height !== `${h}px`) iso.style.height = `${h}px`; // the scene's ResizeObserver refits
+}
+window.addEventListener("resize", () => sizeIso());
+
+function renderScene(v) {
+  sizeIso(); // a banner above the floor may have appeared or gone
+  const live = route.mode === "live";
+  // live: the backlog arrives in a burst on load; walk only once the stream is quiet
+  const jump = sceneJump || (live && !Number.isFinite(spokenAfter));
+  scene.update(v, { jump, speed: live ? 1 : replaySpeed, sandboxes: extras.sandboxes });
+  sceneJump = false;
+  scene.setSelected(selectedId);
+  const where = { desk: "at the desk", meeting: "in the meeting", break: "in the break room", gone: "left" };
+  const rows = Object.values(v.agents).map((a) => {
+    const p = scene.places[a.id];
+    return `<li>${esc(a.name)}, ${esc(words(a.role))}: ${esc(ACTIVITY_LABEL[a.activity] || a.activity)}${p ? ` (${where[p.where]})` : ""}</li>`;
+  });
+  $("floor-a11y").innerHTML = rows.join("") || "<li>Nobody is hired yet.</li>";
+  $("iso").setAttribute("aria-label", `Office floor: ${Object.values(v.agents).filter((a) => a.status !== "retired").length} people`);
+}
+
 function renderStage(v, meeting, inMeeting) {
+  if (scene && floorMode === "iso") {
+    renderScene(v);
+    return;
+  }
   $("wall").innerHTML = wallHtml(v);
   const { teams, annex } = seatingPlan(v.agents);
   const bubbles = recentBubbles(v);
@@ -656,9 +904,9 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
+const TABS = ["newrun", "team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
 const TAB_TITLE = {
-  team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
+  newrun: "New run", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
   memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
@@ -901,8 +1149,77 @@ function openActionItem() {
   }
 }
 
+// ---------------------------------------------------------------- new run from inside the office
+
+let nrTemplatesLoaded = false;
+
+/** Fill the panel's template picker once (built-in and saved templates). */
+async function loadNewRunTemplates() {
+  if (nrTemplatesLoaded) return;
+  nrTemplatesLoaded = true;
+  try {
+    const list = await api.templates();
+    const sel = $("nr-template");
+    for (const t of Array.isArray(list) ? list : []) {
+      const name = String(t.name || "");
+      if (!name || [...sel.options].some((o) => o.value === name)) continue;
+      sel.add(new Option(`${name}${t.builtin ? "" : " (saved)"}`, name));
+    }
+  } catch {
+    nrTemplatesLoaded = false; // Default and "Let the CEO pick" still work; retry next open
+  }
+}
+
+function openNewRun() {
+  selectTab("newrun");
+  loadNewRunTemplates();
+  api.account().then((a) => {
+    $("nr-connect-notice").hidden = !a.needs_connection;
+    $("nr-start").disabled = !!a.needs_connection;
+  }).catch(() => {});
+  $("nr-goal").focus({ preventScroll: true });
+}
+
+function bindNewRun() {
+  const goal = $("nr-goal");
+  const count = () => { $("nr-count").textContent = `${goal.value.length} / 4000`; };
+  goal.addEventListener("input", count);
+  goal.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      $("nr-form").requestSubmit();
+    }
+  });
+  $("nr-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = goal.value.trim();
+    if (!text) {
+      goal.focus();
+      return;
+    }
+    const budget = parseFloat($("nr-budget").value);
+    const btn = $("nr-start");
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    try {
+      const res = await api.startRun(text, Number.isFinite(budget) ? budget : 0, $("nr-template").value);
+      location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
+    } catch (err) {
+      toast(errorText(err), "error");
+      btn.disabled = false;
+      btn.textContent = "Start run";
+    }
+  });
+}
+
 function bindOfficeControls() {
-  for (const t of TABS) $(`rail-${t}`).addEventListener("click", () => selectTab(t, false, { toggle: true }));
+  for (const t of TABS) {
+    $(`rail-${t}`).addEventListener("click", () => {
+      if (t === "newrun" && openTab !== "newrun") return openNewRun();
+      selectTab(t, false, { toggle: true });
+    });
+  }
+  bindNewRun();
   $("drawer-close").addEventListener("click", closeDrawer);
   $("rail").addEventListener("keydown", (e) => {
     const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
@@ -950,6 +1267,11 @@ function bindOfficeControls() {
     }
     const tag = (e.target && e.target.tagName) || "";
     if (e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+    if (e.key === "n" || e.key === "N") {
+      e.preventDefault();
+      openNewRun();
+      return;
+    }
     if (/^[1-9]$/.test(e.key)) {
       const a = Object.values(snap.agents)[Number(e.key) - 1];
       if (a) {
@@ -1129,8 +1451,9 @@ function renderReplayBar() {
   $("replay-play").setAttribute("aria-label", playTimer ? "Pause" : "Play");
 }
 
-function seek(k) {
+function seek(k, { jump = true } = {}) {
   frame = clampFrame(k, replayEvents.length);
+  sceneJump = sceneJump || jump; // a scrub snaps; playing walks
   snap = frames[frame];
   extras = extraFrames[frame];
   scheduleRender();
@@ -1144,6 +1467,7 @@ function stopPlay() {
 function startPlay() {
   if (frame >= replayEvents.length) seek(0);
   const rate = parseInt($("replay-speed").value, 10) || 12;
+  replaySpeed = Math.max(1, rate / 12);
   stopPlay();
   playTimer = setInterval(() => {
     if (frame >= replayEvents.length) {
@@ -1151,7 +1475,7 @@ function startPlay() {
       scheduleRender();
       return;
     }
-    seek(frame + 1);
+    seek(frame + 1, { jump: false });
   }, 1000 / rate);
   scheduleRender();
 }
@@ -1197,8 +1521,14 @@ function boot() {
   $("office").hidden = false;
   bindOfficeControls();
   const hashTab = tabFromHash();
-  if (hashTab) selectTab(hashTab);
+  if (hashTab === "newrun") openNewRun();
+  else if (hashTab) selectTab(hashTab);
+  $("tb-view").addEventListener("click", toggleFloor);
+  $("iso-in").addEventListener("click", () => scene && scene.zoomBy(1));
+  $("iso-out").addEventListener("click", () => scene && scene.zoomBy(-1));
+  $("iso-fit").addEventListener("click", () => scene && scene.fit());
   render();
+  mountScene();
   if (route.mode === "live") initLive();
   else initReplay();
 }

@@ -181,11 +181,16 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         response = await call_next(request)
         if (cookie := guard.login_cookie(query)) is not None:
             response.headers.append("set-cookie", cookie)
+        if not request.url.path.startswith("/api/") and "cache-control" not in response.headers:
+            # UI files revalidate every load (ETag makes that cheap): a cached old
+            # index.html mixed with a new app.js breaks the page after an upgrade.
+            response.headers["cache-control"] = "no-cache"
         return response
 
     app.state.controller = ctl
     app.state.store = store
     app.state.settings = settings
+    app.state.fake = fake
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -224,6 +229,12 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
 
     @app.post("/api/runs", status_code=202, response_model=ActionAccepted)
     def start_run(req: StartRunRequest) -> ActionAccepted:
+        from aicorp import account, credentials
+
+        try:
+            account.require_connected(settings, fake=fake)
+        except credentials.CredentialError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)  # type: ignore[return-value]
         return ActionAccepted(run_id=ctl.start(req), action="start")
 
     @app.get("/api/runs/{run_id}", response_model=RunSummary)
@@ -291,6 +302,9 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     from aicorp.api import library
 
     app.include_router(library.router)  # V6 S3: template library + handbook routes
+    from aicorp.api import account as account_api
+
+    app.include_router(account_api.router)  # Claude account: connect, test, models
     # Static UI last, so it never shadows an /api route.
     if (UI_DIR / "dashboard").is_dir():  # V5 S3: observability dashboard
         app.mount("/dashboard", StaticFiles(directory=str(UI_DIR / "dashboard"), html=True),

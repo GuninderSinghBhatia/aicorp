@@ -88,6 +88,9 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     """Patch Company and build_services; return the shared in-memory store and what
     build_services was called with."""
     monkeypatch.setenv("AICORP_HOME", str(tmp_path / "home"))
+    # Real-model runs now need a Claude credential up front; build_services is faked here,
+    # so this dummy key is never sent anywhere.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-" + "t" * 40)
     store = InMemoryStore()
     seen: dict[str, Any] = {}
 

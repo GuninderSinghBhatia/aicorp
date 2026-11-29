@@ -13,7 +13,7 @@ from aicorp.config import Settings
 from aicorp.errors import Halted, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.org import OWNER, AgentSpec
-from aicorp.runtime.llm import governed_call
+from aicorp.runtime.llm import content_text, governed_call
 
 if TYPE_CHECKING:
     from aicorp.services import Services
@@ -148,7 +148,7 @@ def maybe_payroll_report(services: "Services", run_id: str, superstep: int, *,
     try:
         resp = governed_call(services, hr, _report_messages(hr, numbers), [])
         content = resp.message.content
-        text = (content if isinstance(content, str) else str(content)).strip()
+        text = content_text(content).strip()
     except (Halted, TurnAborted) as exc:
         # Out of budget (or killed): the numbers still go out, without prose.
         _log.info("hr report without text for run %s: %s", run_id, exc.reason)
