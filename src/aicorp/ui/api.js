@@ -59,6 +59,17 @@ export const api = {
   saveKey: (key) => call("POST", "/api/account/key", { key }),
   clearKey: () => call("DELETE", "/api/account/key", {}),
   testAccount: () => call("POST", "/api/account/test", {}),
+  claudeSignIn: () => call("POST", "/api/account/claude/sign-in", {}),
+  claudeSignOut: () => call("POST", "/api/account/claude/sign-out", {}),
+  chatgptStart: () => call("POST", "/api/account/chatgpt/start", {}),
+  chatgptSignOut: () => call("POST", "/api/account/chatgpt/sign-out", {}),
+  // Claude plan (personal use): the owner's own Claude Code sign-in on this computer.
+  claudePlanRefresh: () => call("POST", "/api/account/claude-plan/refresh", {}),
+  claudePlanTest: () => call("POST", "/api/account/claude-plan/test", {}),
+  // The owner talks to the CEO of a working run (a memo the CEO reads on its next turn).
+  message: (id, text) => call("POST", `${run(id)}/message`, { text }),
+  metrics: () => call("GET", "/api/metrics"),
+  runMetrics: (id) => call("GET", `${run(id)}/metrics`),
   saveModels: (roleModels, roleEffort) =>
     call("PUT", "/api/account/models", { role_models: roleModels, role_effort: roleEffort }),
 };

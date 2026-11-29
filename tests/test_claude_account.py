@@ -6,6 +6,7 @@ the in-memory one from conftest, and `ant` profiles are switched off there."""
 from __future__ import annotations
 
 import json
+import types
 import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -353,3 +354,78 @@ def test_cli_run_without_credential_explains(settings: Settings, monkeypatch: py
     assert "connect your Claude account" in capsys.readouterr().err
     assert main(["account"]) == 0
     assert "not connected" in capsys.readouterr().out
+
+
+# ---- "Sign in with Claude" button (Anthropic's own CLI login: `ant auth login`) --------
+
+
+class FakeProc:
+    def __init__(self) -> None:
+        self.done = False
+
+    def poll(self) -> int | None:
+        return 0 if self.done else None
+
+
+@pytest.fixture
+def ant(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    seen: dict[str, Any] = {"popen": [], "run": []}
+
+    def fake_popen(argv: list[str], **kw: Any) -> FakeProc:
+        seen["popen"].append((argv, kw))
+        seen["proc"] = FakeProc()
+        return seen["proc"]
+
+    def fake_run(argv: list[str], **kw: Any) -> Any:
+        seen["run"].append((argv, kw))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(account.shutil, "which", lambda name: "C:/tools/ant.exe" if name == "ant" else None)
+    monkeypatch.setattr(account.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(account.subprocess, "run", fake_run)
+    monkeypatch.setattr(account, "_login_proc", None)
+    return seen
+
+
+def test_claude_sign_in_runs_anthropics_own_login(real_api: TestClient, ant: dict[str, Any],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-" + "s" * 40)
+    a = real_api.get("/api/account").json()
+    assert a["claude_cli"] is True
+    r = real_api.post("/api/account/claude/sign-in", json={})
+    assert r.status_code == 202 and r.json()["started"] is True
+    argv, kw = ant["popen"][0]
+    assert argv == ["C:/tools/ant.exe", "auth", "login"]
+    # a stale key in the environment would shadow the new login: never pass it on
+    assert "ANTHROPIC_API_KEY" not in kw["env"] and "ANTHROPIC_AUTH_TOKEN" not in kw["env"]
+    # a second click while the browser is still open does not start another login
+    again = real_api.post("/api/account/claude/sign-in", json={})
+    assert again.status_code == 202 and again.json()["started"] is False
+    assert len(ant["popen"]) == 1
+
+
+def test_claude_sign_in_without_the_cli_explains_how_to_get_it(real_api: TestClient,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(account.shutil, "which", lambda name: None)
+    assert real_api.get("/api/account").json()["claude_cli"] is False
+    r = real_api.post("/api/account/claude/sign-in", json={})
+    assert r.status_code == 409
+    assert "github.com/anthropics/anthropic-cli" in r.json()["detail"]
+
+
+def test_claude_sign_in_only_on_this_computer(settings: Settings, ant: dict[str, Any]) -> None:
+    app = create_app(settings, fake=False, poll_interval_s=0.02)
+    with TestClient(app, base_url="http://office.example:8765") as c:
+        r = c.post("/api/account/claude/sign-in", json={}, headers={"host": "127.0.0.1:8765"})
+    assert r.status_code in (202, 409)  # the Host check decides; never from another machine
+    app2 = create_app(settings, fake=False, poll_interval_s=0.02, allowed_hosts=["office.example"],
+                      bind_host="127.0.0.1")
+    with TestClient(app2, base_url="http://office.example:8765") as c:
+        r = c.post("/api/account/claude/sign-in", json={})
+    assert r.status_code == 409 and "this computer" in r.json()["detail"]
+
+
+def test_claude_sign_out_runs_ant_logout(real_api: TestClient, ant: dict[str, Any]) -> None:
+    r = real_api.post("/api/account/claude/sign-out", json={})
+    assert r.status_code == 200
+    assert ant["run"][0][0] == ["C:/tools/ant.exe", "auth", "logout"]

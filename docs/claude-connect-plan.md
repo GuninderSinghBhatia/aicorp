@@ -1,7 +1,8 @@
 # Plan: connect your Claude account so agents run on Claude models
 
 Status: Path A approved and built (2026-11-29), on branch `ui/new-run-panel`. Not yet run against
-the real Claude API (see CHANGELOG "Not verified"). Paths B and C are not built.
+the real Claude API (see CHANGELOG "Not verified"). Path B V1 built for the owner's personal
+use (2026-11-29, see its update below). Path C is not built.
 
 ## Goal
 
@@ -127,6 +128,19 @@ Why this is not in the build plan yet:
   price table, and the plan's own limits could stop a run part-way.
 
 If confirmed, it becomes a separate, opt-in version. It must not change Path A.
+
+**Update 2026-11-29: built V1 at the owner's request, without Anthropic's confirmation.** The
+owner believed open-source apps were allowed; Anthropic's Agent SDK page (read live that day)
+still says "Unless previously approved, Anthropic does not allow third party developers to
+offer claude.ai login or rate limits for their products". The open-source rule the owner
+had in mind is OpenAI's (Sign in with ChatGPT), not Anthropic's. The owner chose to use it
+for personal use only, at their own risk. Built as described above: `claude-plan:<model>`
+seats (`src/aicorp/claude_plan.py`, `src/aicorp/runtime/claude_plan_llm.py`), loopback only,
+one call at a time, Claude Code's own tools off, budgets at API list prices, Path A
+unchanged. **Do not offer this to anyone else or turn it on in a shared deployment.** Still
+open from the owner's plan: a Codex app-server provider (the ChatGPT sign-in already exists),
+an HR budget of messages and sessions per plan account, pausing agents and freezing hiring on
+a usage-limit event, and several accounts through separate `CLAUDE_CONFIG_DIR`s.
 
 ## Path C (later, cheap to add): cloud providers
 

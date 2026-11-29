@@ -88,7 +88,7 @@ test("costRows, usd, statusLabel, nameOf", () => {
 test("routes, urls, escaping, frame clamp", () => {
   assert.deepEqual(parseRoute("?replay=R1"), { mode: "replay", runId: "R1" });
   assert.deepEqual(parseRoute("?run=R2"), { mode: "live", runId: "R2" });
-  assert.deepEqual(parseRoute(""), { mode: "home", runId: null });
+  assert.deepEqual(parseRoute(""), { mode: "lobby", runId: null }); // the office, no run open
   assert.equal(streamUrl("a/b", 42), "/api/runs/a%2Fb/stream?after_seq=42");
   assert.equal(esc(`<b a="1">'&`), "&lt;b a=&quot;1&quot;&gt;&#39;&amp;");
   assert.equal(esc(null), "");

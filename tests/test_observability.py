@@ -27,7 +27,7 @@ from aicorp.runtime.fake_llm import FakeLLM
 from aicorp.runtime.llm import governed_call
 from aicorp.services import build_services
 
-UI_DASHBOARD = Path(__file__).resolve().parents[1] / "src" / "aicorp" / "ui" / "dashboard"
+UI_DIR = Path(__file__).resolve().parents[1] / "src" / "aicorp" / "ui"
 
 
 @pytest.fixture(autouse=True)
@@ -393,19 +393,13 @@ def test_http_metrics_routes_and_dashboard(settings: Settings) -> None:
     assert client.get("/api/runs/unknown/metrics").status_code == 404
     overall = client.get("/api/metrics").json()
     assert overall["runs"] == 1 and overall["recent"][0]["run_id"] == run.id
-    page = client.get("/dashboard/")
-    assert page.status_code == 200 and 'href="/"' in page.text
-    assert 'href="/styles.css"' in page.text and "dashboard.js" in page.text
-    assert client.get("/dashboard/dashboard.js").status_code == 200
-    assert client.get("/dashboard/dashboard.css").status_code == 200
+    # one page only: the metrics live in the office's Metrics panel, /dashboard/ is gone
+    assert client.get("/dashboard/").status_code == 404
 
 
-def test_dashboard_reads_only_metrics_routes_and_uses_tokens_with_fallbacks() -> None:
-    js = (UI_DASHBOARD / "dashboard.js").read_text(encoding="utf-8")
-    assert "/api/metrics" in js and "/metrics\"" in js
-    assert "innerHTML" not in js  # all text goes in through textContent
-    css = (UI_DASHBOARD / "dashboard.css").read_text(encoding="utf-8")
-    import re
-
-    uses = re.findall(r"var\(--[a-z-]+([^)]*)\)", css)
-    assert uses and all(u.startswith(",") for u in uses)  # every token has a fallback
+def test_office_page_has_the_metrics_panel_and_no_other_page() -> None:
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="panel-metrics"' in html and 'id="rail-metrics"' in html
+    assert 'id="home"' not in html  # the office is the only page
+    js = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    assert "api.metrics()" in js and "api.runMetrics(" in js

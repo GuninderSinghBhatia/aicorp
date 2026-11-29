@@ -217,6 +217,25 @@ class ThreadRunController:
 
         self._launch(run_id, "say", body, skip_planning=True)
 
+    def message(self, run_id: str, text: str) -> None:
+        from aicorp.models.memos import Memo
+        from aicorp.models.org import OWNER
+
+        store = self.services.store
+        run = store.get_run(run_id)  # NotFound
+        if run.status != "running" or run.killed:
+            hint = ("approve the org first" if run.status == "awaiting_approval"
+                    else "start a new project instead" if run.status in TERMINAL_STATUSES
+                    else "wait until the team is working")
+            raise WrongState(f"run {run_id} is not working (status: {run.status}): {hint}")
+        ceo = next((a for a in store.list_agents(run_id)
+                    if a.role == "ceo" and a.status != "retired"), None)
+        if ceo is None:
+            raise WrongState(f"run {run_id} has no CEO to message")
+        store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                             subject="Message from the owner (your client)", body=text))
+        _log.info("api message to the CEO of run %s", run_id, extra={"run_id": run_id})
+
     def kill(self, run_id: str, reason: str) -> None:
         run = self.services.store.get_run(run_id)  # NotFound
         if run.status in TERMINAL_STATUSES:

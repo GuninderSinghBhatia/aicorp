@@ -47,6 +47,9 @@ CLAUDE_MODELS = ("anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5",
                  "anthropic:claude-haiku-5-5")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_PRICE = ModelPrice(input_per_mtok=15.0, output_per_mtok=75.0)
+# ChatGPT plan usage is not billed per token (it counts against the plan's limits). Budgets
+# still need a number so they keep capping work: this notional price is charged instead.
+CHATGPT_NOTIONAL_PRICE = ModelPrice(input_per_mtok=1.0, output_per_mtok=4.0)
 
 
 class Settings(BaseModel):
@@ -72,6 +75,9 @@ class Settings(BaseModel):
     # Claude models that support it get Anthropic's server-side fallback: a refused request
     # is answered by another model in the same round trip (billed at that model's rate).
     anthropic_server_fallback: bool = True
+    # Seats on the owner's Claude plan ("claude-plan:" models, personal use only): how many
+    # `claude` turns may run at once in this process. One keeps it to a single person's pace.
+    claude_plan_concurrency: int = 1
     prices: dict[str, ModelPrice] = Field(default_factory=lambda: dict(DEFAULT_PRICES))
 
     shell_timeout_s: int = 60
@@ -187,7 +193,15 @@ class Settings(BaseModel):
         return self.role_models.get(role, self.role_models["default"])
 
     def price_for(self, model: str) -> ModelPrice:
-        return self.prices.get(model, DEFAULT_PRICE)
+        if model in self.prices:
+            return self.prices[model]
+        if model.startswith("chatgpt:"):
+            return CHATGPT_NOTIONAL_PRICE
+        if model.startswith("claude-plan:"):
+            # Plan usage has no per-token price: charge what the same model costs on the API,
+            # so budgets still cap the work (and an unknown model stays expensive).
+            return self.prices.get("anthropic:" + model[len("claude-plan:"):], DEFAULT_PRICE)
+        return DEFAULT_PRICE
 
     @classmethod
     def from_env(cls) -> "Settings":

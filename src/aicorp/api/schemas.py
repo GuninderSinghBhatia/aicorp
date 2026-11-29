@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from aicorp.models.run import RunStatus
 
@@ -35,13 +35,27 @@ class SayRequest(BaseModel):
     source: Literal["text", "voice"] = "text"  # recorded in the server log only
 
 
+class MessageRequest(BaseModel):
+    """A message from the owner to the CEO of a run that is working."""
+
+    text: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("the message is empty")
+        return v
+
+
 class KillRequest(BaseModel):
     reason: str = Field(default="killed from the UI", max_length=500)
 
 
 class ActionAccepted(BaseModel):
     run_id: str
-    action: Literal["start", "approve", "say", "kill"]
+    action: Literal["start", "approve", "say", "kill", "message"]
 
 
 class RunSummary(BaseModel):

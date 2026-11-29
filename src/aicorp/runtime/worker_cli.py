@@ -472,6 +472,12 @@ def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
     if args.parallel < 1:
         _err("--parallel must be at least 1")
         return EXIT_USAGE
+    from aicorp import claude_plan
+
+    if args.parallel > 1 and not args.fake and claude_plan.uses_plan(settings):
+        _err("some seats use your Claude plan (personal use, one run at a time): start the "
+             "worker with --parallel 1, or move those seats to Console / API models")
+        return EXIT_USAGE
     ran = run_worker(settings, once=args.once, fake=args.fake, demo=args.demo,
                      max_parallel=args.parallel, on_lease_lost=_exit_on_lease_lost)
     _out(f"worker ran {ran} job(s)")

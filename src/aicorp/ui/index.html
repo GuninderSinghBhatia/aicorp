@@ -12,7 +12,7 @@
 <body>
   <a class="skip" href="#main-area">Skip to the office</a>
   <header class="toolbar">
-    <a class="brand" href="./" aria-label="AI Corporation: all runs">
+    <a class="brand" href="./" aria-label="AI Corporation: the office, no project open">
       <span class="brand-mark" id="brand-mark" aria-hidden="true"></span>
       <span class="brand-name">AI Corp</span>
     </a>
@@ -47,111 +47,20 @@
     </div>
   </div>
 
-  <main id="home" class="home" hidden>
-    <section class="new-run window" aria-labelledby="new-run-h">
-      <p class="window-title">New run</p>
-      <div class="window-body home-hero">
-        <div class="hero-art" id="hero-art" aria-hidden="true"></div>
-        <div class="hero-form">
-          <h1 id="new-run-h">Give the company a goal</h1>
-          <p class="lede">The CEO proposes an org chart for you to approve, hires a team and works until the independent tester gives a verdict.</p>
-          <p class="notice" id="connect-notice" hidden>Connect your Claude account below before starting a run.</p>
-          <form id="new-run-form">
-            <label for="goal">Goal</label>
-            <textarea id="goal" name="goal" rows="3" required maxlength="4000" placeholder="Build a CLI todo app in Python with add, list, done"></textarea>
-            <div class="row">
-              <div class="field-template">
-                <label for="template">Template</label>
-                <select id="template" name="template">
-                  <option value="">Default</option>
-                  <option value="auto">Let the CEO pick</option>
-                </select>
-              </div>
-              <div class="field-budget">
-                <label for="budget">Budget cap (USD)</label>
-                <input id="budget" name="budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
-              </div>
-              <button class="pxbtn primary" type="submit" id="start-btn">Start run</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </section>
-    <section class="account window" id="account" aria-labelledby="account-h">
-      <h2 class="window-title" id="account-h">Claude account</h2>
-      <div class="window-body account-body">
-        <div class="acct-status" id="acct-status" aria-live="polite">
-          <span class="chip" id="acct-chip">Checking…</span>
-          <span id="acct-detail"></span>
-        </div>
-        <p class="hint">Your agents run on Claude models through your own <strong>Claude Console</strong> account, billed per token to that account. Each run is still capped by its budget. A Claude Pro or Max subscription can't be used here: Anthropic only allows apps like this one to use API keys.</p>
-
-        <div class="acct-grid">
-          <div class="acct-connect" id="acct-connect">
-            <h3>Connect</h3>
-            <form id="acct-key-form" autocomplete="off">
-              <label for="acct-key">API key</label>
-              <input id="acct-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-api03-…" maxlength="400">
-              <p class="hint">Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">platform.claude.com → API keys</a>. It is stored in your system's credential store (Windows Credential Manager on this machine), never in the database, the logs or the browser.</p>
-              <div class="row wrap">
-                <button class="pxbtn primary" type="submit" id="acct-save">Save key</button>
-              </div>
-            </form>
-            <details class="acct-alt">
-              <summary>Or sign in with Anthropic's CLI</summary>
-              <p>Run <code>ant auth login</code> in a terminal. It signs you in to your Console organisation through Anthropic's own page, and AI Corp picks it up without seeing any secret. Then refresh this page.</p>
-            </details>
-          </div>
-
-          <div class="acct-actions">
-            <h3>Check it</h3>
-            <div class="row wrap">
-              <button class="pxbtn" type="button" id="acct-test">Test connection</button>
-              <button class="pxbtn danger" type="button" id="acct-clear" hidden>Forget key</button>
-            </div>
-            <p class="hint" id="acct-test-out">Sends one tiny message to Claude Haiku 5.5 (a fraction of a cent).</p>
-          </div>
-        </div>
-
-        <form class="acct-models" id="acct-models">
-          <h3>Models</h3>
-          <div class="table-scroll">
-            <table class="roles">
-              <thead><tr><th scope="col">Seat</th><th scope="col">Model</th><th scope="col">Thinking effort</th></tr></thead>
-              <tbody id="acct-model-rows"></tbody>
-            </table>
-          </div>
-          <div class="row wrap">
-            <button class="pxbtn" type="submit" id="acct-models-save">Save models</button>
-            <span class="hint" id="acct-models-out"></span>
-          </div>
-        </form>
-      </div>
-    </section>
-    <section class="runs window" aria-labelledby="runs-h">
-      <h2 class="window-title" id="runs-h">Runs</h2>
-      <ul class="run-list" id="run-list"><li class="empty">Loading runs…</li></ul>
-    </section>
-    <section class="library window" aria-labelledby="library-h">
-      <h2 class="window-title" id="library-h">Company library</h2>
-      <div class="window-body library-body">
-        <div>
-          <h3>Templates</h3>
-          <ul class="template-list" id="template-list"><li class="empty">Loading templates…</li></ul>
-        </div>
-        <div>
-          <h3>Handbook</h3>
-          <p class="hint">Lessons the company wrote down at the end of past runs. The CEO reads the relevant ones when it plans.</p>
-          <ul class="lesson-list" id="lesson-list"><li class="empty">Loading lessons…</li></ul>
-        </div>
-      </div>
-    </section>
-  </main>
 
   <main id="office" class="office" hidden>
   <nav class="rail" id="rail" aria-label="Sections">
-    <button class="rail-btn rail-new" id="rail-newrun" type="button" data-panel="newrun" aria-pressed="false" aria-controls="drawer" title="Give the company a new goal (N)">
-      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v4h4v2H7v4H5V7H1V5h4z"/></svg></span><span class="rail-label">New run</span>
+    <button class="rail-btn" id="rail-runs" type="button" data-panel="runs" aria-pressed="false" aria-controls="drawer" title="All projects: open or replay one">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 1h10v2H1zM1 5h10v2H1zM1 9h10v2H1z"/></svg></span><span class="rail-label">Runs</span><span class="rail-badge" id="rail-runs-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-connect" type="button" data-panel="connect" aria-pressed="false" aria-controls="drawer" title="Connect Claude or ChatGPT, and pick the models">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 4h3v4H2zM7 4h3v4H7zM5 5h2v2H5zM3 2h1v2H3zM8 8h1v2H8z"/></svg></span><span class="rail-label">Connect</span><span class="rail-badge" id="rail-connect-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-library" type="button" data-panel="library" aria-pressed="false" aria-controls="drawer" title="Company templates and the handbook">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 2h3v8H1zM5 2h3v8H5zM9 3l2-1 1 7-2 1z"/></svg></span><span class="rail-label">Library</span><span class="rail-badge" id="rail-library-badge" hidden></span>
+    </button>
+    <button class="rail-btn rail-company-last" id="rail-metrics" type="button" data-panel="metrics" aria-pressed="false" aria-controls="drawer" title="Tokens, dollars, calls and alerts">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 10h10v1H1zM2 6h2v4H2zM5 3h2v7H5zM8 5h2v5H8z"/></svg></span><span class="rail-label">Metrics</span><span class="rail-badge" id="rail-metrics-badge" hidden></span>
     </button>
     <button class="rail-btn" id="rail-team" type="button" data-panel="team" aria-pressed="false" aria-controls="drawer" title="Team">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h3v3H2zM7 2h3v3H7zM1 6h5v4H1zM6 6h5v4H6z"/></svg></span><span class="rail-label">Team</span><span class="rail-badge" id="rail-team-badge" hidden></span>
@@ -195,6 +104,24 @@
         <div class="wall" id="wall"></div>
         <div class="floor" id="floor"></div>
       </div>
+      <form class="prompt-bar" id="prompt-bar" autocomplete="off">
+        <div class="pb-modes" role="radiogroup" aria-label="What the prompt does">
+          <button class="pb-mode" type="button" id="pb-new" role="radio" aria-checked="true">New project</button>
+          <button class="pb-mode" type="button" id="pb-msg" role="radio" aria-checked="false" disabled>Message the CEO</button>
+        </div>
+        <textarea id="pb-text" rows="1" maxlength="4000" aria-label="Your prompt to the CEO" placeholder="Give the CEO a goal, e.g. Build a URL shortener API with tests"></textarea>
+        <details class="pb-opts" id="pb-opts">
+          <summary>Options</summary>
+          <div class="pb-opts-body">
+            <label for="pb-template">Template</label>
+            <select id="pb-template"><option value="">Default</option><option value="auto">Let the CEO pick</option></select>
+            <label for="pb-budget">Budget cap (USD)</label>
+            <input id="pb-budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
+          </div>
+        </details>
+        <button class="pxbtn primary" type="submit" id="pb-send">Start</button>
+        <p class="pb-note" id="pb-note" hidden></p>
+      </form>
     </section>
 
     <aside class="drawer window" id="drawer" aria-labelledby="drawer-title" hidden>
@@ -203,26 +130,78 @@
         <button class="pxbtn small" type="button" id="drawer-close" aria-label="Close panel">Close</button>
       </header>
       <div class="drawer-body">
-        <section class="panel panel-newrun" id="panel-newrun" hidden aria-labelledby="drawer-title">
-          <p class="hint">Hand the company a new project. The CEO proposes an org chart for you to approve, then the team works until the independent tester gives a verdict. The run you are watching keeps going.</p>
-          <p class="notice" id="nr-connect-notice" hidden>Your Claude account isn't connected. <a href="./#account">Connect it on the home screen</a> first.</p>
-          <form id="nr-form">
-            <label for="nr-goal">Goal</label>
-            <textarea id="nr-goal" name="goal" rows="5" required maxlength="4000" placeholder="Build a URL shortener API with tests"></textarea>
-            <p class="hint nr-count" id="nr-count">0 / 4000</p>
-            <label for="nr-template">Template</label>
-            <select id="nr-template" name="template">
-              <option value="">Default</option>
-              <option value="auto">Let the CEO pick</option>
-            </select>
-            <label for="nr-budget">Budget cap (USD)</label>
-            <input id="nr-budget" name="budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
-            <div class="row wrap nr-actions">
-              <button class="pxbtn primary" type="submit" id="nr-start">Start run</button>
-              <span class="hint">Ctrl+Enter starts it</span>
+        <section class="panel" id="panel-runs" hidden aria-labelledby="drawer-title">
+          <ul class="run-list" id="run-list"><li class="empty">Loading projects…</li></ul>
+        </section>
+        <section class="panel panel-connect" id="panel-connect" hidden aria-labelledby="drawer-title">
+          <p class="notice" id="connect-notice" hidden></p>
+          <section class="acct-card" aria-labelledby="claude-h">
+            <h3 id="claude-h">Claude</h3>
+            <div class="acct-status" aria-live="polite"><span class="chip" id="acct-chip">Checking…</span> <span id="acct-detail"></span></div>
+            <p class="hint">Signs in to your <strong>Claude Console</strong> account on Anthropic's own page (usage is billed per token to that account). This is the way Anthropic allows apps like this one to connect. To use your own Pro or Max plan instead, see Claude plan below.</p>
+            <div class="row wrap">
+              <button class="pxbtn primary" type="button" id="claude-signin">Sign in with Claude</button>
+              <button class="pxbtn danger" type="button" id="claude-signout" hidden>Sign out</button>
+              <button class="pxbtn" type="button" id="acct-test">Test</button>
+            </div>
+            <p class="hint" id="claude-out"></p>
+            <p class="hint" id="acct-test-out"></p>
+            <details class="acct-alt" id="acct-key-box">
+              <summary>Use an API key instead</summary>
+              <form id="acct-key-form" autocomplete="off">
+                <label for="acct-key">API key</label>
+                <input id="acct-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-api03-…" maxlength="400">
+                <p class="hint">Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">platform.claude.com → API keys</a>. Stored in your system's credential store, never in the database, the logs or the browser.</p>
+                <div class="row wrap">
+                  <button class="pxbtn" type="submit" id="acct-save">Save key</button>
+                  <button class="pxbtn danger" type="button" id="acct-clear" hidden>Forget key</button>
+                </div>
+              </form>
+            </details>
+          </section>
+          <section class="acct-card" aria-labelledby="plan-h">
+            <h3 id="plan-h">Claude plan (personal use)</h3>
+            <div class="acct-status" aria-live="polite"><span class="chip" id="plan-chip">Checking…</span> <span id="plan-detail"></span></div>
+            <p class="hint">Runs seats on your own Claude Pro or Max plan through Claude Code on this computer. You sign in to Claude Code yourself; AI Corp never sees a password or token. <strong>Anthropic has not approved this for third-party apps</strong>: use it only for yourself, at your own risk to your Claude account, and never on a shared server. Budgets show what the same work would cost on the API.</p>
+            <p class="hint" id="plan-how"></p>
+            <div class="row wrap">
+              <button class="pxbtn" type="button" id="plan-refresh">Check again</button>
+              <button class="pxbtn" type="button" id="plan-test">Test</button>
+            </div>
+            <p class="hint" id="plan-out"></p>
+          </section>
+          <section class="acct-card" aria-labelledby="gpt-h">
+            <h3 id="gpt-h">ChatGPT</h3>
+            <div class="acct-status" aria-live="polite"><span class="chip" id="gpt-chip">Checking…</span> <span id="gpt-detail"></span></div>
+            <p class="hint">Uses your ChatGPT plan through OpenAI's own sign-in. AI Corp never sees your password; usage counts against your plan's limits (see <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT Settings → Usage</a>).</p>
+            <div class="row wrap">
+              <button class="pxbtn primary" type="button" id="gpt-connect">Continue with ChatGPT</button>
+              <button class="pxbtn danger" type="button" id="gpt-signout" hidden>Sign out</button>
+            </div>
+            <p class="hint" id="gpt-out"></p>
+          </section>
+          <form class="acct-models" id="acct-models">
+            <h3>Models per seat</h3>
+            <div class="table-scroll">
+              <table class="roles">
+                <thead><tr><th scope="col">Seat</th><th scope="col">Model</th><th scope="col">Effort</th></tr></thead>
+                <tbody id="acct-model-rows"></tbody>
+              </table>
+            </div>
+            <div class="row wrap">
+              <button class="pxbtn" type="submit" id="acct-models-save">Save models</button>
+              <span class="hint" id="acct-models-out"></span>
             </div>
           </form>
         </section>
+        <section class="panel" id="panel-library" hidden aria-labelledby="drawer-title">
+          <h3>Templates</h3>
+          <ul class="template-list" id="template-list"><li class="empty">Loading templates…</li></ul>
+          <h3>Handbook</h3>
+          <p class="hint">Lessons the company wrote down at the end of past runs. The CEO reads the relevant ones when it plans.</p>
+          <ul class="lesson-list" id="lesson-list"><li class="empty">Loading lessons…</li></ul>
+        </section>
+        <section class="panel panel-metrics" id="panel-metrics" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-team" hidden aria-labelledby="drawer-title">
           <ol class="team-list" id="team-list"></ol>
         </section>

@@ -144,5 +144,6 @@ def test_build_services_caps_output_tokens(settings: Any) -> None:
     from aicorp.services import build_services
 
     settings.max_tokens_per_call = 777
-    llm = build_services(settings).llm
+    # the client routes by provider; every non-ChatGPT model goes through LangChainLLM
+    llm = build_services(settings).llm.route("anthropic:claude-haiku-5-5")
     assert isinstance(llm, LangChainLLM) and llm.max_tokens == 777

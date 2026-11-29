@@ -49,8 +49,12 @@ uv run aicorp replay <run_id> --step   # the run, event by event, with no LLM ca
 uv run aicorp serve --fake --demo shortener      # http://127.0.0.1:8765
 ```
 
-- **Home:** start a run, pick a template, browse the **company library** (templates and
-  the handbook of lessons from past runs), and see recent runs.
+- **One page, the office:** it opens on the office with no project open. Type a goal in the
+  **prompt bar** under the floor and press Enter: the CEO proposes an org for you to approve.
+  While a project's team is working, switch the bar to **Message the CEO** to tell it
+  something mid-run (it reads your message on its next turn). The side menu holds **Runs**
+  (every project: open or replay), **Connect** (Claude and ChatGPT, models per seat),
+  **Library** (templates and the handbook) and **Metrics**, plus the project's own panels.
 - **The living office:** a pixel-art office, seen straight on from a little above and filling the screen, where the company moves. New hires
   walk in through the door and find a desk; working agents type (their screen glows green);
   a memo sends the sender over to the recipient's desk; meetings gather everyone at the
@@ -67,14 +71,40 @@ uv run aicorp serve --fake --demo shortener      # http://127.0.0.1:8765
 - **Approval dialog:** seats, spec, criteria, test command and the cost forecast.
 - **Kill run:** stops every agent within one LLM call.
 - **Replay:** scrub through any finished run.
-- **`/dashboard/`:** metrics across runs and alerts.
+- **Metrics** (side menu): spend, tokens, calls, errors and alerts across projects and for
+  the one you are watching.
 
 To serve beyond localhost, set `AICORP_API_TOKEN` and open `/?token=<token>` once.
 
 ## 4. Real models
 
-Connect your Claude Console account (an API key; a Claude Pro/Max subscription cannot be
-used by apps like this one) in the **Claude account** panel on the home screen, or:
+Open **Connect** in the office's side menu. Three ways to give the company models:
+
+- **Claude:** **Sign in with Claude** opens Anthropic's own sign-in page for your Claude
+  Console account (it runs Anthropic's CLI, `ant auth login`; install `ant` from
+  github.com/anthropics/anthropic-cli/releases first). Or use an API key. Billed per token.
+  This is the way Anthropic allows apps like this one to connect.
+- **Claude plan (personal use, not approved by Anthropic):** seats run on your own Pro or
+  Max plan through Claude Code on this computer. Install Claude Code, run
+  `claude auth login` in a terminal, press **Check again**, then pick a *Claude plan* model
+  for a seat. AI Corp never sees a password or token; it only asks `claude auth status`.
+  Anthropic's Agent SDK terms do not allow third-party apps to use plan logins unless
+  Anthropic approved them, so this is at your own risk to your Claude account: use it only
+  for yourself. Runs with plan seats are refused unless the server is on 127.0.0.1, plan
+  calls go one at a time, and `aicorp worker` needs `--parallel 1`. Claude Code's own tools,
+  MCP servers, settings, hooks and CLAUDE.md are off for agent turns, so every action still
+  passes AI Corp's gate. Budgets charge what the same model would cost on the API. If the
+  plan's usage limit is reached, the turn fails with a plain message (wait for the reset or
+  move the seats to Console models).
+- **ChatGPT:** **Continue with ChatGPT** opens OpenAI's own sign-in in a new tab ("Sign in
+  with ChatGPT", which OpenAI offers for locally run apps). Allow "Use your ChatGPT plan";
+  agents then run on your plan's models, counted against your plan's limits (ChatGPT
+  Settings > Usage). Open the office as `http://127.0.0.1:8765/` for this (OpenAI only
+  redirects back to 127.0.0.1). Budgets still cap ChatGPT work at a notional
+  $1 / $4 per million tokens.
+
+Pick a model and effort for the CEO, the tester and everyone else in the same panel. From the
+terminal (Claude only):
 
 ```bash
 uv run aicorp account set-key          # hidden prompt; stored in the OS keyring

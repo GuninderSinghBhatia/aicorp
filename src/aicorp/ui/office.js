@@ -158,12 +158,13 @@ export function streamUrl(runId, afterSeq) {
   return `/api/runs/${encodeURIComponent(runId)}/stream?after_seq=${Math.max(0, afterSeq | 0)}`;
 }
 
-/** Route from location.search: {mode: "home"|"live"|"replay", runId}. */
+/** Route from location.search: {mode: "lobby"|"live"|"replay", runId}. The lobby is the
+ *  office with no project open (the start page). */
 export function parseRoute(search) {
   const q = new URLSearchParams(search || "");
   if (q.get("replay")) return { mode: "replay", runId: q.get("replay") };
   if (q.get("run")) return { mode: "live", runId: q.get("run") };
-  return { mode: "home", runId: null };
+  return { mode: "lobby", runId: null };
 }
 
 /** Escape text for innerHTML. */

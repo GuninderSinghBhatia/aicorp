@@ -25,6 +25,7 @@ from aicorp.api.schemas import (
     ActionAccepted,
     ApproveRequest,
     KillRequest,
+    MessageRequest,
     RunSummary,
     SayRequest,
     StartRunRequest,
@@ -232,7 +233,7 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         from aicorp import account, credentials
 
         try:
-            account.require_connected(settings, fake=fake)
+            account.require_runnable(settings, fake=fake, bind_host=bind_host)
         except credentials.CredentialError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=409)  # type: ignore[return-value]
         return ActionAccepted(run_id=ctl.start(req), action="start")
@@ -292,6 +293,11 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         ctl.say(run_id, req)
         return ActionAccepted(run_id=run_id, action="say")
 
+    @app.post("/api/runs/{run_id}/message", status_code=202, response_model=ActionAccepted)
+    def message(run_id: str, req: MessageRequest) -> ActionAccepted:
+        ctl.message(run_id, req.text)
+        return ActionAccepted(run_id=run_id, action="message")
+
     @app.post("/api/runs/{run_id}/kill", status_code=200, response_model=ActionAccepted)
     def kill(run_id: str, req: KillRequest | None = None) -> ActionAccepted:
         ctl.kill(run_id, (req or KillRequest()).reason)
@@ -306,9 +312,6 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
 
     app.include_router(account_api.router)  # Claude account: connect, test, models
     # Static UI last, so it never shadows an /api route.
-    if (UI_DIR / "dashboard").is_dir():  # V5 S3: observability dashboard
-        app.mount("/dashboard", StaticFiles(directory=str(UI_DIR / "dashboard"), html=True),
-                  name="dashboard")
     if UI_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
     return app

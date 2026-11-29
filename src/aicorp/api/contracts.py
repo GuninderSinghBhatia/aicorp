@@ -50,6 +50,11 @@ class RunController(Protocol):
         waits on something else. NotFound / WrongState (no meeting seat waiting) / Busy."""
         ...
 
+    def message(self, run_id: str, text: str) -> None:
+        """Put a memo from the owner in the CEO's inbox (the dispatcher gives the CEO a
+        turn to read it). NotFound / WrongState (the run is not working, or has no CEO)."""
+        ...
+
     def kill(self, run_id: str, reason: str) -> None:
         """Engage the kill switch now (idempotent). NotFound. A run that already ended is
         left as is (no error)."""

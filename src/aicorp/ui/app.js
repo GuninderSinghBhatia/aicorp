@@ -73,14 +73,14 @@ function scheduleRender() {
 
 const swatchOf = (a) => (a ? teamSwatch(a.team, a.protected) : OWNER);
 
-// ---------------------------------------------------------------- home
+// ---------------------------------------------------------------- company panels (runs, library)
 
 async function loadRuns() {
   const list = $("run-list");
   try {
     const runs = await api.runs();
     if (!runs.length) {
-      list.innerHTML = `<li class="empty">No runs yet. Give the company a goal above and the floor fills up as the CEO hires.</li>`;
+      list.innerHTML = `<li class="empty">No projects yet. Type a goal in the bar under the office: the CEO proposes an org and the floor fills up as it hires.</li>`;
       return;
     }
     list.innerHTML = runs.map((r) => {
@@ -90,12 +90,12 @@ async function loadRuns() {
       const st = r.killed && !ended ? "halted" : r.status;
       return `<li class="run-item">
         <div class="run-main">
-          <a class="run-goal" href="?run=${id}">${esc(r.goal)}</a>
+          <a class="run-goal" href="?run=${id}"${r.run_id === route.runId ? ' aria-current="page"' : ""}>${esc(r.goal)}</a>
           <p class="run-meta"><span class="chip" data-status="${esc(st)}">${esc(statusLabel(r.status, r.killed))}</span>
           <span class="num">${esc(usd(r.spent_usd))} of ${esc(usd(r.cap_usd))}</span><span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
         </div>
         <div class="run-actions">
-          <a class="pxbtn" href="?run=${id}">${ended ? "Open" : "Enter office"}</a>
+          <a class="pxbtn" href="?run=${id}">Open</a>
           ${ended ? `<a class="pxbtn" href="?replay=${id}">Replay</a>` : ""}
         </div>
       </li>`;
@@ -112,7 +112,7 @@ async function loadLibrary() {
   try {
     const templates = await api.templates();
     const list = Array.isArray(templates) ? templates : [];
-    const sel = $("template");
+    const sel = $("pb-template");
     for (const t of list) {
       const name = String(t.name || "");
       if (!name || [...sel.options].some((o) => o.value === name)) continue;
@@ -130,8 +130,10 @@ async function loadLibrary() {
       </li>`;
     }).join("") : `<li class="empty">No templates yet.</li>`;
     tl.querySelectorAll("[data-use-template]").forEach((b) => b.addEventListener("click", () => {
-      $("template").value = b.dataset.useTemplate;
-      $("goal").focus();
+      $("pb-template").value = b.dataset.useTemplate;
+      setPromptMode("new");
+      $("pb-opts").open = true;
+      $("pb-text").focus();
     }));
   } catch (err) {
     tl.innerHTML = `<li class="empty">Templates are not available (${esc(errorText(err))}).</li>`;
@@ -153,7 +155,7 @@ const ACCT_METHOD = {
   env: "ANTHROPIC_API_KEY environment variable",
   keyring: "key saved in your system's credential store",
   file: "key saved in an owner-only file",
-  profile: "Anthropic CLI login (ant auth login)",
+  profile: "signed in with Claude (Console)",
 };
 const SEAT_LABEL = { ceo: "CEO", tester: "Tester (independent)", default: "Everyone else" };
 const modelLabel = (id) => id.replace(/^anthropic:claude-/, "Claude ").replace(/-(\d+)-(\d+)$/, " $1.$2")
@@ -172,19 +174,80 @@ function renderAccount(a) {
   } else {
     chip.dataset.state = "missing";
     chip.textContent = "Not connected";
-    $("acct-detail").textContent = "Add a Claude Console API key to run real agents.";
+    $("acct-detail").textContent = a.claude_signing_in ? "Finish signing in on Anthropic's page in your browser." : "";
+  }
+  const signedIn = a.method === "profile";
+  $("claude-signin").hidden = !!a.connected;
+  $("claude-signout").hidden = !signedIn;
+  $("claude-signin").disabled = !!a.claude_signing_in;
+  if (!a.connected && !a.claude_cli) {
+    $("claude-out").innerHTML = `Sign in with Claude uses Anthropic's own CLI, which isn't installed on this computer: get <code>ant</code> from <a href="https://github.com/anthropics/anthropic-cli/releases" target="_blank" rel="noopener noreferrer">its releases page</a>, or use an API key below.`;
+  } else if (a.connected && (a.method === "keyring" || a.method === "file" || a.method === "env")) {
+    $("claude-out").textContent = "";
   }
   $("acct-clear").hidden = !(a.method === "keyring" || a.method === "file");
   $("acct-test").disabled = !a.connected;
-  $("connect-notice").hidden = !a.needs_connection;
-  $("start-btn").disabled = !!a.needs_connection;
+
+  const g = a.chatgpt || {};
+  const gchip = $("gpt-chip");
+  if (a.fake) {
+    gchip.dataset.state = "fake";
+    gchip.textContent = "Demo mode";
+    $("gpt-detail").textContent = "";
+  } else if (g.connected) {
+    gchip.dataset.state = "connected";
+    gchip.textContent = "Connected";
+    $("gpt-detail").textContent = g.email ? `as ${g.email}` : "";
+  } else {
+    gchip.dataset.state = "missing";
+    gchip.textContent = "Not connected";
+    $("gpt-detail").textContent = g.registered ? "Signed out: continue to sign in again." : "";
+  }
+  $("gpt-connect").hidden = !!g.connected;
+  $("gpt-signout").hidden = !g.connected;
+
+  const p = a.claude_plan || {};
+  const pchip = $("plan-chip");
+  if (a.fake) {
+    pchip.dataset.state = "fake";
+    pchip.textContent = "Demo mode";
+    $("plan-detail").textContent = "";
+  } else if (p.signed_in) {
+    pchip.dataset.state = "connected";
+    pchip.textContent = "Signed in";
+    $("plan-detail").textContent = p.plan ? `Claude Code · ${p.plan} plan` : "Claude Code";
+  } else {
+    pchip.dataset.state = "missing";
+    pchip.textContent = p.installed ? "Not signed in" : "Claude Code not installed";
+    $("plan-detail").textContent = "";
+  }
+  const cmd = esc(p.login_command || "claude auth login");
+  $("plan-how").innerHTML = p.signed_in
+    ? "Pick a <em>Claude plan</em> model for a seat below to use it. Seats on it take turns, one call at a time."
+    : p.installed
+      ? `Sign in to Claude Code in a terminal on this computer: <code>${cmd}</code>, then press Check again.`
+      : `Install Claude Code from <a href="${esc(p.install_url || "https://code.claude.com/docs/en/setup")}" target="_blank" rel="noopener noreferrer">its setup page</a>, run <code>${cmd}</code> in a terminal, then press Check again.`;
+  $("plan-test").disabled = !p.signed_in || !!a.fake;
+
+  account = a;
+  const missing = Array.isArray(a.missing) ? a.missing : [];
+  $("connect-notice").hidden = !missing.length;
+  $("connect-notice").textContent = missing.length
+    ? `Connect ${missing.join(" and ")} before starting a project: the seats below use ${missing.length > 1 ? "their" : "its"} models.` : "";
+  $("rail-connect-badge").hidden = !missing.length;
+  $("rail-connect-badge").textContent = "!";
+  $("rail-connect-badge").dataset.tone = "attention";
+  syncPromptBar();
 
   const models = Array.isArray(a.models) ? a.models : [];
   const efforts = Array.isArray(a.effort_levels) ? a.effort_levels : [];
   $("acct-model-rows").innerHTML = Object.keys(SEAT_LABEL).map((role) => {
     const cur = (a.role_models || {})[role] || "";
     const eff = (a.role_effort || {})[role] || "";
-    const opts = models.map((m) => `<option value="${esc(m.id)}"${m.id === cur ? " selected" : ""}>${esc(modelLabel(m.id))} · $${esc(String(m.input_per_mtok))} / $${esc(String(m.output_per_mtok))} per M tokens</option>`).join("")
+    const price = (m) => (m.provider === "chatgpt" ? "your ChatGPT plan"
+      : m.provider === "claude_plan" ? "your Claude plan"
+        : `$${m.input_per_mtok} / $${m.output_per_mtok} per M tokens`);
+    const opts = models.map((m) => `<option value="${esc(m.id)}"${m.id === cur ? " selected" : ""}>${esc(m.label || modelLabel(m.id))} · ${esc(price(m))}</option>`).join("")
       + (cur && !models.some((m) => m.id === cur) ? `<option value="" selected disabled>${esc(cur)} (set outside this panel)</option>` : "");
     const effOpts = efforts.map((e) => `<option value="${esc(e)}"${e === eff ? " selected" : ""}>${esc(e)}</option>`).join("");
     return `<tr><th scope="row">${esc(SEAT_LABEL[role])}</th>
@@ -224,6 +287,58 @@ function bindAccount() {
     }
   });
   $("acct-test").addEventListener("click", runAccountTest);
+  $("gpt-connect").addEventListener("click", connectChatGPT);
+  $("plan-refresh").addEventListener("click", async () => {
+    try {
+      renderAccount(await api.claudePlanRefresh());
+      $("plan-out").textContent = "";
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  $("plan-test").addEventListener("click", async () => {
+    const out = $("plan-out");
+    const btn = $("plan-test");
+    btn.disabled = true;
+    out.className = "hint";
+    out.textContent = "Testing (Claude Code takes a few seconds to start)…";
+    try {
+      const r = await api.claudePlanTest();
+      if (r.ok) {
+        out.className = "hint acct-test-ok";
+        out.textContent = `Working: ${r.model} answered in ${r.latency_ms} ms on your plan (${r.tokens_in}+${r.tokens_out} tokens, about $${Number(r.api_equivalent_usd).toFixed(4)} at API prices).`;
+      } else {
+        out.className = "hint acct-test-bad";
+        out.textContent = `Failed: ${r.reason}`;
+      }
+    } catch (err) {
+      out.className = "hint acct-test-bad";
+      out.textContent = err && err.status === 409 ? err.message : errorText(err);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("claude-signin").addEventListener("click", signInClaude);
+  $("claude-signout").addEventListener("click", async () => {
+    try {
+      renderAccount(await api.claudeSignOut());
+      $("claude-out").textContent = "Signed out of Claude.";
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  $("gpt-signout").addEventListener("click", async () => {
+    try {
+      const a = await api.chatgptSignOut();
+      renderAccount(a);
+      $("gpt-out").textContent = a.revoked ? "Signed out." : "Signed out here; OpenAI did not confirm the revoke (you can disconnect AI Corporation in ChatGPT settings).";
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  window.addEventListener("message", (e) => {
+    if (e.origin === location.origin && e.data && e.data.aicorp === "chatgpt") loadAccount();
+  });
   $("acct-clear").addEventListener("click", async () => {
     try {
       renderAccount(await api.clearKey());
@@ -270,31 +385,184 @@ async function runAccountTest() {
   }
 }
 
-function initHome() {
-  $("home").hidden = false;
-  $("hero-art").innerHTML = buildingSvg();
-  loadRuns();
-  setInterval(loadRuns, 5000);
-  loadLibrary();
-  bindAccount();
-  loadAccount();
-  if (location.hash === "#account") $("account").scrollIntoView();
-  $("new-run-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const goal = $("goal").value.trim();
-    const budget = parseFloat($("budget").value);
-    if (!goal) return;
-    $("start-btn").disabled = true;
-    $("start-btn").textContent = "Starting…";
-    try {
-      const res = await api.startRun(goal, Number.isFinite(budget) ? budget : 0, $("template").value);
-      location.search = `?run=${encodeURIComponent(res.run_id)}`;
-    } catch (err) {
-      toast(errorText(err), "error");
-      $("start-btn").disabled = false;
-      $("start-btn").textContent = "Start run";
+let account = null; // the last /api/account answer (connections, models, what is missing)
+
+/** Run Anthropic's own Console sign-in (it opens in the browser); poll until signed in. */
+async function signInClaude() {
+  const out = $("claude-out");
+  try {
+    const r = await api.claudeSignIn();
+    out.textContent = r.started
+      ? "Anthropic's sign-in page is opening in your browser. Choose your organisation there; this panel updates when you're done."
+      : "A sign-in is already waiting in your browser.";
+    $("claude-signin").disabled = true;
+    let tries = 0;
+    const poll = setInterval(async () => {
+      tries += 1;
+      try {
+        const a = await api.account();
+        if (a.connected || !a.claude_signing_in || tries > 150) {
+          clearInterval(poll);
+          renderAccount(a);
+          out.textContent = a.connected ? "Signed in with Claude. Pick Claude models for any seat below."
+            : "The sign-in ended without connecting. Press the button to try again.";
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 2000);
+  } catch (err) {
+    out.textContent = err && err.status === 409 ? err.message : errorText(err);
+  }
+}
+
+/** Open OpenAI's sign-in in a new tab; the callback page tells us (or we poll) when done. */
+async function connectChatGPT() {
+  const out = $("gpt-out");
+  const tab = window.open("about:blank", "_blank");
+  try {
+    const { url } = await api.chatgptStart();
+    if (tab) tab.location = url;
+    else location.assign(url);
+    out.textContent = "Finish signing in in the new tab (OpenAI's own page). This panel updates when you're done.";
+    let tries = 0;
+    const poll = setInterval(async () => {
+      tries += 1;
+      try {
+        const a = await api.account();
+        if ((a.chatgpt && a.chatgpt.connected) || tries > 90) {
+          clearInterval(poll);
+          renderAccount(a);
+          if (a.chatgpt && a.chatgpt.connected) out.textContent = "ChatGPT connected. Pick ChatGPT models for any seat below.";
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 2000);
+  } catch (err) {
+    if (tab) tab.close();
+    out.textContent = errorText(err);
+  }
+}
+
+// ---------------------------------------------------------------- metrics panel
+
+async function loadMetrics() {
+  const el = $("panel-metrics");
+  const stat = (label, value) => `<div class="mstat"><span>${esc(label)}</span><strong class="num">${esc(String(value))}</strong></div>`;
+  const pct = (x) => (typeof x === "number" ? `${Math.round(x * 100)}%` : "–");
+  try {
+    const m = await api.metrics();
+    let html = `<h3>All projects</h3><div class="mstats">
+      ${stat("Projects", m.runs)}${stat("Success rate", pct(m.success_rate))}
+      ${stat("Spend", usd(m.totals.usd))}${stat("Tokens in / out", `${m.totals.tokens_in} / ${m.totals.tokens_out}`)}
+      ${stat("LLM errors / retries", `${m.totals.llm_errors} / ${m.totals.llm_retries}`)}${stat("Fallbacks", m.totals.fallbacks)}
+      ${stat("Hires / retirements", `${m.counts.hires} / ${m.counts.retirements}`)}${stat("Alerts", m.counts.alerts)}</div>`;
+    if (route.runId) {
+      try {
+        const r = await api.runMetrics(route.runId);
+        const t = r.totals;
+        html += `<h3>This project</h3><div class="mstats">
+          ${stat("Spend", usd(t.usd))}${stat("Tokens in / out", `${t.tokens_in} / ${t.tokens_out}`)}
+          ${stat("LLM calls", t.llm_calls)}${stat("Errors / retries", `${t.llm_errors} / ${t.llm_retries}`)}
+          ${stat("Tester attempts", r.counts.tester_attempts)}${stat("Verdict", r.verdict ? (r.verdict.passed ? "passed" : "failed") : "none yet")}</div>
+          <h3>Per agent</h3><div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Agent</th><th scope="col">Spend</th><th scope="col">Calls</th><th scope="col">Tokens</th></tr></thead><tbody>
+          ${r.agents.map((a) => `<tr><th scope="row">${esc(a.name)}<span>${esc(words(a.role))}</span></th><td class="num">${esc(usd(a.usd))}</td><td class="num">${esc(String(a.llm_calls))}</td><td class="num">${esc(`${a.tokens_in} / ${a.tokens_out}`)}</td></tr>`).join("")}
+          </tbody></table></div>
+          <h3>Alerts</h3>${r.alerts.length ? `<ul class="alerts">${r.alerts.map((a) => `<li>[${esc(a.kind)}] ${esc(a.message)}</li>`).join("")}</ul>` : "<p class=\"hint\">No alerts.</p>"}`;
+      } catch {
+        html += `<p class="hint">No metrics for this project yet.</p>`;
+      }
+    }
+    el.innerHTML = html;
+  } catch (err) {
+    el.innerHTML = `<p class="hint">${esc(errorText(err))}</p>`;
+  }
+}
+
+// ---------------------------------------------------------------- the prompt bar
+
+let promptMode = "new"; // "new": start a project; "msg": message the CEO of this run
+
+/** Messaging the CEO needs a run you are watching live whose team is working. */
+function canMessageCeo() {
+  const v = snap;
+  return route.mode === "live" && v.status === "running" && !v.killed
+    && Object.values(v.agents).some((a) => a.role === "ceo" && a.status !== "retired");
+}
+
+function setPromptMode(mode) {
+  promptMode = mode === "msg" && canMessageCeo() ? "msg" : "new";
+  $("pb-new").setAttribute("aria-checked", String(promptMode === "new"));
+  $("pb-msg").setAttribute("aria-checked", String(promptMode === "msg"));
+  $("pb-opts").hidden = promptMode !== "new";
+  $("pb-text").placeholder = promptMode === "new"
+    ? "Give the CEO a goal, e.g. Build a URL shortener API with tests"
+    : "Tell the CEO something; it reads it on its next turn";
+  syncPromptBar();
+}
+
+function syncPromptBar() {
+  const canMsg = canMessageCeo();
+  $("pb-msg").disabled = !canMsg;
+  $("pb-msg").title = canMsg ? "Send a message to this project's CEO" : "Open a project whose team is working to message its CEO";
+  if (promptMode === "msg" && !canMsg) {
+    promptMode = "new";
+    setPromptMode("new");
+    return;
+  }
+  const missing = account && Array.isArray(account.missing) ? account.missing : [];
+  const blocked = promptMode === "new" && missing.length > 0;
+  $("pb-send").disabled = blocked;
+  $("pb-send").textContent = promptMode === "new" ? "Start" : "Send";
+  const note = $("pb-note");
+  note.hidden = !blocked;
+  note.innerHTML = blocked ? `Connect ${esc(missing.join(" and "))} first: <button class="linkish" type="button" id="pb-connect">open Connect</button>` : "";
+  const link = $("pb-connect");
+  if (link) link.addEventListener("click", () => selectTab("connect", true));
+}
+
+function bindPromptBar() {
+  const text = $("pb-text");
+  const grow = () => {
+    text.style.height = "auto";
+    text.style.height = `${Math.min(text.scrollHeight, 160)}px`;
+    sizeIso();
+  };
+  text.addEventListener("input", grow);
+  text.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $("prompt-bar").requestSubmit();
     }
   });
+  $("pb-new").addEventListener("click", () => { setPromptMode("new"); text.focus(); });
+  $("pb-msg").addEventListener("click", () => { setPromptMode("msg"); text.focus(); });
+  $("prompt-bar").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const words_ = text.value.trim();
+    if (!words_) return text.focus();
+    const btn = $("pb-send");
+    btn.disabled = true;
+    try {
+      if (promptMode === "msg") {
+        await api.message(route.runId, words_);
+        text.value = "";
+        grow();
+        toast("Sent to the CEO. It reads it on its next turn.");
+      } else {
+        const budget = parseFloat($("pb-budget").value);
+        const res = await api.startRun(words_, Number.isFinite(budget) ? budget : 0, $("pb-template").value);
+        location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
+        return;
+      }
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+    btn.disabled = false;
+    syncPromptBar();
+  });
+  setPromptMode("new");
 }
 
 // ---------------------------------------------------------------- office rendering
@@ -322,6 +590,7 @@ function renderAll() {
   const meeting = focusMeeting(v);
   const inMeeting = new Set(meeting && meeting.open ? meeting.participant_names : []);
   renderBar(v);
+  syncPromptBar();
   renderStage(v, meeting, inMeeting);
   renderTeam(v, inMeeting);
   renderFeed(v);
@@ -345,6 +614,16 @@ function ownerPending(v) {
 function renderBar(v) {
   $("bar-run").hidden = false;
   $("bar-tools").hidden = false;
+  const lobby = route.mode === "lobby";
+  for (const id of ["bar-status", "tb-sandbox", "bar-spend"]) $(id).hidden = lobby;
+  if (lobby) {
+    $("bar-goal").textContent = "No project open: give the CEO a goal below, or open one from Runs";
+    $("bar-goal").title = "";
+    $("tb-items").hidden = true;
+    $("tb-replay").hidden = true;
+    $("kill").hidden = true;
+    return;
+  }
   $("bar-goal").textContent = v.goal || "Connecting to the run…";
   $("bar-goal").title = v.goal;
   const st = $("bar-status");
@@ -562,6 +841,7 @@ async function mountScene() {
       },
       onError: sceneFailed,
     });
+    window.aicorpScene = scene; // for debugging from the browser console
     sceneJump = true;
   } catch (err) {
     sceneFailed(err);
@@ -612,8 +892,10 @@ function sizeIso() {
   // office's bottom padding, and the body's bottom padding (it keeps the fixed replay bar
   // clear). The side menu is not counted: it caps its own height.
   const px = (el, prop) => parseFloat(getComputedStyle(el)[prop]) || 0;
+  const bar = $("prompt-bar");
   const below = px($("stage"), "borderBottomWidth") + px($("stage"), "paddingBottom")
-    + px($("office"), "paddingBottom") + px(document.body, "paddingBottom") + px(document.body, "marginBottom");
+    + px($("office"), "paddingBottom") + px(document.body, "paddingBottom") + px(document.body, "marginBottom")
+    + (bar && !bar.hidden ? bar.getBoundingClientRect().height + px(bar, "marginTop") : 0);
   const h = Math.max(280, Math.floor(window.innerHeight - top - below));
   if (iso.style.height !== `${h}px`) iso.style.height = `${h}px`; // the scene's ResizeObserver refits
 }
@@ -904,9 +1186,11 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["newrun", "team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
+const TABS = ["runs", "connect", "library", "metrics", "team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
+const COMPANY_TABS = ["runs", "connect", "library", "metrics"]; // work with or without a project open
+const TAB_LOADERS = { runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics() };
 const TAB_TITLE = {
-  newrun: "New run", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
+  runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
   memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
@@ -927,6 +1211,7 @@ function selectTab(name, focus = false, { toggle = false } = {}) {
     btn.setAttribute("aria-pressed", String(t === name));
   }
   $("drawer").querySelector(".drawer-body").scrollTop = 0;
+  if (TAB_LOADERS[name]) TAB_LOADERS[name]();
   rememberTab(name);
   if (focus) $("drawer-close").focus({ preventScroll: true });
 }
@@ -1149,77 +1434,12 @@ function openActionItem() {
   }
 }
 
-// ---------------------------------------------------------------- new run from inside the office
-
-let nrTemplatesLoaded = false;
-
-/** Fill the panel's template picker once (built-in and saved templates). */
-async function loadNewRunTemplates() {
-  if (nrTemplatesLoaded) return;
-  nrTemplatesLoaded = true;
-  try {
-    const list = await api.templates();
-    const sel = $("nr-template");
-    for (const t of Array.isArray(list) ? list : []) {
-      const name = String(t.name || "");
-      if (!name || [...sel.options].some((o) => o.value === name)) continue;
-      sel.add(new Option(`${name}${t.builtin ? "" : " (saved)"}`, name));
-    }
-  } catch {
-    nrTemplatesLoaded = false; // Default and "Let the CEO pick" still work; retry next open
-  }
-}
-
-function openNewRun() {
-  selectTab("newrun");
-  loadNewRunTemplates();
-  api.account().then((a) => {
-    $("nr-connect-notice").hidden = !a.needs_connection;
-    $("nr-start").disabled = !!a.needs_connection;
-  }).catch(() => {});
-  $("nr-goal").focus({ preventScroll: true });
-}
-
-function bindNewRun() {
-  const goal = $("nr-goal");
-  const count = () => { $("nr-count").textContent = `${goal.value.length} / 4000`; };
-  goal.addEventListener("input", count);
-  goal.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      $("nr-form").requestSubmit();
-    }
-  });
-  $("nr-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const text = goal.value.trim();
-    if (!text) {
-      goal.focus();
-      return;
-    }
-    const budget = parseFloat($("nr-budget").value);
-    const btn = $("nr-start");
-    btn.disabled = true;
-    btn.textContent = "Starting…";
-    try {
-      const res = await api.startRun(text, Number.isFinite(budget) ? budget : 0, $("nr-template").value);
-      location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
-    } catch (err) {
-      toast(errorText(err), "error");
-      btn.disabled = false;
-      btn.textContent = "Start run";
-    }
-  });
-}
-
 function bindOfficeControls() {
   for (const t of TABS) {
-    $(`rail-${t}`).addEventListener("click", () => {
-      if (t === "newrun" && openTab !== "newrun") return openNewRun();
-      selectTab(t, false, { toggle: true });
-    });
+    $(`rail-${t}`).addEventListener("click", () => selectTab(t, false, { toggle: true }));
   }
-  bindNewRun();
+  bindPromptBar();
+  bindAccount();
   $("drawer-close").addEventListener("click", closeDrawer);
   $("rail").addEventListener("keydown", (e) => {
     const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
@@ -1269,7 +1489,8 @@ function bindOfficeControls() {
     if (e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
     if (e.key === "n" || e.key === "N") {
       e.preventDefault();
-      openNewRun();
+      setPromptMode("new");
+      $("pb-text").focus();
       return;
     }
     if (/^[1-9]$/.test(e.key)) {
@@ -1511,18 +1732,17 @@ async function initReplay() {
 
 function boot() {
   $("brand-mark").innerHTML = buildingSvg("mark").replace('class="px building"', 'class="px building mini-mark"');
-  if (route.mode === "home") {
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") $("kill-confirm").hidden = true;
-    });
-    initHome();
-    return;
-  }
+  // One page: the office. With no project open (the lobby) only the company panels show.
   $("office").hidden = false;
+  if (route.mode === "lobby") {
+    for (const t of TABS) if (!COMPANY_TABS.includes(t)) $(`rail-${t}`).hidden = true;
+    $("office").dataset.lobby = "true";
+  }
   bindOfficeControls();
+  loadAccount(); // connections decide whether the prompt bar can start a project
+  loadLibrary(); // fills the prompt bar's template picker
   const hashTab = tabFromHash();
-  if (hashTab === "newrun") openNewRun();
-  else if (hashTab) selectTab(hashTab);
+  if (hashTab) selectTab(hashTab);
   $("tb-view").addEventListener("click", toggleFloor);
   $("iso-in").addEventListener("click", () => scene && scene.zoomBy(1));
   $("iso-out").addEventListener("click", () => scene && scene.zoomBy(-1));
@@ -1530,7 +1750,8 @@ function boot() {
   render();
   mountScene();
   if (route.mode === "live") initLive();
-  else initReplay();
+  else if (route.mode === "replay") initReplay();
+  else $("pb-text").focus({ preventScroll: true });
 }
 
 boot();

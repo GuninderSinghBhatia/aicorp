@@ -639,17 +639,46 @@ def anthropic_chat_model(model_id: str, *, settings: Any, max_tokens: int | None
     return chat
 
 
+class RoutingLLM:
+    """Sends each call to the client for its model's provider: "chatgpt:" models run on the
+    owner's ChatGPT plan, "claude-plan:" models on the owner's Claude plan through the Claude
+    Code CLI, everything else through LangChain."""
+
+    def __init__(self, default: LLMClient, routes: dict[str, LLMClient]) -> None:
+        self.default = default
+        self.routes = routes
+
+    def route(self, model: str) -> LLMClient:
+        for prefix, client in self.routes.items():
+            if model.startswith(prefix):
+                return client
+        return self.default
+
+    def call(self, agent: AgentSpec, messages: Sequence[BaseMessage],
+             tools: Sequence[dict[str, Any]]) -> LLMResponse:
+        return self.route(agent.model).call(agent, messages, tools)
+
+
 def make_llm(settings: Any) -> LLMClient:
     """The real client for build_services (V5 S4): LangChainLLM with
     settings.max_tokens_per_call, retries with backoff + jitter and a per-call timeout;
     wrapped by FallbackLLM when settings.fallback_model is set, and by the response cache
     (runtime/cache.py, outermost) when settings.llm_cache_dir is set. With neither, the
     plain LangChainLLM is returned."""
-    client: LLMClient = LangChainLLM(
-        max_tokens=settings.max_tokens_per_call,
-        jitter=DEFAULT_JITTER,
-        timeout_s=DEFAULT_LLM_TIMEOUT_S,
-        settings=settings,
+    from aicorp.runtime.chatgpt_llm import PREFIX as CHATGPT_PREFIX
+    from aicorp.runtime.chatgpt_llm import ChatGPTPlanLLM
+    from aicorp.runtime.claude_plan_llm import PREFIX as CLAUDE_PLAN_PREFIX
+    from aicorp.runtime.claude_plan_llm import ClaudePlanLLM
+
+    client: LLMClient = RoutingLLM(
+        LangChainLLM(
+            max_tokens=settings.max_tokens_per_call,
+            jitter=DEFAULT_JITTER,
+            timeout_s=DEFAULT_LLM_TIMEOUT_S,
+            settings=settings,
+        ),
+        {CHATGPT_PREFIX: ChatGPTPlanLLM(settings),
+         CLAUDE_PLAN_PREFIX: ClaudePlanLLM(settings)},
     )
     fallback = getattr(settings, "fallback_model", None)
     if fallback:
