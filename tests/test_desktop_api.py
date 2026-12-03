@@ -193,3 +193,63 @@ def test_killed_interrupted_run_is_not_resumed(
     s = _summary(client, run_id)
     assert s["killed"] is True and s["interrupted"] is False
     assert _resume(client, run_id).status_code == 409
+
+
+def _spy_open_folder(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    from aicorp import desktop
+
+    opened: list[Any] = []
+    monkeypatch.setattr(desktop, "open_folder", opened.append)
+    return opened
+
+
+def test_open_folder_404_outside_desktop(
+        api: tuple[TestClient, ThreadRunController],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    client, ctl = api
+    monkeypatch.delenv("AICORP_DESKTOP", raising=False)
+    opened = _spy_open_folder(monkeypatch)
+    run_id = _start(client, ctl)
+    assert client.post(f"/api/runs/{run_id}/open-folder", json={}).status_code == 404
+    assert opened == []
+
+
+def test_open_folder_opens_workspace(
+        api: tuple[TestClient, ThreadRunController], settings: Settings,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    client, ctl = api
+    monkeypatch.setenv("AICORP_DESKTOP", "1")
+    opened = _spy_open_folder(monkeypatch)
+    run_id = _start(client, ctl)
+    (settings.workspaces_dir / run_id).mkdir(parents=True, exist_ok=True)
+    r = client.post(f"/api/runs/{run_id}/open-folder", json={})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"opened": True}
+    assert opened == [settings.workspaces_dir / run_id]
+    assert client.post("/api/runs/nope/open-folder", json={}).status_code == 404
+
+
+def test_open_folder_409_before_workspace_exists(
+        api: tuple[TestClient, ThreadRunController], settings: Settings,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    client, ctl = api
+    monkeypatch.setenv("AICORP_DESKTOP", "1")
+    opened = _spy_open_folder(monkeypatch)
+    run_id = _start(client, ctl)
+    folder = settings.workspaces_dir / run_id
+    if folder.exists():  # planning-only run: make sure none exists yet
+        import shutil
+        shutil.rmtree(folder)
+    assert client.post(f"/api/runs/{run_id}/open-folder", json={}).status_code == 409
+    assert opened == []
+
+
+def test_open_folder_rejects_bad_run_id(
+        api: tuple[TestClient, ThreadRunController],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _ = api
+    monkeypatch.setenv("AICORP_DESKTOP", "1")
+    opened = _spy_open_folder(monkeypatch)
+    r = client.post("/api/runs/..%5C..%5Cx/open-folder", json={})
+    assert r.status_code in (404, 422)
+    assert opened == []

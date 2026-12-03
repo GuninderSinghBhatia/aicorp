@@ -309,6 +309,23 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         ctl.resume(run_id)
         return ActionAccepted(run_id=run_id, action="resume")
 
+    @app.post("/api/runs/{run_id}/open-folder")
+    def open_run_folder(run_id: str) -> dict[str, bool]:
+        from aicorp import desktop
+        from aicorp.workspace.manager import WorkspaceManager
+
+        if not desktop.is_desktop():
+            raise NotFound("not available")
+        _known(run_id)
+        try:
+            folder = WorkspaceManager(settings)._root(run_id)
+        except ValueError as exc:
+            raise NotFound("not found") from exc
+        if not folder.is_dir():
+            raise WrongState("this run has no workspace folder yet")
+        desktop.open_folder(folder)
+        return {"opened": True}
+
     @app.post("/api/runs/{run_id}/kill", status_code=200, response_model=ActionAccepted)
     def kill(run_id: str, req: KillRequest | None = None) -> ActionAccepted:
         ctl.kill(run_id, (req or KillRequest()).reason)
