@@ -21,6 +21,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from aicorp.desktop import is_desktop
 from aicorp.models.run import Artifact
 from aicorp.redact import redact, secret_env_names
 from aicorp.tools.base import ToolContext, ToolSpec
@@ -62,6 +63,9 @@ def shell_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     env[path_key] = exe_dir + os.pathsep + env.get(path_key, "")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    if is_desktop(src):
+        # Agents must not pip-install into the bundled Python: pip refuses outside a venv.
+        env["PIP_REQUIRE_VIRTUALENV"] = "1"
     return env
 
 

@@ -30,3 +30,43 @@ def test_github_token_uses_desktop_service(
     assert gh.save_token(settings.home, TOKEN) == "keyring"
     services = {service for service, _ in _isolated_claude_credentials.store}
     assert services == {"aicorp-desktop"}
+
+
+VENV_LINE = (
+    "To install packages, create a virtual environment in the project folder "
+    "(`python -m venv .venv`) and use it."
+)
+
+
+def test_shell_env_requires_virtualenv_in_desktop_mode() -> None:
+    from aicorp.tools.shell import shell_env
+
+    env = shell_env({"PATH": "x", "AICORP_DESKTOP": "1"})
+    assert env["PIP_REQUIRE_VIRTUALENV"] == "1"
+    assert "AICORP_DESKTOP" not in env
+
+
+def test_shell_env_unchanged_outside_desktop() -> None:
+    from aicorp.tools.shell import shell_env
+
+    assert "PIP_REQUIRE_VIRTUALENV" not in shell_env({"PATH": "x"})
+
+
+def test_prompt_has_venv_line_only_in_desktop(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    from aicorp.roles.prompts import build_turn_messages
+    from tests.test_tools import Company
+
+    co = Company(settings)
+    run = co.store.get_run(co.run.id)
+    roster = co.store.list_agents(co.run.id)
+
+    def system_text(agent) -> str:
+        return build_turn_messages(agent, run, [], [], 0.5, roster)[0].content
+
+    monkeypatch.delenv("AICORP_DESKTOP", raising=False)
+    assert VENV_LINE not in system_text(co.agent("builder"))
+    monkeypatch.setenv("AICORP_DESKTOP", "1")
+    assert VENV_LINE in system_text(co.agent("builder"))
+    assert VENV_LINE not in system_text(co.agent("planner"))  # no shell tools

@@ -9,11 +9,18 @@ from __future__ import annotations
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
+from aicorp.desktop import is_desktop
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec
 from aicorp.models.run import Run
 
 _MAX_FILES_LISTED = 200
+
+# Desktop mode only: agents must not change the bundled Python (see tools.shell.shell_env).
+VENV_PROMPT_LINE = (
+    "To install packages, create a virtual environment in the project folder "
+    "(`python -m venv .venv`) and use it."
+)
 
 # When to use each memo kind (shown to every agent that has send_memo).
 MEMO_KIND_GUIDE: tuple[tuple[str, str], ...] = (
@@ -104,6 +111,8 @@ def build_turn_messages(
         + ("; ".join(f"{t}: {', '.join(names)}" for t, names in teams.items()) or "none"),
         *_hiring_lines(agent, run, reports, budget_remaining_usd),
     ]
+    if is_desktop() and {"run_shell", "run_tests"} & set(agent.tools):
+        lines.append(VENV_PROMPT_LINE)
     p = run.approved_proposal
     if p is not None:
         lines += [
