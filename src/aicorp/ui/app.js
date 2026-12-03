@@ -7,7 +7,7 @@ import { initialState, reduce, view } from "./state.js";
 import { api, errorText } from "./api.js";
 import { openStream } from "./live.js";
 import {
-  buildOrgTree, clampFrame, costRows, esc, focusMeeting, isEnded, linesToSpeak, nameOf,
+  buildOrgTree, clampFrame, esc, focusMeeting, isEnded, linesToSpeak, nameOf,
   parseRoute, recentBubbles, seatingPlan, statusLabel, usd, words,
 } from "./office.js";
 import { ago, feedLevel, feedText, initialExtras, kanban, reduceExtras } from "./feed.js";
@@ -92,7 +92,7 @@ async function loadRuns() {
         <div class="run-main">
           <a class="run-goal" href="?run=${id}"${r.run_id === route.runId ? ' aria-current="page"' : ""}>${esc(r.goal)}</a>
           <p class="run-meta"><span class="chip" data-status="${esc(st)}">${esc(statusLabel(r.status, r.killed))}</span>
-          <span class="num">${esc(usd(r.spent_usd))} of ${esc(usd(r.cap_usd))}</span><span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
+          <span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
         </div>
         <div class="run-actions">
           <a class="pxbtn" href="?run=${id}">Open</a>
@@ -167,43 +167,11 @@ async function loadLibrary() {
 
 // ---------------------------------------------------------------- Claude account
 
-const ACCT_METHOD = {
-  env: "ANTHROPIC_API_KEY environment variable",
-  keyring: "key saved in your system's credential store",
-  file: "key saved in an owner-only file",
-  profile: "signed in with Claude (Console)",
-};
 const SEAT_LABEL = { ceo: "CEO", tester: "Tester (independent)", default: "Everyone else" };
 const modelLabel = (id) => id.replace(/^anthropic:claude-/, "Claude ").replace(/-(\d+)-(\d+)$/, " $1.$2")
   .replace(/Claude (\w)/, (_, c) => `Claude ${c.toUpperCase()}`);
 
 function renderAccount(a) {
-  const chip = $("acct-chip");
-  if (a.fake) {
-    chip.dataset.state = "fake";
-    chip.textContent = "Demo mode";
-    $("acct-detail").textContent = "This server runs with --fake: no Claude calls are made, whatever is connected.";
-  } else if (a.connected) {
-    chip.dataset.state = "connected";
-    chip.textContent = "Connected";
-    $("acct-detail").textContent = `${ACCT_METHOD[a.method] || a.method}${a.hint ? ` · ${a.hint}` : ""}`;
-  } else {
-    chip.dataset.state = "missing";
-    chip.textContent = "Not connected";
-    $("acct-detail").textContent = a.claude_signing_in ? "Finish signing in on Anthropic's page in your browser." : "";
-  }
-  const signedIn = a.method === "profile";
-  $("claude-signin").hidden = !!a.connected;
-  $("claude-signout").hidden = !signedIn;
-  $("claude-signin").disabled = !!a.claude_signing_in;
-  if (!a.connected && !a.claude_cli) {
-    $("claude-out").innerHTML = `Sign in with Claude uses Anthropic's own CLI, which isn't installed on this computer: get <code>ant</code> from <a href="https://github.com/anthropics/anthropic-cli/releases" target="_blank" rel="noopener noreferrer">its releases page</a>, or use an API key below.`;
-  } else if (a.connected && (a.method === "keyring" || a.method === "file" || a.method === "env")) {
-    $("claude-out").textContent = "";
-  }
-  $("acct-clear").hidden = !(a.method === "keyring" || a.method === "file");
-  $("acct-test").disabled = !a.connected;
-
   const g = a.chatgpt || {};
   const gchip = $("gpt-chip");
   if (a.fake) {
@@ -255,10 +223,14 @@ function renderAccount(a) {
   $("rail-connect-badge").dataset.tone = "attention";
   syncPromptBar();
 
-  const models = Array.isArray(a.models) ? a.models : [];
+  // Claude runs on the owner's plan only: Console API-key models are not offered.
+  const models = (Array.isArray(a.models) ? a.models : []).filter((m) => m.provider !== "claude");
   const efforts = Array.isArray(a.effort_levels) ? a.effort_levels : [];
   $("acct-model-rows").innerHTML = Object.keys(SEAT_LABEL).map((role) => {
-    const cur = (a.role_models || {})[role] || "";
+    const set = (a.role_models || {})[role] || "";
+    // A seat still on a Console API model is shown as the same model on the Claude plan.
+    const onPlan = set.replace(/^anthropic:/, "claude-plan:");
+    const cur = models.some((m) => m.id === onPlan) ? onPlan : set;
     const eff = (a.role_effort || {})[role] || "";
     const price = (m) => (m.provider === "chatgpt" ? "your ChatGPT plan"
       : m.provider === "claude_plan" ? "your Claude plan"
@@ -277,9 +249,9 @@ async function loadAccount() {
   try {
     renderAccount(await api.account());
   } catch (err) {
-    $("acct-chip").dataset.state = "missing";
-    $("acct-chip").textContent = "Unknown";
-    $("acct-detail").textContent = errorText(err);
+    $("plan-chip").dataset.state = "missing";
+    $("plan-chip").textContent = "Unknown";
+    $("plan-detail").textContent = errorText(err);
   }
 }
 
@@ -426,26 +398,6 @@ async function runGithubTest() {
 
 function bindAccount() {
   bindGithub();
-  $("acct-key-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const input = $("acct-key");
-    const key = input.value.trim();
-    if (!key) return input.focus();
-    const btn = $("acct-save");
-    btn.disabled = true;
-    try {
-      const a = await api.saveKey(key);
-      input.value = ""; // never keep the key in the page
-      renderAccount(a);
-      toast("Key saved. Testing the connection…");
-      runAccountTest();
-    } catch (err) {
-      toast(err && err.status === 422 ? err.message : errorText(err), "error");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  $("acct-test").addEventListener("click", runAccountTest);
   $("gpt-connect").addEventListener("click", connectChatGPT);
   $("plan-refresh").addEventListener("click", async () => {
     try {
@@ -477,15 +429,6 @@ function bindAccount() {
       btn.disabled = false;
     }
   });
-  $("claude-signin").addEventListener("click", signInClaude);
-  $("claude-signout").addEventListener("click", async () => {
-    try {
-      renderAccount(await api.claudeSignOut());
-      $("claude-out").textContent = "Signed out of Claude.";
-    } catch (err) {
-      toast(errorText(err), "error");
-    }
-  });
   $("gpt-signout").addEventListener("click", async () => {
     try {
       const a = await api.chatgptSignOut();
@@ -497,14 +440,6 @@ function bindAccount() {
   });
   window.addEventListener("message", (e) => {
     if (e.origin === location.origin && e.data && e.data.aicorp === "chatgpt") loadAccount();
-  });
-  $("acct-clear").addEventListener("click", async () => {
-    try {
-      renderAccount(await api.clearKey());
-      $("acct-test-out").textContent = "Key forgotten.";
-    } catch (err) {
-      toast(errorText(err), "error");
-    }
   });
   $("acct-models").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -521,59 +456,7 @@ function bindAccount() {
   });
 }
 
-async function runAccountTest() {
-  const out = $("acct-test-out");
-  const btn = $("acct-test");
-  btn.disabled = true;
-  out.className = "hint";
-  out.textContent = "Testing…";
-  try {
-    const r = await api.testAccount();
-    if (r.ok) {
-      out.className = "hint acct-test-ok";
-      out.textContent = `Working: ${r.model} answered in ${r.latency_ms} ms (${r.tokens_in}+${r.tokens_out} tokens, $${Number(r.cost_usd).toFixed(6)}).`;
-    } else {
-      out.className = "hint acct-test-bad";
-      out.textContent = `Failed: ${r.reason}`;
-    }
-  } catch (err) {
-    out.className = "hint acct-test-bad";
-    out.textContent = errorText(err);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 let account = null; // the last /api/account answer (connections, models, what is missing)
-
-/** Run Anthropic's own Console sign-in (it opens in the browser); poll until signed in. */
-async function signInClaude() {
-  const out = $("claude-out");
-  try {
-    const r = await api.claudeSignIn();
-    out.textContent = r.started
-      ? "Anthropic's sign-in page is opening in your browser. Choose your organisation there; this panel updates when you're done."
-      : "A sign-in is already waiting in your browser.";
-    $("claude-signin").disabled = true;
-    let tries = 0;
-    const poll = setInterval(async () => {
-      tries += 1;
-      try {
-        const a = await api.account();
-        if (a.connected || !a.claude_signing_in || tries > 150) {
-          clearInterval(poll);
-          renderAccount(a);
-          out.textContent = a.connected ? "Signed in with Claude. Pick Claude models for any seat below."
-            : "The sign-in ended without connecting. Press the button to try again.";
-        }
-      } catch {
-        /* keep polling */
-      }
-    }, 2000);
-  } catch (err) {
-    out.textContent = err && err.status === 409 ? err.message : errorText(err);
-  }
-}
 
 /** Open OpenAI's sign-in in a new tab; the callback page tells us (or we poll) when done. */
 async function connectChatGPT() {
@@ -710,8 +593,7 @@ function bindPromptBar() {
         grow();
         toast("Sent to the CEO. It reads it on its next turn.");
       } else {
-        const budget = parseFloat($("pb-budget").value);
-        const res = await api.startRun(words_, Number.isFinite(budget) ? budget : 0, $("pb-template").value);
+        const res = await api.startRun(words_, $("pb-template").value);
         location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
         return;
       }
@@ -755,7 +637,6 @@ function renderAll() {
   renderFeed(v);
   renderMeeting(v);
   renderOrg(v);
-  renderCosts(v);
   renderMemos(v);
   renderVerdict(v);
   renderSandbox(v);
@@ -774,7 +655,7 @@ function renderBar(v) {
   $("bar-run").hidden = false;
   $("bar-tools").hidden = false;
   const lobby = route.mode === "lobby";
-  for (const id of ["bar-status", "tb-sandbox", "bar-spend"]) $(id).hidden = lobby;
+  for (const id of ["bar-status", "tb-sandbox"]) $(id).hidden = lobby;
   if (lobby) {
     $("bar-goal").textContent = "No project open: give the CEO a goal below, or open one from Runs";
     $("bar-goal").title = "";
@@ -806,12 +687,6 @@ function renderBar(v) {
   $("tb-sandbox").dataset.on = String(n > 0);
   $("tb-sandbox-text").textContent = `Sandbox · ${n} running`;
 
-  const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
-  $("bar-spend-text").textContent = `${usd(v.spent_usd)} / ${usd(v.cap_usd)}`;
-  $("bar-spend").setAttribute("aria-label", `Spend ${usd(v.spent_usd)} of ${usd(v.cap_usd)} cap. Open costs.`);
-  const fill = $("bar-spend-fill");
-  fill.style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`;
-  fill.dataset.level = ratio >= 1 ? "over" : ratio >= 0.8 ? "high" : "ok";
 
   const pend = ownerPending(v);
   $("tb-items").hidden = !pend;
@@ -1129,12 +1004,10 @@ function renderTeam(v, inMeeting) {
         : pend && state !== "meeting" ? "Waiting for you"
           : state === "meeting" ? "In the meeting room"
             : m ? `To ${nameOf(v, m.to_id)}: ${m.subject}` : "No memos sent yet";
-      const over = a.budget_usd > 0 && a.spent_usd > a.budget_usd;
       const seen = extras.seen[a.id];
       const details = sel ? `<dl class="member-more">
           <div><dt>Team</dt><dd>${esc(words(a.team))}</dd></div>
           <div><dt>Reports to</dt><dd>${esc(a.reports_to || nameOf(v, a.parent_id))}</dd></div>
-          <div><dt>Spend</dt><dd class="num">${esc(usd(a.spent_usd))} of ${esc(usd(a.budget_usd))}</dd></div>
           <div><dt>Unread</dt><dd class="num">${a.unread}</dd></div>
         </dl>` : "";
       return `<li><button type="button" class="member" data-id="${esc(a.id)}" data-activity="${esc(state)}" aria-pressed="${sel}">
@@ -1142,7 +1015,7 @@ function renderTeam(v, inMeeting) {
         <span class="member-main">
           <span class="member-top"><span class="member-name">${esc(a.name)}</span>${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}</span>
           <span class="member-role">${esc(words(a.role))}${extras.models[a.id] ? ` · ${esc(extras.models[a.id])}` : ""}${a.protected ? " · independent" : ""}</span>
-          <span class="member-chips"><span class="chip" data-activity="${esc(state)}">${esc(ACTIVITY_LABEL[state])}</span>${seen ? `<span class="ago num">${esc(ago(seen, extras.lastTs))}</span>` : ""}${a.unread ? `<span class="chip chip-line">${a.unread} unread</span>` : ""}${over ? `<span class="chip" data-activity="blocked">Over budget</span>` : ""}</span>
+          <span class="member-chips"><span class="chip" data-activity="${esc(state)}">${esc(ACTIVITY_LABEL[state])}</span>${seen ? `<span class="ago num">${esc(ago(seen, extras.lastTs))}</span>` : ""}${a.unread ? `<span class="chip chip-line">${a.unread} unread</span>` : ""}</span>
           <span class="member-line">${esc(line)}</span>
           ${details}
         </span>
@@ -1198,14 +1071,11 @@ function renderMeeting(v) {
 function treeHtml(nodes, v) {
   return `<ul class="tree">${nodes.map((n) => {
     const a = n.agent;
-    const ratio = a.budget_usd > 0 ? Math.min(1, a.spent_usd / a.budget_usd) : 0;
     return `<li><div class="node" data-activity="${esc(a.activity)}" data-protected="${a.protected}">
         <span class="node-face">${portraitSvg(a.id, swatchOf(a).shirt)}</span>
         <span class="node-main">
           <span class="node-name">${esc(a.name)} <span class="chip" data-activity="${esc(a.activity)}">${esc(ACTIVITY_LABEL[a.activity])}</span></span>
           <span class="node-role">${esc(words(a.role))}${a.status === "retired" ? ", retired" : ""}${a.protected ? ", independent" : ""}</span>
-          <span class="node-money num">${esc(usd(a.spent_usd))} / ${esc(usd(a.budget_usd))}</span>
-          <span class="meter mini" aria-hidden="true"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>
         </span>
       </div>${n.children.length ? treeHtml(n.children, v) : ""}</li>`;
   }).join("")}</ul>`;
@@ -1217,24 +1087,6 @@ function renderOrg(v) {
     ? `<div class="tree-root"><div class="node owner-node"><span class="node-face">${portraitSvg("owner", OWNER.shirt)}</span><span class="node-main"><span class="node-name">You</span><span class="node-role">owner and client</span></span></div>${treeHtml(roots, v)}</div>`
     : `<p class="empty">The org chart appears once the CEO is hired.</p>`;
 }
-
-function renderCosts(v) {
-  const { rows, ratio } = costRows(v);
-  const pct = (ratio * 100).toFixed(1);
-  $("panel-costs").innerHTML = `
-    <div class="cost-total">
-      <p class="big num">${esc(usd(v.spent_usd))}</p>
-      <p class="meta">spent of a <span class="num">${esc(usd(v.cap_usd))}</span> cap (<span class="num">${pct}%</span>)</p>
-      <span class="meter wide" aria-hidden="true"><span style="width:${Math.min(100, ratio * 100).toFixed(1)}%" data-level="${ratio >= 1 ? "over" : ratio >= 0.8 ? "high" : "ok"}"></span></span>
-      <p class="chip" data-activity="${v.hiring_frozen ? "blocked" : "working"}">${v.hiring_frozen ? "Hiring frozen" : "Hiring open"}</p>
-    </div>
-    <table class="costs">
-      <thead><tr><th scope="col">Agent</th><th scope="col">Spent</th><th scope="col">Budget</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr data-over="${r.over}"><th scope="row">${esc(r.name)}<span>${esc(words(r.team))}</span></th>
-        <td class="num">${esc(usd(r.spent_usd))}</td><td class="num">${esc(usd(r.budget_usd))}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">No agents yet.</td></tr>`}</tbody>
-    </table>`;
-}
-
 function renderMemos(v) {
   const memos = v.memos.slice(-40).reverse();
   $("panel-memos").innerHTML = memos.length
@@ -1272,27 +1124,6 @@ function listHtml(items) {
   return Array.isArray(items) && items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="empty">None given.</p>`;
 }
 
-/** V6: the cost forecast for the proposed org (org.forecast, carried on the approval
- *  human.interrupt). Missing or malformed = nothing shown. */
-function forecastHtml(f) {
-  if (!f || typeof f !== "object" || typeof f.expected_usd !== "number") return "";
-  const n = (x) => (typeof x === "number" && isFinite(x) ? x : 0);
-  const cap = n(f.cap_usd);
-  const pct = cap > 0 ? Math.min(100, Math.round((n(f.high_usd) / cap) * 100)) : 0;
-  const seats = Array.isArray(f.seats) ? f.seats : [];
-  return `
-    <div class="forecast">
-      <h3>Estimated cost</h3>
-      <p class="forecast-big"><strong>${esc(usd(n(f.expected_usd)))}</strong>
-        <span>likely ${esc(usd(n(f.low_usd)))} to ${esc(usd(n(f.high_usd)))} of the ${esc(usd(cap))} cap</span></p>
-      <div class="forecast-bar" role="img" aria-label="Forecast high end is ${pct}% of the cap"><span style="width:${pct}%"></span></div>
-      <p class="hint">${esc(typeof f.basis === "string" ? f.basis : "")}</p>
-      ${seats.length ? `<details><summary>Per seat</summary><div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Model</th><th scope="col">Calls</th><th scope="col">Est.</th></tr></thead>
-        <tbody>${seats.map((s) => `<tr><th scope="row">${esc(String(s.name || ""))}<span>${esc(words(String(s.role || "")))}</span></th>
-          <td>${esc(String(s.model || ""))}</td><td class="num">${esc(String(Math.round(n(s.expected_calls))))}</td><td class="num">${esc(usd(n(s.expected_usd)))}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
-    </div>`;
-}
-
 function syncApproval(v) {
   const pend = v.pending;
   const want = route.mode === "live" && pend && pend.kind === "org_approval" && !isEnded(v.status) && approvalHiddenSeq !== pend.seq;
@@ -1307,11 +1138,10 @@ function syncApproval(v) {
   const p = v.proposal || {};
   const roles = Array.isArray(p.roles) ? p.roles : [];
   $("approval-body").innerHTML = `
-    ${forecastHtml(pend.payload && pend.payload.forecast)}
     <h3>Seats (${roles.length})</h3>
-    <div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Team</th><th scope="col">Budget</th><th scope="col">Tools</th></tr></thead>
+    <div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Team</th><th scope="col">Tools</th></tr></thead>
       <tbody>${roles.map((r) => `<tr><th scope="row">${esc(r.name)}<span>${esc(words(r.role))}${r.can_hire ? ", can hire" : ""}</span></th>
-        <td>${esc(words(r.team))}</td><td class="num">${esc(usd(r.budget_usd))}</td><td class="tools">${esc((r.tools || []).join(", "))}</td></tr>`).join("")}</tbody></table></div>
+        <td>${esc(words(r.team))}</td><td class="tools">${esc((r.tools || []).join(", "))}</td></tr>`).join("")}</tbody></table></div>
     <h3>Spec</h3><p class="spec">${esc(p.spec || "No spec given.")}</p>
     <h3>Acceptance criteria</h3>${listHtml(p.acceptance_criteria)}
     ${Array.isArray(p.rubric) && p.rubric.length ? `<h3>Rubric</h3>${listHtml(p.rubric)}` : ""}
@@ -1324,11 +1154,11 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["runs", "connect", "library", "metrics", "team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
+const TABS = ["runs", "connect", "library", "metrics", "team", "activity", "meeting", "org", "memos", "sandbox", "repo", "verdict"];
 const COMPANY_TABS = ["runs", "connect", "library", "metrics"]; // work with or without a project open
 const TAB_LOADERS = { runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics() };
 const TAB_TITLE = {
-  runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
+  runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart",
   memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
@@ -1354,7 +1184,7 @@ function selectTab(name, focus = false, { toggle = false } = {}) {
   if (focus) $("drawer-close").focus({ preventScroll: true });
 }
 
-/** The open panel lives in the URL hash (#costs), so a reload or a shared link keeps it. */
+/** The open panel lives in the URL hash (#team), so a reload or a shared link keeps it. */
 function rememberTab(name) {
   try {
     history.replaceState(null, "", name ? `#${name}` : location.pathname + location.search);
@@ -1432,7 +1262,7 @@ function renderSandbox(v) {
     <p class="sb-sum"><strong>${running}</strong> running · <strong>${esc(usd(billed))}</strong> billed${hits ? ` · <span class="warn-text">${hits} limit hit${hits === 1 ? "" : "s"}</span>` : ""}</p>
     ${host ? `<p class="banner-line" data-kind="warn">Some agent code runs on this machine, not in a container. Use Docker for real-model runs.</p>` : ""}
     <ul class="sb-list">${rows}</ul>
-    <p class="hint">Each agent has its own sandbox and the tester always has a separate one. Sandbox time is billed to the agent like tokens, so it counts toward its budget and the hiring freeze. A sandbox is destroyed when its agent retires, when the run ends, or on the kill switch.</p>`;
+    <p class="hint">Each agent has its own sandbox and the tester always has a separate one. A sandbox is destroyed when its agent retires, when the run ends, or on the kill switch.</p>`;
 }
 
 function renderRepo(v) {
@@ -1532,8 +1362,6 @@ function renderRail(v) {
   const pend = ownerPending(v);
   badge("meeting", pend && pend.kind === "meeting" ? "!" : "", "attention");
   badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
-  const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
-  badge("costs", ratio >= 0.8 ? `${Math.min(999, Math.round(ratio * 100))}%` : "", ratio >= 1 ? "danger" : "warn");
   const sbs = Object.values(extras.sandbox || {});
   const repo = extras.repo;
   const hasSandbox = sbs.length > 0;
@@ -1591,7 +1419,6 @@ function bindOfficeControls() {
     btns[j].focus();
   });
   $("tb-org").addEventListener("click", () => selectTab("org", true));
-  $("bar-spend").addEventListener("click", () => selectTab("costs", true));
   $("tb-items").addEventListener("click", openActionItem);
 
   // Delegated clicks on re-rendered content.

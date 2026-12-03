@@ -33,10 +33,9 @@ const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
 
 export const api = {
   runs: () => call("GET", "/api/runs"),
-  startRun: (goal, budgetUsd, template) =>
-    call("POST", "/api/runs", template
-      ? { goal, budget_usd: budgetUsd > 0 ? budgetUsd : null, template }
-      : { goal, budget_usd: budgetUsd > 0 ? budgetUsd : null }),
+  // No budget is sent: the server applies its own default cap.
+  startRun: (goal, template) =>
+    call("POST", "/api/runs", template ? { goal, template } : { goal }),
   // V6: company library (template library + handbook lessons).
   templates: () => call("GET", "/api/templates"),
   handbook: () => call("GET", "/api/handbook"),
@@ -54,13 +53,8 @@ export const api = {
   say: (id, body) => call("POST", `${run(id)}/say`, body),
   kill: (id, reason) => call("POST", `${run(id)}/kill`, { reason }),
   voiceConfig: () => call("GET", "/api/voice/config"),
-  // Claude account (the owner's Claude Console API key; never echoed back).
+  // Connections: Claude plan, ChatGPT and the model for each seat.
   account: () => call("GET", "/api/account"),
-  saveKey: (key) => call("POST", "/api/account/key", { key }),
-  clearKey: () => call("DELETE", "/api/account/key", {}),
-  testAccount: () => call("POST", "/api/account/test", {}),
-  claudeSignIn: () => call("POST", "/api/account/claude/sign-in", {}),
-  claudeSignOut: () => call("POST", "/api/account/claude/sign-out", {}),
   chatgptStart: () => call("POST", "/api/account/chatgpt/start", {}),
   chatgptSignOut: () => call("POST", "/api/account/chatgpt/sign-out", {}),
   // Claude plan (personal use): the owner's own Claude Code sign-in on this computer.
