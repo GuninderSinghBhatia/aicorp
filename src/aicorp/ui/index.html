@@ -25,10 +25,6 @@
     </div>
     <div class="tb-tools" id="bar-tools" hidden>
       <span class="pxbtn sandbox" id="tb-sandbox" title="Agent sandboxes (project-folder command runners) open now"><span class="led" aria-hidden="true"></span><span id="tb-sandbox-text">Sandbox · 0</span></span>
-      <button class="pxbtn spend" id="bar-spend" type="button" title="Spend against the company cap: open the cost panel">
-        <span class="spend-text" id="bar-spend-text"></span>
-        <span class="meter" aria-hidden="true"><span id="bar-spend-fill"></span></span>
-      </button>
       <button class="pxbtn action-items" id="tb-items" type="button" hidden>Action items · <span id="tb-items-n">0</span></button>
       <button class="pxbtn" id="tb-org" type="button" hidden>Org chart</button>
       <a class="pxbtn" id="tb-replay" href="#" hidden>Replay</a>
@@ -80,9 +76,6 @@
     <button class="rail-btn" id="rail-org" type="button" data-panel="org" aria-pressed="false" aria-controls="drawer" title="Org">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v2H5zM1 8h3v3H1zM8 8h3v3H8zM5 3h2v2H5zM2 5h8v1H2zM2 6h1v2H2zM9 6h1v2H9z"/></svg></span><span class="rail-label">Org</span><span class="rail-badge" id="rail-org-badge" hidden></span>
     </button>
-    <button class="rail-btn" id="rail-costs" type="button" data-panel="costs" aria-pressed="false" aria-controls="drawer" title="Costs">
-      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v1H5zM3 2h6v1H3zM3 3h2v2H3zM4 5h4v1H4zM7 6h2v2H7zM3 8h6v1H3zM5 9h2v2H5z"/></svg></span><span class="rail-label">Costs</span><span class="rail-badge" id="rail-costs-badge" hidden></span>
-    </button>
     <button class="rail-btn" id="rail-memos" type="button" data-panel="memos" aria-pressed="false" aria-controls="drawer" title="Memos">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h8v8H2zM3 3v1h6V3zM3 5v1h6V5zM3 7v1h4V7z" fill-rule="evenodd"/></svg></span><span class="rail-label">Memos</span><span class="rail-badge" id="rail-memos-badge" hidden></span>
     </button>
@@ -123,8 +116,6 @@
           <div class="pb-opts-body">
             <label for="pb-template">Template</label>
             <select id="pb-template"><option value="">Default</option><option value="auto">Let the CEO pick</option></select>
-            <label for="pb-budget">Budget cap (USD)</label>
-            <input id="pb-budget" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="server default">
           </div>
         </details>
         <button class="pxbtn primary" type="submit" id="pb-send">Start</button>
@@ -143,34 +134,10 @@
         </section>
         <section class="panel panel-connect" id="panel-connect" hidden aria-labelledby="drawer-title">
           <p class="notice" id="connect-notice" hidden></p>
-          <section class="acct-card" aria-labelledby="claude-h">
-            <h3 id="claude-h">Claude</h3>
-            <div class="acct-status" aria-live="polite"><span class="chip" id="acct-chip">Checking…</span> <span id="acct-detail"></span></div>
-            <p class="hint">Signs in to your <strong>Claude Console</strong> account on Anthropic's own page (usage is billed per token to that account). This is the way Anthropic allows apps like this one to connect. To use your own Pro or Max plan instead, see Claude plan below.</p>
-            <div class="row wrap">
-              <button class="pxbtn primary" type="button" id="claude-signin">Sign in with Claude</button>
-              <button class="pxbtn danger" type="button" id="claude-signout" hidden>Sign out</button>
-              <button class="pxbtn" type="button" id="acct-test">Test</button>
-            </div>
-            <p class="hint" id="claude-out"></p>
-            <p class="hint" id="acct-test-out"></p>
-            <details class="acct-alt" id="acct-key-box">
-              <summary>Use an API key instead</summary>
-              <form id="acct-key-form" autocomplete="off">
-                <label for="acct-key">API key</label>
-                <input id="acct-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-api03-…" maxlength="400">
-                <p class="hint">Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">platform.claude.com → API keys</a>. Stored in your system's credential store, never in the database, the logs or the browser.</p>
-                <div class="row wrap">
-                  <button class="pxbtn" type="submit" id="acct-save">Save key</button>
-                  <button class="pxbtn danger" type="button" id="acct-clear" hidden>Forget key</button>
-                </div>
-              </form>
-            </details>
-          </section>
           <section class="acct-card" aria-labelledby="plan-h">
             <h3 id="plan-h">Claude plan (personal use)</h3>
             <div class="acct-status" aria-live="polite"><span class="chip" id="plan-chip">Checking…</span> <span id="plan-detail"></span></div>
-            <p class="hint">Runs seats on your own Claude Pro or Max plan through Claude Code on this computer. You sign in to Claude Code yourself; AI Corp never sees a password or token. <strong>Anthropic has not approved this for third-party apps</strong>: use it only for yourself, at your own risk to your Claude account, and never on a shared server. Budgets show what the same work would cost on the API.</p>
+            <p class="hint">Runs seats on your own Claude Pro or Max plan through Claude Code on this computer. You sign in to Claude Code yourself; AI Corp never sees a password or token. <strong>Anthropic has not approved this for third-party apps</strong>: use it only for yourself, at your own risk to your Claude account, and never on a shared server.</p>
             <p class="hint" id="plan-how"></p>
             <div class="row wrap">
               <button class="pxbtn" type="button" id="plan-refresh">Check again</button>
@@ -306,7 +273,6 @@
         <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
       </section>
         <section class="panel" id="panel-org" hidden aria-labelledby="drawer-title"></section>
-        <section class="panel" id="panel-costs" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-memos" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-sandbox" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-repo" hidden aria-labelledby="drawer-title"></section>
