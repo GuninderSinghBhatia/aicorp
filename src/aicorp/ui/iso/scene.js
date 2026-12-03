@@ -1,12 +1,13 @@
-// The living office: a pixel-art office (straight-on grid, seen from a little above) where
-// agents walk between the places
-// iso/behaviour.js says they belong. Owns the animation loop, the camera and click
-// hit-testing; everything it shows comes from view(state).
+// The living office: a cosy isometric pixel-art building (iso/geom.js) where agents walk
+// between the places iso/behaviour.js says they belong. Owns the animation loop, the
+// camera and click hit-testing; everything it shows comes from view(state).
 
 import { OWNER, teamSwatch } from "../sprites.js";
-import { WALL_H, characterFrames, furnitureSprite, iconSprite, tileSprite, wallSprite } from "./art.js";
+import {
+  WALL_H, characterFrames, edgeSprite, furnitureSprite, iconSprite, tileSprite, wallSprite,
+} from "./art.js";
 import { bubblesOf, errandsBetween, placesOf } from "./behaviour.js";
-import { TILE, depthOf, facingOf, toCell, toScreen } from "./geom.js";
+import { depthOf, facingOf, toCell, toScreen } from "./geom.js";
 import { buildMap, layoutKey } from "./map.js";
 import { findPath } from "./path.js";
 
@@ -17,17 +18,23 @@ const ERRAND_PAUSE_MS = 900;
 const ENDED = new Set(["finished", "failed", "halted"]);
 const PIXEL_FONT = '"Pixelify Sans", "Courier New", monospace';
 const DIR_STEP = { e: [1, 0], w: [-1, 0], s: [0, 1], n: [0, -1] };
-const SIDE_W = 8; // the side walls' width in world pixels
+const BACKDROP = "#9cc27c"; // the lawn around the building
+const BACKDROP_DOT = "#8db56d";
+const SLAB_D = 10; // the floor slab's visible thickness under the front edges
+const SEAT_LIFT = 7; // a seated person sits this many px up, on the chair
 
 /** Where a person standing on (fractional) cell x, y touches the ground. */
 function feet(x, y) {
-  const p = toScreen({ x, y });
-  return { sx: p.sx, sy: p.sy + 5 };
+  return toScreen({ x, y });
 }
 
-/** The ground front-centre of a piece of furniture. */
+/** The centre of a piece of furniture's footprint, on the ground. */
+function furnitureCentre(f) {
+  return { x: f.x + (f.w - 1) / 2, y: f.y + (f.h - 1) / 2 };
+}
+
 function furnitureAnchor(f) {
-  return { sx: (f.x + f.w / 2) * TILE, sy: (f.y + f.h) * TILE - 1 };
+  return toScreen(furnitureCentre(f));
 }
 
 // ------------------------------------------------------------------ sprite -> canvas
@@ -77,7 +84,6 @@ export class OfficeScene {
     this.reduced = !!opts.reducedMotion;
     this.buf = document.createElement("canvas");
     this.bctx = this.buf.getContext("2d");
-    this.minRows = 0; // rows that fill the screen's shape at the width's scale
     this.agents = {};
     this.map = buildMap({});
     this.mapKey = "";
@@ -109,9 +115,9 @@ export class OfficeScene {
     this.speed = Math.max(0.25, speed || 1);
     this.sandboxes = sandboxes | 0;
     this.agents = v.agents;
-    const key = `${layoutKey(v.agents)}#${this.minRows}`;
+    const key = layoutKey(v.agents);
     if (key !== this.mapKey) {
-      this.map = buildMap(v.agents, { minRows: this.minRows });
+      this.map = buildMap(v.agents);
       this.mapKey = key;
       this._fit(true); // new size: refit the zoom; keep the view only if the owner moved it
     }
@@ -203,12 +209,6 @@ export class OfficeScene {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
-    }
-    const rows = this._rowsToFill();
-    if (rows !== this.minRows) {
-      this.minRows = rows;
-      this.map = buildMap(this.agents, { minRows: rows });
-      this.mapKey = `${layoutKey(this.agents)}#${rows}`;
     }
     this._fit(true);
     this._wake();
@@ -331,36 +331,29 @@ export class OfficeScene {
 
   // ---- camera
 
+  /** The building's screen extent: the back corner's wall top to the front corner's slab,
+   *  the left corner to the right corner, with a little margin. */
   _worldBounds() {
     const { cols, rows } = this.map;
-    return { x0: -SIDE_W, x1: cols * TILE + SIDE_W, y0: -WALL_H, y1: rows * TILE };
-  }
-
-  /** Rows (rounded up) that make the office at least as tall as the canvas when it spans
-   *  the width: the last lobby row may be cut by the bottom edge, never a dark band. */
-  _rowsToFill() {
-    const ww = this.map.cols * TILE + 2 * SIDE_W;
-    const z = this.canvas.width / ww;
-    return Math.max(0, Math.ceil((this.canvas.height / z - WALL_H) / TILE));
+    const back = toScreen({ x: -0.5, y: -0.5 });
+    const left = toScreen({ x: -0.5, y: rows - 0.5 });
+    const right = toScreen({ x: cols - 0.5, y: -0.5 });
+    const front = toScreen({ x: cols - 0.5, y: rows - 0.5 });
+    const m = 8;
+    return { x0: left.sx - m, x1: right.sx + m, y0: back.sy - WALL_H - m, y1: front.sy + SLAB_D + m };
   }
 
   _fit(keepCam = false) {
     const b = this._worldBounds();
     const ww = b.x1 - b.x0;
     const wh = b.y1 - b.y0;
-    // The office fills the canvas edge to edge: scaled to the full width (the map has
-    // rows enough to reach the bottom), anchored at the back wall. Only when the company
-    // needs more rows than the screen holds does it scale down to show everything.
-    // Nearest-neighbour scaling keeps the pixels crisp at any factor.
-    const wr = this.canvas.width / ww;
-    const fills = this.map.rows <= this.minRows;
-    const fit = fills ? wr : Math.min(wr, this.canvas.height / wh);
+    // The whole building fits the canvas, centred on the lawn. Nearest-neighbour scaling
+    // keeps the pixels crisp at any factor; zooming in steps by whole factors.
+    const fit = Math.min(this.canvas.width / ww, this.canvas.height / wh);
     this.zoom = this.zoomStep > 0 ? Math.floor(fit) + this.zoomStep
       : this.zoomStep < 0 ? fit * 0.75 : fit;
     if (!keepCam || !this.cam || !this.userCam) {
-      const viewH = this.canvas.height / this.zoom;
-      const top = viewH >= wh ? (b.y0 + b.y1) / 2 : b.y0 + viewH / 2; // top-anchored when cropped
-      this.cam = { x: (b.x0 + b.x1) / 2, y: top };
+      this.cam = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 };
     }
     this.buf.width = Math.ceil(this.canvas.width / this.zoom);
     this.buf.height = Math.ceil(this.canvas.height / this.zoom);
@@ -430,16 +423,50 @@ export class OfficeScene {
     const b = this.bctx;
     const o = this._origin();
     b.imageSmoothingEnabled = false;
-    b.fillStyle = "#26283f";
+    b.fillStyle = BACKDROP;
     b.fillRect(0, 0, this.buf.width, this.buf.height);
+    // a sparse lawn texture, fixed to the world so it pans with the building
+    b.fillStyle = BACKDROP_DOT;
+    for (let y = -((o.y % 12) + 12) % 12; y < this.buf.height; y += 12) {
+      const row = Math.floor((y + o.y) / 12);
+      for (let x = -((o.x % 16) + 16) % 16 + (row & 1) * 8; x < this.buf.width; x += 16) b.fillRect(x, y, 2, 1);
+    }
     const put = (sp, wx, wy) => {
       b.drawImage(spriteCanvas(sp), Math.round(wx - o.x - sp.ox), Math.round(wy - o.y - sp.oy));
     };
     const m = this.map;
-    b.fillStyle = "#3c4266"; // the outer walls' tops, around the floor
-    b.fillRect(Math.round(-SIDE_W - o.x), Math.round(-WALL_H - o.y), m.cols * TILE + 2 * SIDE_W, m.rows * TILE + WALL_H + 4);
+
+    // the floor, with the slab's edge showing under the two open front sides
     for (let y = 0; y < m.rows; y++) {
-      for (let x = 0; x < m.cols; x++) put(tileSprite(m.floor[y][x], (x + y) & 1), x * TILE, y * TILE);
+      for (let x = 0; x < m.cols; x++) {
+        const p = toScreen({ x, y });
+        if (x === m.cols - 1) put(edgeSprite("x"), p.sx, p.sy);
+        if (y === m.rows - 1) put(edgeSprite("y"), p.sx, p.sy);
+        put(tileSprite(m.floor[y][x], (x + y) & 1), p.sx, p.sy);
+      }
+    }
+    // team colour: a rug-coloured border along each team area's front edges
+    for (const area of m.areas) {
+      if (!area.id.startsWith("team:")) continue;
+      const sw = teamSwatch(area.label);
+      b.fillStyle = sw.rug;
+      const line = (c0, c1) => {
+        const p0 = toScreen(c0);
+        const p1 = toScreen(c1);
+        const n = Math.max(Math.abs(p1.sx - p0.sx), 1);
+        for (let i = 0; i <= n; i++) {
+          const t = i / n;
+          b.fillRect(Math.round(p0.sx + (p1.sx - p0.sx) * t - o.x), Math.round(p0.sy + (p1.sy - p0.sy) * t - o.y) - 8, 1, 2);
+        }
+      };
+      const x0 = area.x - 0.45;
+      const x1 = area.x + area.w - 0.55;
+      const y0 = area.y - 0.45;
+      const y1 = area.y + area.h - 0.55;
+      line({ x: x0, y: y1 }, { x: x1, y: y1 });
+      line({ x: x1, y: y0 }, { x: x1, y: y1 });
+      line({ x: x0, y: y0 }, { x: x0, y: y1 });
+      line({ x: x0, y: y0 }, { x: x1, y: y0 });
     }
     // selection ring under the selected agent's feet
     const sel = this.selected && this.actors.get(this.selected);
@@ -448,20 +475,23 @@ export class OfficeScene {
       const pulse = Math.floor(this.t * 4) % 2;
       b.strokeStyle = pulse ? "#ffd84a" : "#fff3b0";
       b.lineWidth = 1;
-      b.strokeRect(Math.round(p.sx - o.x) - 7.5, Math.round(p.sy - o.y) - 3.5, 15, 6);
+      b.beginPath();
+      b.ellipse(Math.round(p.sx - o.x) + 0.5, Math.round(p.sy - o.y) + 0.5, 10, 5, 0, 0, Math.PI * 2);
+      b.stroke();
     }
 
-    // walls (always behind everything else)
+    // walls on the two back edges (always behind everything else)
     for (const w of m.walls) {
-      if (w.side === "back") put(wallSprite("back", w.kind), w.x * TILE, 0);
-      else if (w.kind === "corner") put(wallSprite("side", "corner"), w.side === "left" ? -8 : m.cols * TILE, 0);
-      else put(wallSprite("side", w.kind), w.side === "left" ? -8 : m.cols * TILE, (w.y + 1) * TILE);
+      const cell = w.side === "back" ? { x: w.x, y: 0 } : { x: 0, y: w.y };
+      const p = toScreen(cell);
+      put(wallSprite(w.side, w.kind), p.sx, p.sy);
     }
 
     // furniture and people, back to front
     const items = [];
     for (const f of m.furniture) {
-      items.push({ d: depthOf(f.x, f.y + f.h - 1, 0), draw: () => {
+      const c = furnitureCentre(f);
+      items.push({ d: depthOf(c.x, c.y, 0), draw: () => {
         const p = furnitureAnchor(f);
         put(furnitureSprite(f.kind, this._furnOpts(f)), p.sx, p.sy);
       } });
@@ -473,9 +503,9 @@ export class OfficeScene {
     } });
     items.push({ d: depthOf(owner.x, owner.y, 1), draw: () => {
       const [dx, dy] = DIR_STEP[owner.facing];
-      const p = feet(owner.x + dx * 0.3, owner.y + dy * 0.3);
+      const p = feet(owner.x + dx * 0.15, owner.y + dy * 0.15);
       const frames = characterFrames("owner", OWNER.shirt);
-      put(frames.sit[owner.facing][0], p.sx, p.sy - 3);
+      put(frames.sit[owner.facing][0], p.sx, p.sy - SEAT_LIFT);
     } });
     for (const a of this.actors.values()) {
       const seated = this._seated(a);
@@ -487,8 +517,8 @@ export class OfficeScene {
       }
       items.push({ d: depthOf(a.x, a.y, 1), draw: () => {
         const [dx, dy] = seated ? DIR_STEP[a.dir] || [0, 0] : [0, 0];
-        const p = feet(a.x + dx * 0.3, a.y + dy * 0.3);
-        put(this._actorSprite(a), p.sx, p.sy - (seated ? 3 : 0));
+        const p = feet(a.x + dx * 0.15, a.y + dy * 0.15);
+        put(this._actorSprite(a), p.sx, p.sy - (seated ? SEAT_LIFT : 0));
       } });
     }
     items.sort((p, q) => p.d - q.d);
@@ -502,7 +532,7 @@ export class OfficeScene {
       const [dx, dy] = seated ? DIR_STEP[a.dir] || [0, 0] : [0, 0];
       const p = feet(a.x + dx * 0.3, a.y + dy * 0.3);
       const bob = icon === "alarm" || icon === "blocked" ? Math.floor(this.t * 3) % 2 : 0;
-      put(iconSprite(icon), p.sx, p.sy - (seated ? 26 : 23) - bob);
+      put(iconSprite(icon), p.sx, p.sy - (seated ? 29 + SEAT_LIFT - 7 : 25) - bob);
     }
 
     // the kill switch: a pulsing red wash
@@ -520,15 +550,16 @@ export class OfficeScene {
   }
 
   _furnOpts(f) {
+    const size = { w: f.w, h: f.h };
     if (f.kind === "desk" || f.kind === "ceo_desk") {
-      if (f.id === "owner") return { screen: "idle" };
+      if (f.id === "owner") return { ...size, screen: "idle" };
       const p = this.places[f.id];
-      if (!p || p.where === "gone") return { screen: "off" };
-      return { screen: p.where === "desk" && p.pose === "type" ? "working" : p.icon === "blocked" ? "blocked" : "idle" };
+      if (!p || p.where === "gone") return { ...size, screen: "off" };
+      return { ...size, screen: p.where === "desk" && p.pose === "type" ? "working" : p.icon === "blocked" ? "blocked" : "idle" };
     }
-    if (f.kind === "rack") return { on: f.id === "rack0" ? Math.min(4, this.sandboxes) : Math.max(0, Math.min(4, this.sandboxes - 4)) };
-    if (f.kind === "memo_board") return { count: Math.min(5, this.view ? this.view.memos.length : 0) };
-    return {};
+    if (f.kind === "rack") return { ...size, on: f.id === "rack0" ? Math.min(4, this.sandboxes) : Math.max(0, Math.min(4, this.sandboxes - 4)) };
+    if (f.kind === "memo_board") return { ...size, count: Math.min(5, this.view ? this.view.memos.length : 0) };
+    return size;
   }
 
   /** Sitting on a chair at their seat (not walking, not on an errand stop). */
@@ -551,7 +582,6 @@ export class OfficeScene {
   _drawText(o) {
     const c = this.ctx;
     const z = this.zoom;
-    const dpr = window.devicePixelRatio || 1;
     const toDev = (wx, wy) => [Math.round((wx - o.x) * z), Math.round((wy - o.y) * z)];
     const size = Math.max(10, Math.round(5.5 * Math.min(z, 3)));
     c.textBaseline = "middle";
@@ -561,13 +591,18 @@ export class OfficeScene {
     c.font = `${Math.round(size * 1.05)}px ${PIXEL_FONT}`;
     for (const area of this.map.areas) {
       const text = area.label.length > 26 ? `${area.label.slice(0, 25)}…` : area.label;
+      // on the floor at the area's front-left corner
+      const p = toScreen({ x: area.x + 0.6, y: area.y + area.h - 1 });
+      const [dx, dy] = toDev(p.sx, p.sy + 2);
       const w = c.measureText(text).width + size * 0.8;
-      const [dx, dy] = toDev(area.x * TILE + 2, (area.y + area.h) * TILE - 6);
-      label(c, text, dx + w / 2, dy, "#f6f1e4", "rgba(29,27,47,.78)", size);
+      const team = area.id.startsWith("team:");
+      label(c, text, dx + w / 2 - size, dy, team ? "#1d1b2f" : "#fbf6ea",
+        team ? teamSwatch(area.label).rug : "rgba(74,46,34,.82)", size);
     }
     const v = this.view;
     if (v && v.hiring_frozen) {
-      const [dx, dy] = toDev(10, (this.map.entrance.y + 0.5) * TILE);
+      const p = toScreen(this.map.entrance);
+      const [dx, dy] = toDev(p.sx, p.sy - 20);
       label(c, "HIRING FREEZE", dx + size * 4, dy, "#1d1b2f", "#ffd84a", size);
     }
 
@@ -576,19 +611,36 @@ export class OfficeScene {
     const people = [...this.actors.values()].sort((a, b) => depthOf(a.x, a.y) - depthOf(b.x, b.y));
     const owner = this.map.ownerSeat;
     const op = feet(owner.x, owner.y);
-    const [ox, oy] = toDev(op.sx, op.sy + 5);
+    const [ox, oy] = toDev(op.sx, op.sy + 7);
     label(c, "You", ox, oy, "#ffffff", "#2a4fae", size);
     for (const a of people) {
       const p = feet(a.x, a.y);
-      const [dx, dy] = toDev(p.sx, p.sy + 5);
+      const [dx, dy] = toDev(p.sx, p.sy + 7);
       const selected = a.id === this.selected;
-      label(c, a.name, dx, dy, selected ? "#1d1b2f" : "#f6f1e4", selected ? "#ffd84a" : "rgba(29,27,47,.82)", size);
-      const bubble = !a.path.length && this.bubbles[a.id];
-      if (bubble) {
-        const [bx, by] = toDev(p.sx, p.sy - 36);
-        bubbleAt(c, bubble, bx, by, size, dpr);
-      }
+      label(c, a.name, dx, dy, selected ? "#1d1b2f" : "#fbf6ea", selected ? "#ffd84a" : "rgba(58,42,42,.8)", size);
     }
+    // bubbles last, so no name tag covers them. Nearest people keep their spot; a bubble
+    // that would overlap one already placed moves up above it, on a longer tail.
+    const placed = [];
+    for (const a of [...people].reverse()) {
+      const text = !a.path.length && this.bubbles[a.id];
+      if (!text) continue;
+      const p = feet(a.x, a.y);
+      const [hx, hy] = toDev(p.sx, p.sy - (this._seated(a) ? 30 + SEAT_LIFT : 32));
+      const box = bubbleBox(c, text, hx, hy, size);
+      for (let moved = true; moved;) {
+        moved = false;
+        for (const q of placed) {
+          const gap = 3;
+          if (box.x < q.x + q.w + gap && q.x < box.x + box.w + gap && box.y < q.y + q.h + gap && q.y < box.y + box.h + gap) {
+            box.y = q.y - box.h - gap;
+            moved = true;
+          }
+        }
+      }
+      placed.push({ ...box, text, hx, hy });
+    }
+    for (const b of placed.reverse()) bubbleAt(c, b, size);
   }
 
   // ---- input
@@ -679,12 +731,17 @@ export class OfficeScene {
     for (const a of people) {
       const sp = this._actorSprite(a);
       const p = feet(a.x, a.y);
+      const lift = this._seated(a) ? SEAT_LIFT : 0;
       const x0 = p.sx - sp.ox;
-      const y0 = p.sy - sp.oy;
+      const y0 = p.sy - lift - sp.oy;
       if (wx >= x0 && wx < x0 + sp.w && wy >= y0 && wy < y0 + sp.h) return { agent: a };
     }
     // tall things (boards, desks) are hit where they are drawn, not by the floor cell
-    const furn = [...this.map.furniture].sort((a, b) => depthOf(b.x + b.w, b.y + b.h) - depthOf(a.x + a.w, a.y + a.h));
+    const depth = (f) => {
+      const c = furnitureCentre(f);
+      return depthOf(c.x, c.y);
+    };
+    const furn = [...this.map.furniture].sort((a, b) => depth(b) - depth(a));
     for (const f of furn) {
       const h = this.map.hotspots.find((s) => f.x >= s.x && f.x < s.x + s.w && f.y >= s.y && f.y < s.y + s.h && s.kind !== "meeting");
       if (!h) continue;
@@ -721,22 +778,42 @@ function label(c, text, x, y, fg, bg, size) {
   c.fillText(text, x, y + 1);
 }
 
-function bubbleAt(c, text, x, y, size) {
-  const pad = Math.round(size * 0.6);
+/** Where a speech bubble for `text` goes when its tail points down at the head (hx, hy):
+ *  {x, y, w, h} in device pixels. */
+function bubbleBox(c, text, hx, hy, size) {
+  const pad = Math.round(size * 0.7);
   const w = Math.min(Math.ceil(c.measureText(text).width) + pad * 2, size * 22);
-  const h = Math.round(size * 1.7);
-  const bx = Math.round(x - w / 2);
-  const by = Math.round(y - h);
-  c.fillStyle = "#1d1b2f";
-  c.fillRect(bx - 2, by - 2, w + 4, h + 4);
+  const h = Math.round(size * 1.8);
+  const tail = Math.round(size * 0.6);
+  return { x: Math.round(hx - w / 2), y: Math.round(hy - h - tail), w, h };
+}
+
+/** A rounded speech bubble with a dark outline; its tail reaches down to the head. */
+function bubbleAt(c, b, size) {
+  const { x: bx, y: by, w, h, hx, hy, text } = b;
+  const r = Math.round(h / 2.4);
+  const tw = Math.round(size * 0.5);
+  const shape = () => {
+    c.beginPath();
+    if (c.roundRect) c.roundRect(bx, by, w, h, r);
+    else c.rect(bx, by, w, h);
+    c.moveTo(hx - tw, by + h - 1);
+    c.lineTo(hx - tw * 0.3, hy);
+    c.lineTo(hx + tw, by + h - 1);
+  };
+  c.lineJoin = "round";
+  c.lineWidth = Math.max(2, Math.round(size / 6));
+  c.strokeStyle = "#3a2a2a";
+  shape();
+  c.stroke();
   c.fillStyle = "#ffffff";
-  c.fillRect(bx, by, w, h);
-  c.fillRect(Math.round(x - 3), by + h, 6, 4);
-  c.fillStyle = "#1d1b2f";
+  shape();
+  c.fill();
+  c.fillStyle = "#2a4fae";
   c.save();
   c.beginPath();
   c.rect(bx + 2, by, w - 4, h);
   c.clip();
-  c.fillText(text, x, by + h / 2 + 1);
+  c.fillText(text, bx + w / 2, by + h / 2 + 1);
   c.restore();
 }

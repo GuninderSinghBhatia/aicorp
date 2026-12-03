@@ -109,14 +109,20 @@ test("layoutKey ignores spend and activity, not membership", () => {
   assert.notEqual(layoutKey(a), layoutKey(b));
 });
 
-test("the map grows to at least the rows asked for (to fill the screen)", () => {
-  const small = buildMap(company(2, ["eng"]));
-  const tall = buildMap(company(2, ["eng"]), { minRows: small.rows + 6 });
-  assert.equal(tall.rows, small.rows + 6);
-  assert.equal(tall.cols, small.cols);
-  assert.equal(tall.blocked.length, tall.rows);
-  const big = buildMap(company(22, ["a", "b", "c", "d", "e", "f"]), { minRows: 3 });
-  assert.ok(big.rows > 3, "never cuts the company off");
+test("the floor plan stays roughly square, the back corner first", () => {
+  const map = buildMap(company(22, ["eng", "qa", "docs", "ops", "data", "design"]));
+  assert.ok(map.cols <= 28, `${map.cols} cols`);
+  assert.ok(map.cols <= map.rows * 1.6, `${map.cols}x${map.rows}`);
+  const sides = new Set(map.walls.map((w) => w.side));
+  assert.deepEqual([...sides].sort(), ["back", "left"], "only the two back walls stand");
+  assert.ok(map.walls.some((w) => w.side === "left" && w.kind === "door" && w.y === map.entrance.y));
+});
+
+test("the break room has its vending machine and the lobby its decor", () => {
+  const kinds = new Set(buildMap(company(2, ["eng"])).furniture.map((f) => f.kind));
+  for (const k of ["vending", "cooler", "coffee", "coffee_table", "sofa", "aquarium", "shelf", "plant", "rack"]) {
+    assert.ok(kinds.has(k), k);
+  }
 });
 
 test("an empty company still has a map", () => {

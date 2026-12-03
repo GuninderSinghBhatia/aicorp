@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  FURNITURE_KINDS, ICON_KINDS, characterFrames, furnitureSprite, iconSprite, tileSprite, wallSprite,
+  FURNITURE_KINDS, ICON_KINDS, WALL_KINDS, characterFrames, edgeSprite, furnitureSprite, iconSprite, tileSprite, wallSprite,
 } from "../../src/aicorp/ui/iso/art.js";
 
 function assertSprite(sp, label) {
@@ -17,19 +17,14 @@ function assertSprite(sp, label) {
 
 test("every sprite is well formed", () => {
   for (const k of ["floor", "carpet", "wood", "tile"]) assertSprite(tileSprite(k, 0), `tile ${k}`);
-  for (const k of ["plain", "window"]) assertSprite(wallSprite("back", k), `wall back ${k}`);
-  for (const k of ["plain", "door"]) assertSprite(wallSprite("side", k), `wall side ${k}`);
-  for (const k of FURNITURE_KINDS) assertSprite(furnitureSprite(k), `furniture ${k}`);
+  for (const side of ["back", "left"]) for (const k of WALL_KINDS) assertSprite(wallSprite(side, k), `wall ${side} ${k}`);
+  for (const side of ["x", "y"]) assertSprite(edgeSprite(side), `edge ${side}`);
+  for (const k of FURNITURE_KINDS) for (const w of [1, 2, 3]) assertSprite(furnitureSprite(k, { w, h: 1 }), `furniture ${k} ${w}`);
   for (const k of ICON_KINDS) assertSprite(iconSprite(k), `icon ${k}`);
   const frames = characterFrames("ada", "#3d6ee6");
   for (const [pose, dirs] of Object.entries(frames)) {
     for (const [dir, list] of Object.entries(dirs)) list.forEach((sp, i) => assertSprite(sp, `${pose} ${dir} ${i}`));
   }
-});
-
-test("side views differ from front views", () => {
-  const f = characterFrames("ada", "#3d6ee6");
-  assert.notDeepEqual([...f.stand.e[0].px], [...f.stand.s[0].px]);
 });
 
 test("characters have 4 directions and the planned frame counts", () => {
@@ -59,11 +54,28 @@ test("the shirt colour is used", () => {
   assert.ok(characterFrames("ada", "#123456").stand.s[0].palette.includes("#123456"));
 });
 
-test("walking left is the mirror image of walking right", () => {
-  const f = characterFrames("ada", "#3d6ee6");
-  const se = f.walk.e[0];
-  const sw = f.walk.w[0];
-  for (let y = 0; y < se.h; y++) {
-    for (let x = 0; x < se.w; x++) assert.equal(se.px[y * se.w + x], sw.px[y * sw.w + (sw.w - 1 - x)]);
+const mirrored = (a, b) => {
+  assert.equal(a.w, b.w);
+  for (let y = 0; y < a.h; y++) {
+    for (let x = 0; x < a.w; x++) assert.equal(a.px[y * a.w + x], b.px[y * b.w + (b.w - 1 - x)]);
   }
+};
+
+test("isometric facings: e mirrors s (front views), n mirrors w (back views)", () => {
+  const f = characterFrames("ada", "#3d6ee6");
+  mirrored(f.walk.e[0], f.walk.s[0]);
+  mirrored(f.walk.n[0], f.walk.w[0]);
+  mirrored(f.type.n[1], f.type.w[1]);
+  assert.notDeepEqual([...f.stand.s[0].px], [...f.stand.w[0].px], "front and back views differ");
+});
+
+test("a floor tile is a 32x16 diamond anchored at its centre", () => {
+  const t = tileSprite("wood", 0);
+  assert.deepEqual([t.w, t.h, t.ox, t.oy], [32, 16, 16, 8]);
+  assert.equal(t.px[0], 0, "corner transparent");
+  assert.notEqual(t.px[8 * 32 + 16], 0, "centre filled");
+});
+
+test("wider furniture footprints draw wider sprites", () => {
+  assert.ok(furnitureSprite("shelf", { w: 2, h: 1 }).w > furnitureSprite("shelf", { w: 1, h: 1 }).w);
 });

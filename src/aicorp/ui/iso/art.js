@@ -1,23 +1,28 @@
 // Living office art, drawn in code (no image files). Pure: every function returns Sprite
 // data; iso/scene.js turns it into canvases once and caches them.
 //
-// The view is a straight-on grid seen from a little above (16 px tiles): furniture shows
-// its top and its front face; characters face s (towards the viewer), n (away), e or w.
+// The view is 2:1 isometric (iso/geom.js): floor cells are 32x16 diamonds, furniture is
+// built from boxes showing a top and two front faces, walls stand on the two back edges.
+// Characters are drawn in two views, front-left ("s") and back-left ("w"); "e" and "n"
+// are their mirror images, so all four grid facings read correctly on screen.
 //
 // Sprite = {w, h, ox, oy, px: Uint8Array, palette: string[]}: px[y*w+x] indexes palette,
-// 0 is transparent, (ox, oy) is the anchor: the ground point the sprite stands on.
+// 0 is transparent, (ox, oy) is the anchor: the ground point the sprite stands on (for
+// furniture and tiles, the centre of the footprint; for walls, see wallSprite).
 
 import { HAIR, SKIN, SKIN_SHADE, lookFor } from "../sprites.js";
 
-export const TILE_PX = 16;
-export const WALL_H = 40;
+export const WALL_H = 44;
 export const FURNITURE_KINDS = [
-  "desk", "ceo_desk", "chair", "meeting_table", "sofa", "coffee", "plant", "rack", "kanban",
-  "memo_board", "clock", "door_frame", "light",
+  "desk", "ceo_desk", "chair", "meeting_table", "sofa", "coffee_table", "coffee", "vending",
+  "cooler", "plant", "rack", "kanban", "memo_board", "shelf", "aquarium",
 ];
+export const WALL_KINDS = ["plain", "window", "door", "clock", "picture"];
 export const ICON_KINDS = ["working", "blocked", "meeting", "idle", "memo", "pass", "fail", "alarm"];
 
-const INK = "#1d1b2f";
+const INK = "#3a2a2a";
+const HW = 16; // half a tile's width
+const HH = 8; // half a tile's height
 
 // ------------------------------------------------------------------ raster
 
@@ -49,8 +54,8 @@ class Raster {
     this.px[y * this.w + x] = this.c(color);
   }
 
-  rect(x, y, w, h, color) {
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, color);
+  get(x, y) {
+    return x < 0 || y < 0 || x >= this.w || y >= this.h ? 0 : this.px[y * this.w + x];
   }
 
   /** Recolour every filled pixel that touches transparency (crisp pixel-art outline). */
@@ -72,7 +77,7 @@ class Raster {
   }
 }
 
-function shade(hex, f) {
+export function shade(hex, f) {
   const n = parseInt(hex.slice(1), 16);
   const ch = (v) => Math.max(0, Math.min(255, Math.round(v * f)));
   const r = ch((n >> 16) & 255);
@@ -87,291 +92,466 @@ function cached(key, make) {
   return cache.get(key);
 }
 
-// ------------------------------------------------------------------ boxes (3/4 view)
+// ------------------------------------------------------------------ sketch
 
-/** A box standing on the ground at bottom-left (x0, ground): top face d px deep, front
- *  face h px tall. Returns the front face rectangle {x, y, w, h} and the top's y. */
-function box(r, x0, ground, w, d, h, color, top) {
-  r.rect(x0, ground - h - d, w, d, top || color);
-  r.rect(x0, ground - h, w, h, shade(color, 0.72));
-  r.rect(x0, ground - h - d, w, 1, shade(top || color, 1.12)); // a light back edge
-  return { x: x0, y: ground - h, w, h, topY: ground - h - d };
+/** Isometric projection of a point u (along x), v (along y) cells from the anchor, z px up. */
+const P = (u, v, z = 0) => [(u - v) * HW, (u + v) * HH - z];
+
+function inside(pts, x, y) {
+  let hit = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
 }
 
-/** A canvas for something w px wide whose tallest part rises `tall` px; anchor at the
- *  ground front-centre. */
-function frame(w, tall) {
-  const r = new Raster(w + 2, tall + 2);
-  return { r, x0: 1, ground: tall + 1, done: () => r.sprite(Math.floor((w + 2) / 2), tall + 1) };
+/** Drawing ops in anchor-relative pixels; rasterised to a sprite sized to fit them. */
+class Sketch {
+  constructor() {
+    this.ops = [];
+    this.x0 = Infinity;
+    this.y0 = Infinity;
+    this.x1 = -Infinity;
+    this.y1 = -Infinity;
+  }
+
+  _grow(x, y) {
+    this.x0 = Math.min(this.x0, Math.floor(x));
+    this.y0 = Math.min(this.y0, Math.floor(y));
+    this.x1 = Math.max(this.x1, Math.ceil(x));
+    this.y1 = Math.max(this.y1, Math.ceil(y));
+  }
+
+  poly(pts, color) {
+    for (const [x, y] of pts) this._grow(x, y);
+    this.ops.push(["poly", pts, color]);
+    return this;
+  }
+
+  rect(x, y, w, h, color) {
+    return this.poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], color);
+  }
+
+  px(x, y, color) {
+    return this.rect(x, y, 1, 1, color);
+  }
+
+  ellipse(cx, cy, rx, ry, color) {
+    this._grow(cx - rx, cy - ry);
+    this._grow(cx + rx, cy + ry);
+    this.ops.push(["ellipse", [cx, cy, rx, ry], color]);
+    return this;
+  }
+
+  /** An isometric box: footprint a x b cells centred at (u, v), standing z px up, h px tall.
+   *  c = {top, left, right} colours (left: the face towards +y, right: towards +x). */
+  box({ u = 0, v = 0, a, b, z = 0, h }, c) {
+    const L = P(u - a / 2, v + b / 2, z);
+    const F = P(u + a / 2, v + b / 2, z);
+    const R = P(u + a / 2, v - b / 2, z);
+    const B = P(u - a / 2, v - b / 2, z);
+    const up = ([x, y]) => [x, y - h];
+    if (h > 0) {
+      this.poly([L, F, up(F), up(L)], c.left);
+      this.poly([F, R, up(R), up(F)], c.right);
+    }
+    this.poly([up(B), up(R), up(F), up(L)], c.top);
+    return this;
+  }
+
+  /** A quad on the face of constant v (facing +y, front-left), u from u0 to u1, z0..z1 up. */
+  faceV(v, u0, u1, z0, z1, color) {
+    return this.poly([P(u0, v, z0), P(u1, v, z0), P(u1, v, z1), P(u0, v, z1)], color);
+  }
+
+  /** A quad on the face of constant u (facing +x, front-right), v from v0 to v1. */
+  faceU(u, v0, v1, z0, z1, color) {
+    return this.poly([P(u, v0, z0), P(u, v1, z0), P(u, v1, z1), P(u, v0, z1)], color);
+  }
+
+  /** A diamond on the plane z, footprint a x b at (u, v). */
+  flat(u, v, a, b, z, color) {
+    return this.poly([P(u - a / 2, v - b / 2, z), P(u + a / 2, v - b / 2, z), P(u + a / 2, v + b / 2, z), P(u - a / 2, v + b / 2, z)], color);
+  }
+
+  sprite({ outline = INK } = {}) {
+    const pad = outline ? 1 : 0;
+    const ox = -this.x0 + pad;
+    const oy = -this.y0 + pad;
+    const r = new Raster(this.x1 - this.x0 + 2 * pad, this.y1 - this.y0 + 2 * pad);
+    for (const [kind, g, color] of this.ops) {
+      if (kind === "poly") {
+        const pts = g.map(([x, y]) => [x + ox, y + oy]);
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        for (let y = Math.floor(Math.min(...ys)); y < Math.ceil(Math.max(...ys)); y++) {
+          for (let x = Math.floor(Math.min(...xs)); x < Math.ceil(Math.max(...xs)); x++) {
+            if (inside(pts, x + 0.5, y + 0.5)) r.set(x, y, color);
+          }
+        }
+      } else {
+        const [cx, cy, rx, ry] = g;
+        for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+          for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+            const dx = (x + 0.5 - cx) / rx;
+            const dy = (y + 0.5 - cy) / ry;
+            if (dx * dx + dy * dy <= 1) r.set(x + ox, y + oy, color);
+          }
+        }
+      }
+    }
+    if (outline) r.outline(outline);
+    return r.sprite(ox, oy);
+  }
 }
+
+/** Box colours from one base: lit top, mid left face, dark right face. */
+const tone = (base, top) => ({ top: top || shade(base, 1.12), left: base, right: shade(base, 0.78) });
 
 // ------------------------------------------------------------------ tiles and walls
 
 const TILE_COLORS = {
-  floor: ["#cdb892", "#c4ae87"],
-  carpet: ["#6f7fb8", "#6878b0"],
-  wood: ["#b98a5a", "#b08254"],
-  tile: ["#dcd6c8", "#d2cbbb"],
+  floor: ["#e6d3ad", "#dfcca4"], // team areas: light oak
+  wood: ["#c98f55", "#c2884f"], // honey boards
+  carpet: ["#9a6a4c", "#946548"], // warm brown carpet
+  tile: ["#cfd6d8", "#c5cdd0"], // grey-blue tiles
 };
 
-/** One 16x16 floor tile. variant 0/1 alternates for a checker. */
+/** One floor cell: a 32x16 diamond anchored at its centre. variant 0/1 alternates. */
 export function tileSprite(kind, variant = 0) {
   return cached(`tile:${kind}:${variant & 1}`, () => {
     const cols = TILE_COLORS[kind] || TILE_COLORS.floor;
     const base = cols[variant & 1];
-    const r = new Raster(TILE_PX, TILE_PX);
-    r.rect(0, 0, 16, 16, base);
-    r.rect(0, 15, 16, 1, shade(base, 0.9));
-    r.rect(15, 0, 1, 16, shade(base, 0.93));
-    if (kind === "wood") {
-      r.rect(0, 7, 16, 1, shade(base, 0.86));
-      r.rect(variant & 1 ? 4 : 10, 0, 1, 7, shade(base, 0.86));
-      r.rect(variant & 1 ? 12 : 6, 8, 1, 7, shade(base, 0.86));
+    const s = new Sketch();
+    s.flat(0, 0, 1, 1, 0, base);
+    const line = shade(base, 0.9);
+    if (kind === "wood" || kind === "floor") {
+      // boards run along x: two seams across the cell, offset per variant
+      for (const v of [-0.17, 0.17]) s.poly([P(-0.5, v), P(0.5, v), P(0.5, v + 0.03), P(-0.5, v + 0.03)], line);
+      const u = variant & 1 ? -0.2 : 0.25;
+      s.poly([P(u, -0.17), P(u + 0.04, -0.17), P(u + 0.04, 0.17), P(u, 0.17)], line);
     } else if (kind === "carpet") {
-      r.set(4, 4, shade(base, 1.12));
-      r.set(11, 10, shade(base, 1.12));
-    } else if (kind === "floor") {
-      r.set(3 + (variant & 1) * 7, 5, shade(base, 0.94));
+      s.px(-4, -1, shade(base, 1.1)).px(6, 2, shade(base, 1.1)).px(-1, 3, shade(base, 0.92));
+    } else if (kind === "tile") {
+      s.poly([P(-0.5, -0.02), P(0.5, -0.02), P(0.5, 0.02), P(-0.5, 0.02)], line);
+      s.poly([P(-0.02, -0.5), P(0.02, -0.5), P(0.02, 0.5), P(-0.02, 0.5)], line);
     }
-    return r.sprite(0, 0);
+    // a soft seam on the cell's two front edges
+    s.poly([P(-0.5, 0.5), P(0.5, 0.5), P(0.5, 0.46), P(-0.5, 0.46)], shade(base, 0.94));
+    s.poly([P(0.5, -0.5), P(0.5, 0.5), P(0.46, 0.5), P(0.46, -0.5)], shade(base, 0.94));
+    return s.sprite({ outline: null });
   });
 }
 
-const WALL = "#7f8ac0";
-const WALL_TOP = "#3c4266";
+const SLAB = "#b5654a";
+const SLAB_DARK = "#8e4a37";
 
-/** Wall pieces. "back": one cell of the back wall's face (16 wide, WALL_H tall, anchor at
- *  its bottom-left); kind plain|window. "side": a side wall seen from above (8 wide, one
- *  cell tall, anchor at its bottom-left); kind plain|door|corner (corner: WALL_H tall). */
+/** The floor slab's edge under a front cell: "x" under the edge facing +x (front-right),
+ *  "y" under the edge facing +y (front-left). Anchored like the cell's tile. */
+export function edgeSprite(side) {
+  return cached(`edge:${side}`, () => {
+    const s = new Sketch();
+    const d = 10;
+    if (side === "x") {
+      s.poly([P(0.5, -0.5), P(0.5, 0.5), P(0.5, 0.5, -d), P(0.5, -0.5, -d)], SLAB_DARK);
+      s.poly([P(0.5, -0.5, -4), P(0.5, 0.5, -4), P(0.5, 0.5, -5), P(0.5, -0.5, -5)], shade(SLAB_DARK, 0.85));
+    } else {
+      s.poly([P(-0.5, 0.5), P(0.5, 0.5), P(0.5, 0.5, -d), P(-0.5, 0.5, -d)], SLAB);
+      s.poly([P(-0.5, 0.5, -4), P(0.5, 0.5, -4), P(0.5, 0.5, -5), P(-0.5, 0.5, -5)], shade(SLAB, 0.85));
+    }
+    return s.sprite({ outline: null });
+  });
+}
+
+const WALL = "#f1e6cf";
+const WALL_SIDE = "#e2d3b4";
+const TRIM = "#8a5a3c";
+const GLASS = "#9fd3ea";
+const GLASS_HI = "#d7f0fa";
+
+/** One cell of wall, standing on a back edge, anchored at the floor cell's centre.
+ *  side "back": on the cell's -y edge (wall faces +y); "left": on its -x edge (faces +x).
+ *  kind: plain | window | door | clock | picture. */
 export function wallSprite(side, kind = "plain") {
   return cached(`wall:${side}:${kind}`, () => {
-    if (side === "back") {
-      const r = new Raster(16, WALL_H);
-      r.rect(0, 0, 16, 4, WALL_TOP);
-      r.rect(0, 4, 16, WALL_H - 4, WALL);
-      for (let x = 0; x < 16; x += 8) r.rect(x, 4, 1, WALL_H - 8, shade(WALL, 0.92));
-      r.rect(0, WALL_H - 4, 16, 4, "#2b2f4d"); // baseboard
-      if (kind === "window") {
-        r.rect(2, 10, 12, 16, INK);
-        r.rect(3, 11, 10, 14, "#bfe3f5");
-        r.rect(3, 11, 5, 6, "#e8f6fc");
-        r.rect(8, 11, 1, 14, INK);
-      }
-      return r.sprite(0, WALL_H);
+    const s = new Sketch();
+    const t = 4; // wall thickness in px of rise along the cap
+    // q(a, z): a point along the edge (a from -0.5 to 0.5) at height z
+    const q = side === "back" ? (a, z) => P(a, -0.5, z) : (a, z) => P(-0.5, a, z);
+    const face = (a0, a1, z0, z1, color) => s.poly([q(a0, z0), q(a1, z0), q(a1, z1), q(a0, z1)], color);
+    face(-0.5, 0.5, 0, WALL_H, side === "back" ? WALL : WALL_SIDE);
+    face(-0.5, 0.5, 0, 4, TRIM); // skirting board
+    face(-0.5, 0.5, WALL_H - 2, WALL_H, shade(side === "back" ? WALL : WALL_SIDE, 0.9));
+    // the cap: the wall's top, seen from above
+    const back = side === "back" ? (a) => P(a, -0.5 - t / HH / 2, WALL_H) : (a) => P(-0.5 - t / HH / 2, a, WALL_H);
+    s.poly([q(-0.5, WALL_H), q(0.5, WALL_H), back(0.5), back(-0.5)], "#6e4a3a");
+    if (kind === "window") {
+      face(-0.36, 0.36, 14, 38, TRIM);
+      face(-0.3, 0.3, 16, 36, GLASS);
+      face(-0.3, 0.0, 26, 36, GLASS_HI);
+      face(-0.02, 0.02, 16, 36, TRIM);
+      face(-0.36, 0.36, 13, 15, shade(TRIM, 1.2)); // sill
+    } else if (kind === "door") {
+      face(-0.34, 0.34, 0, 34, shade(TRIM, 0.8));
+      face(-0.28, 0.28, 0, 31, "#a9744d");
+      face(-0.22, 0.22, 18, 28, "#c08a5e");
+      face(0.16, 0.2, 14, 17, "#f2c94c"); // handle
+    } else if (kind === "clock") {
+      face(-0.12, 0.12, 26, 36, INK);
+      face(-0.1, 0.1, 27, 35, "#fffaf0");
+      face(-0.01, 0.01, 30, 34, INK);
+      face(0.0, 0.07, 30, 31, INK);
+    } else if (kind === "picture") {
+      face(-0.25, 0.25, 18, 34, TRIM);
+      face(-0.21, 0.21, 20, 32, "#9cc7a4");
+      face(-0.21, 0.21, 20, 25, "#6f9e6a");
+      face(0.05, 0.13, 27, 31, "#f2c94c");
     }
-    const tall = kind === "corner" ? WALL_H : 16;
-    const r = new Raster(8, tall);
-    r.rect(0, 0, 8, tall, WALL_TOP);
-    r.rect(0, 0, 1, tall, shade(WALL_TOP, 1.3));
-    if (kind === "door") {
-      r.rect(0, 2, 8, 12, "#8a5a35");
-      r.rect(2, 7, 1, 2, "#ffd84a");
-    }
-    return r.sprite(0, tall);
+    return s.sprite({ outline: null });
   });
 }
 
 // ------------------------------------------------------------------ furniture
 
 const SCREEN = {
-  working: "#7be3a0", idle: "#93a6e0", blocked: "#ff7a7a", off: "#3d3b50", meeting: "#93a6e0",
+  working: "#7be3a0", idle: "#7fb6e8", blocked: "#ff7a7a", off: "#3d3b50", meeting: "#7fb6e8",
 };
+const WOOD = "#b07a4c";
+const DARK_WOOD = "#6e4326";
+const METAL = "#a7adb8";
+const CHAIR = "#4a4b5c";
 
-function monitor(r, cx, desk, opts) {
-  const m = box(r, cx - 5, desk.topY + 4, 10, 2, 9, "#2b2a38");
-  r.rect(m.x + 1, m.y + 1, m.w - 2, m.h - 3, SCREEN[opts.screen] || SCREEN.idle);
-  r.rect(cx - 1, desk.topY + 4, 2, 1, "#2b2a38");
+/** A CRT monitor at (u, v) on a surface z px up, its screen on the face towards +y. */
+function monitor(s, u, v, z, screen) {
+  s.box({ u, v: v - 0.05, a: 0.22, b: 0.2, z, h: 2 }, tone("#3e404c"));
+  s.box({ u, v: v - 0.14, a: 0.52, b: 0.4, z: z + 2, h: 15 }, tone("#5a5d6b", "#6c7080"));
+  const fv = v - 0.14 + 0.2;
+  s.faceV(fv, u - 0.22, u + 0.22, z + 4, z + 15, "#2c2e38");
+  s.faceV(fv, u - 0.18, u + 0.18, z + 5, z + 14, SCREEN[screen] || SCREEN.idle);
+  if (screen !== "off") s.faceV(fv, u - 0.15, u - 0.02, z + 12, z + 13, "#ffffff");
+  if (screen === "working") {
+    s.faceV(fv, u - 0.15, u + 0.08, z + 9, z + 10, "#e9fff0");
+    s.faceV(fv, u - 0.15, u + 0.0, z + 7, z + 8, "#e9fff0");
+  }
 }
 
 function furniture(kind, opts) {
+  const s = new Sketch();
+  const fw = opts.w || 1;
+  const fd = opts.h || 1;
   switch (kind) {
     case "desk": {
-      const f = frame(14, 24);
-      const d = box(f.r, f.x0, f.ground, 14, 8, 9, "#b98a5a", "#c99a68");
-      monitor(f.r, f.x0 + 7, d, opts);
-      f.r.outline(INK);
-      return f.done();
+      // side panels as legs, a drawer pedestal, then the desktop on top
+      s.box({ u: -0.44, a: 0.07, b: 0.7, h: 9 }, tone("#9a9ca6"));
+      s.box({ u: 0.3, v: -0.02, a: 0.3, b: 0.66, h: 9 }, tone("#a9abb5"));
+      s.faceV(0.31, 0.18, 0.42, 5, 6, "#7d808c");
+      s.box({ a: 0.98, b: 0.78, z: 9, h: 2 }, tone("#b8bac4", "#d6d8df"));
+      monitor(s, -0.08, -0.06, 11, opts.screen);
+      s.box({ u: -0.04, v: 0.25, a: 0.46, b: 0.14, z: 11, h: 1 }, tone("#e8e4da")); // keyboard
+      s.box({ u: 0.36, v: -0.22, a: 0.13, b: 0.13, z: 11, h: 3 }, tone("#f6f1e4")); // mug
+      break;
     }
     case "ceo_desk": {
-      const f = frame(30, 26);
-      const d = box(f.r, f.x0, f.ground, 30, 10, 10, "#6b3f24", "#7d4d2e");
-      monitor(f.r, f.x0 + 20, d, opts);
-      f.r.rect(f.x0 + 4, d.topY + 4, 6, 3, "#f6f1e4"); // papers
-      f.r.outline(INK);
-      return f.done();
+      s.box({ a: fw - 0.1, b: 0.8, h: 12 }, tone(DARK_WOOD, "#8a5a36"));
+      s.faceV(0.4, -fw / 2 + 0.15, fw / 2 - 0.15, 2, 10, shade(DARK_WOOD, 0.85));
+      monitor(s, 0.35, -0.08, 12, opts.screen);
+      s.box({ u: -0.45, v: 0.0, a: 0.4, b: 0.3, z: 12, h: 1 }, tone("#fbf6ea")); // papers
+      s.box({ u: -0.1, v: 0.22, a: 0.3, b: 0.08, z: 12, h: 3 }, tone("#d9b44a")); // nameplate
+      break;
     }
     case "chair": {
-      const f = frame(10, 9);
-      box(f.r, f.x0, f.ground, 10, 5, 4, "#4b4866");
-      f.r.outline(INK);
-      return f.done();
+      s.box({ a: 0.12, b: 0.12, h: 6 }, tone("#2e2f3a"));
+      s.box({ a: 0.42, b: 0.42, z: 6, h: 3 }, tone(CHAIR, "#5d5f73"));
+      break;
     }
     case "meeting_table": {
-      const f = frame(44, 30);
-      box(f.r, f.x0, f.ground, 44, 20, 8, "#5d8a2e", "#7ba84a");
-      f.r.outline(INK);
-      return f.done();
+      s.box({ a: fw - 0.25, b: fd - 0.25, h: 11 }, tone(WOOD, "#c99a68"));
+      s.flat(0, 0, fw - 0.9, fd - 0.9, 11, "#5f9a52"); // green inlay
+      s.box({ u: -0.6, v: 0.1, a: 0.35, b: 0.25, z: 11, h: 1 }, tone("#fbf6ea"));
+      s.box({ u: 0.7, v: -0.2, a: 0.14, b: 0.14, z: 11, h: 3 }, tone("#f6f1e4"));
+      break;
     }
     case "sofa": {
-      const f = frame(30, 18);
-      box(f.r, f.x0, f.ground - 6, 30, 3, 10, "#b2533f");
-      box(f.r, f.x0, f.ground, 30, 6, 6, "#c96a52");
-      f.r.rect(f.x0, f.ground - 14, 3, 14, "#a14a37");
-      f.r.rect(f.x0 + 27, f.ground - 14, 3, 14, "#a14a37");
-      f.r.outline(INK);
-      return f.done();
+      const c = "#c0573f";
+      s.box({ a: fw - 0.2, b: 0.75, h: 7 }, tone(c));
+      s.box({ v: -0.28, a: fw - 0.2, b: 0.2, z: 7, h: 9 }, tone(shade(c, 0.92)));
+      s.box({ u: -fw / 2 + 0.2, v: 0.08, a: 0.2, b: 0.55, z: 7, h: 4 }, tone(shade(c, 0.95)));
+      s.box({ u: fw / 2 - 0.2, v: 0.08, a: 0.2, b: 0.55, z: 7, h: 4 }, tone(shade(c, 0.95)));
+      s.box({ u: -0.3, v: 0.05, a: 0.4, b: 0.4, z: 7, h: 2 }, tone("#f0c36b")); // cushion
+      break;
+    }
+    case "coffee_table": {
+      s.box({ a: 0.7, b: 0.7, h: 6 }, tone("#d6dde2", "#e9f3f7"));
+      s.flat(0, 0, 0.5, 0.5, 6, "#bfe3f0");
+      s.box({ u: 0.1, v: -0.1, a: 0.16, b: 0.16, z: 6, h: 3 }, tone("#f6f1e4"));
+      break;
     }
     case "coffee": {
-      const f = frame(10, 26);
-      const c = box(f.r, f.x0, f.ground, 10, 5, 20, "#9aa0bd", "#c4c8dc");
-      f.r.rect(c.x + 2, c.y + 3, 2, 2, "#d7303a");
-      f.r.rect(c.x + 2, c.y + 10, 6, 6, "#2b2a38");
-      f.r.rect(c.x + 4, c.y + 13, 2, 3, "#f6f1e4");
-      f.r.outline(INK);
-      return f.done();
+      s.box({ a: 0.85, b: 0.7, h: 12 }, tone(WOOD, "#c99a68"));
+      s.box({ u: -0.08, v: -0.08, a: 0.42, b: 0.36, z: 12, h: 14 }, tone("#5b5f6b"));
+      s.faceV(0.1, -0.22, 0.06, 15, 22, "#2c2e36");
+      s.faceV(0.1, -0.16, -0.04, 13, 15, "#f6f1e4"); // cup
+      s.faceV(0.1, 0.01, 0.06, 23, 25, "#e0453f"); // light
+      break;
+    }
+    case "vending": {
+      const red = "#d24a3e";
+      s.box({ a: 0.82, b: 0.7, h: 34 }, tone(red));
+      s.faceV(0.35, -0.34, 0.16, 12, 31, "#2b2e3a");
+      const goods = ["#f2c94c", "#7fd38a", "#7fb6e8", "#ff9a8a", "#f6f1e4", "#c58be0"];
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 3; col++) {
+          const u0 = -0.3 + col * 0.15;
+          const z0 = 14 + row * 6;
+          s.faceV(0.35, u0, u0 + 0.09, z0, z0 + 4, goods[(row * 3 + col) % goods.length]);
+        }
+      }
+      s.faceV(0.35, 0.2, 0.32, 22, 28, "#f6f1e4"); // buttons panel
+      s.faceV(0.35, -0.3, 0.1, 4, 8, "#1d1b26"); // slot
+      break;
+    }
+    case "cooler": {
+      s.box({ a: 0.5, b: 0.5, h: 16 }, tone("#e9e6df"));
+      s.faceV(0.25, -0.1, 0.0, 9, 11, "#4a7fd4");
+      s.box({ a: 0.36, b: 0.36, z: 16, h: 11 }, tone("#8cc8ef", "#b9e2f8"));
+      break;
     }
     case "plant": {
-      const f = frame(12, 22);
-      const p = box(f.r, f.x0 + 2, f.ground, 8, 3, 7, "#c08552");
-      const cx = f.x0 + 6;
-      const top = p.topY;
-      f.r.rect(cx - 5, top - 6, 10, 5, "#3f8a3a");
-      f.r.rect(cx - 3, top - 10, 6, 5, "#3f8a3a");
-      f.r.rect(cx - 2, top - 8, 3, 3, "#6bbf5a");
-      f.r.rect(cx - 4, top - 4, 2, 2, "#6bbf5a");
-      f.r.outline(INK);
-      return f.done();
+      s.box({ a: 0.42, b: 0.42, h: 8 }, tone("#c87a4a", "#7a4a2c"));
+      const g = "#3f8f43";
+      const lg = "#6cc25a";
+      s.ellipse(0, -14, 7, 5, g).ellipse(-4, -18, 5, 4, g).ellipse(4, -19, 5, 4, g).ellipse(0, -23, 4, 4, g);
+      s.ellipse(-2, -19, 2, 2, lg).ellipse(3, -15, 2, 1.5, lg).ellipse(1, -24, 1.5, 1.5, lg);
+      break;
     }
     case "rack": {
-      const f = frame(12, 34);
-      const c = box(f.r, f.x0, f.ground, 12, 4, 28, "#2b2a38", "#3d3b50");
+      s.box({ a: 0.75, b: 0.7, h: 34 }, tone("#3d3f4f", "#55586b"));
       const on = Math.max(0, Math.min(4, opts.on | 0));
       for (let i = 0; i < 4; i++) {
-        const y = c.y + 3 + i * 6;
-        f.r.rect(c.x + 1, y, 10, 4, "#15161f");
-        const lit = i < on ? "#5be38d" : "#3d3b50";
-        f.r.set(c.x + 2, y + 1, lit);
-        f.r.set(c.x + 4, y + 1, lit);
+        const z0 = 6 + i * 7;
+        s.faceV(0.35, -0.3, 0.3, z0, z0 + 5, "#22232d");
+        const lit = i < on ? "#5be38d" : "#4a4c5c";
+        s.faceV(0.35, -0.24, -0.18, z0 + 2, z0 + 3, lit);
+        s.faceV(0.35, -0.12, -0.06, z0 + 2, z0 + 3, i < on ? "#f2c94c" : "#4a4c5c");
       }
-      f.r.outline(INK);
-      return f.done();
+      break;
     }
     case "kanban":
     case "memo_board": {
       const memo = kind === "memo_board";
-      const f = frame(28, 30);
-      f.r.rect(f.x0 + 3, f.ground - 6, 2, 6, "#4b4866");
-      f.r.rect(f.x0 + 23, f.ground - 6, 2, 6, "#4b4866");
-      const b = box(f.r, f.x0, f.ground - 6, 28, 2, 22, memo ? "#c08552" : "#e9e2cf", "#8a5a35");
-      f.r.rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, memo ? "#a8744a" : "#f6f1e4");
-      const notes = memo ? ["#ffd84a", "#f6f1e4", "#9db8ff", "#ffd84a", "#f6f1e4"]
-        : ["#ffd84a", "#9db8ff", "#7be3a0", "#ffd84a", "#ff9a8a", "#9db8ff"];
+      const half = fw / 2 - 0.1;
+      // two legs and a board standing just in front of the back wall
+      s.box({ u: -half + 0.08, v: -0.25, a: 0.06, b: 0.06, h: 10 }, tone(METAL));
+      s.box({ u: half - 0.08, v: -0.25, a: 0.06, b: 0.06, h: 10 }, tone(METAL));
+      s.box({ v: -0.25, a: fw - 0.15, b: 0.08, z: 8, h: 24 }, tone(memo ? "#8a5a3c" : "#b9bec8"));
+      s.faceV(-0.21, -half + 0.05, half - 0.05, 10, 30, memo ? "#c4935f" : "#fbfbf7");
+      const notes = memo ? ["#f2c94c", "#fbf6ea", "#9db8ff", "#f2c94c", "#fbf6ea"]
+        : ["#f2c94c", "#9db8ff", "#7be3a0", "#f2c94c", "#ff9a8a", "#9db8ff"];
       const count = Math.min(notes.length, Math.max(0, opts.count ?? notes.length));
       for (let i = 0; i < count; i++) {
-        f.r.rect(b.x + 3 + (i % 3) * 8, b.y + 3 + Math.floor(i / 3) * 8, 5, 5, notes[i]);
+        const u0 = -half + 0.15 + (i % 3) * ((fw - 0.5) / 3);
+        const z0 = 22 - Math.floor(i / 3) * 9;
+        s.faceV(-0.21, u0, u0 + 0.22, z0, z0 + 6, notes[i]);
       }
-      if (!memo) for (const x of [9, 18]) f.r.rect(b.x + x, b.y + 2, 1, b.h - 4, "#d6c9aa");
-      f.r.outline(INK);
-      return f.done();
+      if (!memo) {
+        for (const k of [1, 2]) {
+          const u0 = -half + 0.05 + k * ((fw - 0.3) / 3);
+          s.faceV(-0.21, u0, u0 + 0.02, 11, 29, "#d0d4dc");
+        }
+        s.faceV(-0.21, -half + 0.05, half - 0.05, 8, 10, "#9aa0ab"); // marker tray
+      }
+      break;
     }
-    case "clock": {
-      const r = new Raster(9, 9);
-      r.rect(1, 1, 7, 7, "#f6f1e4");
-      r.rect(4, 2, 1, 3, INK);
-      r.rect(4, 4, 2, 1, INK);
-      r.outline(INK);
-      return r.sprite(4, 8);
+    case "shelf": {
+      s.box({ v: -0.2, a: fw - 0.1, b: 0.45, h: 28 }, tone(WOOD, "#c99a68"));
+      const spines = ["#d24a3e", "#4a7fd4", "#f2c94c", "#5f9a52", "#f6f1e4", "#8a5ac0", "#4a7fd4", "#d24a3e"];
+      for (const z0 of [3, 12, 21]) {
+        s.faceV(0.025, -fw / 2 + 0.1, fw / 2 - 0.1, z0 - 1, z0, shade(WOOD, 0.7));
+        const n = Math.floor((fw - 0.3) / 0.11);
+        for (let i = 0; i < n; i++) {
+          if ((i + z0) % 5 === 0) continue;
+          const u0 = -fw / 2 + 0.15 + i * 0.11;
+          s.faceV(0.025, u0, u0 + 0.08, z0, z0 + 6 + ((i * 7 + z0) % 2), spines[(i + z0) % spines.length]);
+        }
+      }
+      break;
     }
-    case "door_frame": {
-      const f = frame(16, 30);
-      box(f.r, f.x0, f.ground, 16, 2, 28, "#6b3f24");
-      f.r.outline(INK);
-      return f.done();
-    }
-    case "light": {
-      const r = new Raster(9, 7);
-      r.rect(1, 2, 7, 4, opts.on ? "#ff4a4a" : "#8f1c25");
-      r.rect(0, 6, 9, 1, "#2b2a38");
-      r.outline(INK);
-      return r.sprite(4, 6);
+    case "aquarium": {
+      s.box({ a: 0.85, b: 0.6, h: 9 }, tone(DARK_WOOD, "#8a5a36"));
+      s.box({ a: 0.8, b: 0.55, z: 9, h: 13 }, { top: "#d7f0fa", left: "#7cc6e6", right: "#5fa9cc" });
+      s.faceV(0.275, -0.3, 0.3, 10, 12, "#e4d39a"); // sand
+      s.faceV(0.275, -0.15, -0.02, 15, 17, "#f28c3a"); // fish
+      s.faceV(0.275, 0.1, 0.2, 18, 19, "#f2c94c");
+      s.faceV(0.275, 0.24, 0.27, 11, 19, "#3f8f43"); // weed
+      break;
     }
     default:
       throw new Error(`unknown furniture kind ${kind}`);
   }
+  return s.sprite();
 }
 
-/** A piece of furniture, anchored at its ground front-centre. opts: desk/ceo_desk
- *  {screen}, rack {on}, boards {count}, door_frame {open}, light {on}. */
+/** A piece of furniture anchored at its footprint's centre on the ground. opts: w, h (the
+ *  footprint in cells), desk/ceo_desk {screen}, rack {on}, boards {count}. */
 export function furnitureSprite(kind, opts = {}) {
   return cached(`furn:${kind}:${JSON.stringify(opts)}`, () => furniture(kind, opts));
 }
 
 // ------------------------------------------------------------------ characters
 
-// Keys: k ink, h hair, s skin, S skin shade, e eye, t shirt, T shirt shade, p trousers,
-// P trouser shade, b shoes, C cap (shirt shade), . transparent. 12 x 20, feet on the last row.
-const HEAD = {
+// Keys: k ink, h hair, s skin, S skin shade, e eye, r blush, t shirt, T shirt shade,
+// p trousers, b shoes, C cap. 14 x 24, feet on the last row. View "s" is the front
+// three-quarter view facing left; "w" the back three-quarter view facing left.
+const W = 14;
+const HEADS = {
   s: {
-    short: ["....kkkk....", "...khhhhk...", "..khhhhhhk..", "..khhhhhhk..", "..khsssshk.."],
-    long: ["....kkkk....", "...khhhhk...", "..khhhhhhk..", ".khhhhhhhhk.", ".khhssssshk."],
-    bun: ["....khhk....", "...khhhhk...", "..khhhhhhk..", "..khhhhhhk..", "..khsssshk.."],
-    cap: ["....kkkk....", "...kCCCCk...", "..kCCCCCCk..", ".kkkkkkkkkk.", "..kssssssk.."],
+    short: ["....kkkkkk....", "...khhhhhhkk..", "..khhhhhhhhhk.", ".khhhhhhhhhhk.", ".khhhhhhhhhhhk", ".khhshhhhhhhhk", ".kssssshshhhhk", ".ksssssssshhk."],
+    long: ["....kkkkkk....", "...khhhhhhkk..", "..khhhhhhhhhk.", ".khhhhhhhhhhhk", ".khhhhhhhhhhhk", ".khhshhhhhhhhk", ".kssssshshhhhk", ".ksssssssshhhk"],
+    bun: ["....kkk.......", "...khhhk.kkk..", "...kkhhkkhhhk.", ".khhhhhhhhhhk.", ".khhhhhhhhhhhk", ".khhshhhhhhhhk", ".kssssshshhhhk", ".ksssssssshhk."],
+    cap: ["....kkkkkk....", "...kCCCCCCk...", "..kCCCCCCCCk..", ".kCCCCCCCCCCk.", "kkkkkkkCCCCCCk", ".khhshhhhhhhhk", ".kssssshshhhhk", ".ksssssssshhk."],
   },
-  n: {
-    short: ["....kkkk....", "...khhhhk...", "..khhhhhhk..", "..khhhhhhk..", "..khhhhhhk.."],
-    long: ["....kkkk....", "...khhhhk...", "..khhhhhhk..", ".khhhhhhhhk.", ".khhhhhhhhk."],
-    bun: ["....khhk....", "...khhhhk...", "..khhhhhhk..", "..khhhhhhk..", "..khhhhhhk.."],
-    cap: ["....kkkk....", "...kCCCCk...", "..kCCCCCCk..", "..kkkkkkkk..", "..khhhhhhk.."],
-  },
-  e: {
-    short: ["....kkkk....", "...khhhhk...", "..khhhhhhk..", "..khhhhssk..", "..khhhsssk.."],
-    long: ["....kkkk....", "...khhhhk...", "..khhhhhhk..", ".khhhhhssk..", ".khhhhsssk.."],
-    bun: ["..kk.kkk....", ".khhkhhhk...", ".khhhhhhhk..", "..khhhhssk..", "..khhhsssk.."],
-    cap: ["....kkkk....", "...kCCCCk...", "..kCCCCCCkk.", "..kkkkkkkkkk", "..khhhsssk.."],
+  w: {
+    short: ["....kkkkkk....", "..kkhhhhhhk...", ".khhhhhhhhhk..", ".khhhhhhhhhhk.", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", ".khhhhhhhhhhk."],
+    long: ["....kkkkkk....", "..kkhhhhhhk...", ".khhhhhhhhhk..", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", "khhhhhhhhhhhk."],
+    bun: [".......kkk....", "..kkk.khhhk...", ".khhhkkhhkk...", ".khhhhhhhhhk..", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", ".khhhhhhhhhhk."],
+    cap: ["....kkkkkk....", "...kCCCCCCk...", "..kCCCCCCCCk..", ".kCCCCCCCCCCk.", ".kCCCCCCCCkkkk", "khhhhhhhhhhhk.", "khhhhhhhhhhhk.", ".khhhhhhhhhhk."],
   },
 };
-const FACE = {
-  s: { open: "..ksesseSk..", shut: "..ksSssSSk.." },
-  n: { open: null, shut: null },
-  e: { open: "..khhsssek..", shut: "..khhsssSk.." },
+const FACES = {
+  s: {
+    open: [".ksekssekshhk.", ".ksekssekshhk.", ".krssssssrshk.", "..kkssssskk..."],
+    shut: [".kssssssssshk.", ".kskksskkshhk.", ".krssssssrshk.", "..kkssssskk..."],
+  },
+  w: {
+    open: ["kshhhhhhhhhhk.", ".kshhhhhhhhk..", "..khhhhhhhhk..", "...kkhhhhkk..."],
+    shut: null,
+  },
 };
-const NECK = {
-  s: ["..kssssssk..", "...kSSSSk..."],
-  n: ["..khhhhhhk..", "...kSSSSk..."],
-  e: ["...khsssk...", "....kSSk...."],
+const LONG_FACE = {
+  s: [".ksekssekshhhk", ".ksekssekshhhk", ".krssssssrhhhk", "..kkssssskkhk."],
+  w: ["khhhhhhhhhhhk.", "khhhhhhhhhhhk.", ".khhhhhhhhhk..", "..kkhhhhhkk..."],
 };
-const TORSO = {
-  s: ["..kttttttk..", ".kttTttTttk.", ".ktkttttktk.", ".ksktttTksk.", "..kTttttTk..", "..kppppppk.."],
-  n: ["..kttttttk..", ".kttttttttk.", ".ktkttttktk.", ".kskttttksk.", "..kTttttTk..", "..kppppppk.."],
-  e: ["...kttttk...", "..kttttttk..", "..kttTtttk..", "..kttTstsk..", "..kTttttk...", "...kppppk..."],
+const TORSOS = {
+  s: ["....kSSSk.....", "...kttTttk....", "..kttttTttk...", ".kstkttttktk..", ".kskttttTksk..", "..kkTTTTTkk..."],
+  w: [".....kSSSk....", "....kttttTk...", "...kttttttTk..", "..ktkttttktsk.", "..kskttttTksk.", "...kkTTTTTkk.."],
 };
-const TORSO_TYPE = {
+const TYPING = {
   s: [
-    ["..kttttttk..", ".kttTttTttk.", "kttkttttkttk", "kskkttttkksk", "..kTttttTk..", "..kppppppk.."],
-    ["..kttttttk..", ".kttTttTttk.", "kttkttttkttk", "kkskttttksk.", "..kTttttTk..", "..kppppppk.."],
+    ["....kSSSk.....", "...kttTttk....", "..kttttTttk...", "ksskttttktk...", ".kkkttttTk....", "..kkTTTTTkk..."],
+    ["....kSSSk.....", "...kttTttk....", "..kttttTttk...", ".ksstttttktk..", "kskkttttTk....", "..kkTTTTTkk..."],
   ],
-  n: [
-    ["..kttttttk..", ".kttttttttk.", "kttkttttkttk", "kskkttttkksk", "..kTttttTk..", "..kppppppk.."],
-    ["..kttttttk..", ".kttttttttk.", "kttkttttkttk", ".kskttttkksk", "..kTttttTk..", "..kppppppk.."],
-  ],
-  e: [
-    ["...kttttk...", "..kttttttk..", "..kttTttttkk", "..kttTtttsk.", "..kTttttk...", "...kppppk..."],
-    ["...kttttk...", "..kttttttk..", "..kttTtttkk.", "..kttTttttsk", "..kTttttk...", "...kppppk..."],
+  w: [
+    [".....kSSSk....", "....kttttTk...", "...kttttttTk..", "kssttttttktk..", ".kkkttttTksk..", "...kkTTTTTkk.."],
+    [".....kSSSk....", "....kttttTk...", "...kttttttTk..", ".ksstttttktk..", "ksskttttTksk..", "...kkTTTTTkk.."],
   ],
 };
 const LEGS = {
-  front: {
-    stand: ["..kppkkppk..", "..kppkkppk..", "..kPpkkpPk..", ".kbbbkkbbbk.", "..kkk..kkk.."],
-    stepA: ["..kppkkppk..", ".kppk..kppk.", ".kPpk..kpPk.", ".kbbbk.kbbk.", "..kkk...kk.."],
-    stepB: ["..kppkkppk..", ".kppk..kppk.", ".kpPk..kPpk.", ".kbbk.kbbbk.", "..kk...kkk.."],
-    sit: ["..kppppppk..", ".kpppppppPk.", ".kbbk..kbbk.", "............", "............"],
-  },
-  side: {
-    stand: ["...kpppk....", "...kpppk....", "...kpPpk....", "...kbbbbk...", "...kkkkk...."],
-    stepA: ["..kppkppk...", ".kppk.kppk..", ".kPk...kPk..", "kbbk...kbbk.", ".kk.....kk.."],
-    stepB: ["...kppppk...", "...kppPpk...", "...kpkkPk...", "...kbkkbbk..", "...kk..kk..."],
-    sit: ["...kpppppk..", "...kppppppk.", "...kbk..kbk.", "............", "............"],
-  },
+  stand: ["...kppkppk....", "...kppkppk....", "..kbbbkbbbk...", "...kkk.kkk...."],
+  stepA: ["...kppkppk....", "..kppk.kppk...", ".kbbbk..kbbk..", "..kkk....kk..."],
+  stepB: ["...kppkppk....", "....kpkppk....", "...kbbkbbbk...", "....kk.kkk...."],
+  sit: ["..kpppppppk...", ".kbbkpppk.....", ".kkk.kbbk....."],
 };
 
 function lookColors(seed, shirt) {
@@ -379,9 +559,9 @@ function lookColors(seed, shirt) {
   return {
     look,
     map: {
-      k: INK, h: HAIR[look.hair], s: SKIN[look.skin], S: SKIN_SHADE[look.skin], e: INK,
-      t: shirt, T: shade(shirt, 0.78), C: shade(shirt, 0.78),
-      p: "#3c4266", P: "#2b2f4d", b: "#26283f",
+      k: INK, h: HAIR[look.hair], s: SKIN[look.skin], S: SKIN_SHADE[look.skin], e: "#2a1d1d",
+      r: "#f0a0a0", t: shirt, T: shade(shirt, 0.78), C: shade(shirt, 0.78),
+      p: "#3c4266", b: "#2a2632",
     },
   };
 }
@@ -392,7 +572,7 @@ function compile(rows, map, mirror) {
   rows.forEach((row, y) => {
     for (let x = 0; x < w; x++) {
       const ch = row[x];
-      if (ch === "." || ch === " ") continue;
+      if (ch === "." || ch === " " || ch === undefined) continue;
       r.set(mirror ? w - 1 - x : x, y, map[ch] || INK);
     }
   });
@@ -400,28 +580,28 @@ function compile(rows, map, mirror) {
 }
 
 function bodyRows(view, style, { blink = false, legs = "stand", torso = null, bob = 0 }) {
-  const head = HEAD[view][style] || HEAD[view].short;
-  const faces = FACE[view];
-  const face = faces.open ? (blink ? faces.shut : faces.open) : head[4];
-  const upper = [...head, face, ...NECK[view], ...(torso || TORSO[view])];
-  const legSet = LEGS[view === "e" ? "side" : "front"][legs];
-  // bob: the upper body drops one pixel (pad on top, overlap the first leg row)
-  if (bob) return ["............", ...upper, ...legSet.slice(1)];
-  return [...upper, ...legSet];
+  const head = HEADS[view][style] || HEADS[view].short;
+  let face = FACES[view].open;
+  if (style === "long") face = LONG_FACE[view];
+  else if (blink && FACES[view].shut) face = FACES[view].shut;
+  const upper = [...head, ...face, ...(torso || TORSOS[view])];
+  const legRows = LEGS[legs].slice(0, legs === "sit" ? 3 : 4);
+  if (bob) return [".".repeat(W), ...upper, ...legRows.slice(1)];
+  return [...upper, ...legRows];
 }
 
-/** All frames of one character: {stand, walk, sit, type} x {n, s, e, w}. s faces the
- *  viewer, n faces away, e is the right profile and w its mirror image. */
+/** All frames of one character: {stand, walk, sit, type} x {n, s, e, w}. On screen: s is
+ *  front-left, e front-right (mirror of s), w back-left, n back-right (mirror of w). */
 export function characterFrames(seed, shirt) {
   return cached(`char:${seed}:${shirt}`, () => {
     const { look, map } = lookColors(seed, shirt);
     const out = { stand: {}, walk: {}, sit: {}, type: {} };
-    for (const [dir, view, mirror] of [["s", "s", false], ["n", "n", false], ["e", "e", false], ["w", "e", true]]) {
+    for (const [dir, view, mirror] of [["s", "s", false], ["e", "s", true], ["w", "w", false], ["n", "w", true]]) {
       const mk = (opts) => compile(bodyRows(view, look.style, opts), map, mirror);
       out.stand[dir] = [mk({}), mk({ blink: true })];
       out.walk[dir] = [mk({ legs: "stepA" }), mk({ bob: 1 }), mk({ legs: "stepB" }), mk({ bob: 1 })];
       out.sit[dir] = [mk({ legs: "sit" })];
-      out.type[dir] = [mk({ legs: "sit", torso: TORSO_TYPE[view][0] }), mk({ legs: "sit", torso: TORSO_TYPE[view][1] })];
+      out.type[dir] = [mk({ legs: "sit", torso: TYPING[view][0] }), mk({ legs: "sit", torso: TYPING[view][1] })];
     }
     return out;
   });
@@ -444,7 +624,7 @@ export function iconSprite(kind) {
   return cached(`icon:${kind}`, () => {
     const ic = ICONS[kind];
     if (!ic) throw new Error(`unknown icon ${kind}`);
-    const sp = compile(ic.rows, { k: INK, ...ic.map }, false);
+    const sp = compile(ic.rows, { k: "#1d1b2f", ...ic.map }, false);
     return { ...sp, ox: Math.floor(sp.w / 2), oy: sp.h - 1 };
   });
 }
