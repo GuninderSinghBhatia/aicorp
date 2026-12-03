@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from aicorp.config import Settings
 from aicorp.models.org import AgentSpec, Limits, OrgProposal
-from aicorp.tools.base import ROLE_TOOLS, allowed_tools, extra_tools_for_role
+from aicorp.tools.base import ROLE_TOOLS, allowed_tools, extra_tools_for_role, with_board_tool
 
 # OpenAI-format schema of the planning-only tool the CEO calls in ceo_plan to return its
 # proposal. Parameters = OrgProposal.model_json_schema(). Not part of the tool registry.
@@ -629,6 +629,7 @@ def team_agent_specs(
         tools += [t for t in extra_tools_for_role(r.role, settings) if t not in tools]
         if r.can_hire:
             tools += [t for t in HIRING_TOOLS if t in allowed]
+        tools = with_board_tool(tools)  # task board: update_task goes with send_memo
         specs.append(AgentSpec(
             run_id=run_id,
             name=r.name,

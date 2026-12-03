@@ -22,6 +22,7 @@ export const EVENT_TYPES = [
   "repo.created", "repo.branch_created", "repo.pushed", "repo.pr_opened", "repo.merged",
   "repo.denied", "repo.token_revoked",
   "backup.pushed", "backup.failed",
+  "task.updated", "budget.topped_up",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

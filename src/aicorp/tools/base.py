@@ -42,6 +42,8 @@ TOOL_NAMES: tuple[str, ...] = (
     "repo_commit_push",
     "repo_open_pr",
     "repo_merge",  # CEO only, and only after a passing tester verdict for the PR head
+    # Shared task board (2026-12-03): every seat that can send memos can update its tasks
+    "update_task",
 )
 
 # FROZEN tool argument names (args_model fields). Scripts for the fake LLM rely on these.
@@ -59,6 +61,9 @@ TOOL_NAMES: tuple[str, ...] = (
 #   read_file(path) also accepts an artifact id (ULID) in place of a path.
 #   hire(**HireRequest fields)                    -> returns the new agent's name
 #   request_retire(agent: str [NAME], reason: str)
+# Task board (2026-12-03):
+#   update_task(task_id: str, status: todo|in_progress|blocked|done|None = None,
+#               note: str = "", owner: str = "" [NAME])
 # Planning / tester-private tools (not in the registry):
 #   propose_org(**OrgProposal fields)           roles/ceo.py
 #   submit_review(passed: bool, failures: list[str] = [])   roles/tester.py
@@ -81,6 +86,11 @@ ROLE_TOOLS: dict[str, list[str]] = {
     "video_editor": ["send_memo", "read_file", "write_file", "list_files"],
     "social_manager": ["send_memo", "read_file", "write_file", "list_files"],
 }
+# Task board (2026-12-03): every role that sends memos may update its tasks.
+for _tools in ROLE_TOOLS.values():
+    if "send_memo" in _tools and "update_task" not in _tools:
+        _tools.append("update_task")
+del _tools
 # V7: tools a role gets IN ADDITION to ROLE_TOOLS when the module is switched on. They are
 # kept out of ROLE_TOOLS so runs with the modules off (the default) see no new tools.
 SANDBOX_TOOLS: tuple[str, ...] = ("sandbox_create", "sandbox_exec", "sandbox_read",
@@ -94,6 +104,17 @@ OPTIONAL_ROLE_TOOLS: dict[str, dict[str, list[str]]] = {
         "fixer": ["repo_branch", "repo_commit_push", "repo_open_pr"],
     },
 }
+
+
+BOARD_TOOL = "update_task"
+
+
+def with_board_tool(tools: list[str]) -> list[str]:
+    """Task board (2026-12-03): update_task goes with send_memo, whatever list a seat came
+    from (the CEO's proposal or a template, a hire request), so neither has to name it."""
+    if "send_memo" in tools and BOARD_TOOL not in tools:
+        return [*tools, BOARD_TOOL]
+    return list(tools)
 
 
 def extra_tools_for_role(role: str, settings: Any) -> list[str]:

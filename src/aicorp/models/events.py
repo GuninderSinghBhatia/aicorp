@@ -86,6 +86,13 @@ class EventType(StrEnum):
     # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
     BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
     BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
+    # Shared task board (2026-12-03). A memo of kind "task" to an agent IS a new task (its
+    # id is the memo id; reading it marks the task in progress); this event records every
+    # later change. payload: task_id, status?, owner_id?, note.
+    TASK_UPDATED = "task.updated"
+    # Budget pause (2026-12-03): the owner added money to a run that ran out.
+    # payload: old_cap, new_cap, added, reason. Agent shares follow as budget.allocated.
+    BUDGET_TOPPED_UP = "budget.topped_up"
 
 
 class Event(BaseModel):

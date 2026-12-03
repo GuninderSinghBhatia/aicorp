@@ -30,6 +30,7 @@ let stream = null;
 let renderQueued = false;
 let approvalHiddenSeq = -1; // pending seq the owner chose to "review later"
 let shownApprovalSeq = -1;
+let shownBudgetSeq = -1; // budget pause dialog: the pending seq it was filled for
 let busyAction = false;
 let selectedId = null; // agent highlighted on the floor and in the team list
 
@@ -755,6 +756,7 @@ function renderAll() {
   renderFeed(v);
   renderMeeting(v);
   renderOrg(v);
+  renderTasks(v);
   renderCosts(v);
   renderMemos(v);
   renderVerdict(v);
@@ -763,6 +765,7 @@ function renderAll() {
   renderRail(v);
   flyMail(v);
   syncApproval(v);
+  syncBudget(v);
   if (route.mode === "replay") renderReplayBar();
 }
 
@@ -816,7 +819,7 @@ function renderBar(v) {
   const pend = ownerPending(v);
   $("tb-items").hidden = !pend;
   $("tb-items-n").textContent = pend ? "1" : "0";
-  $("tb-items").title = pend ? (pend.kind === "org_approval" ? "Approve the CEO's org" : "Your turn in the meeting") : "";
+  $("tb-items").title = pend ? (pend.kind === "org_approval" ? "Approve the CEO's org" : pend.kind === "budget_topup" ? "The run is out of money" : "Your turn in the meeting") : "";
 
   const rep = $("tb-replay");
   const id = encodeURIComponent(route.runId);
@@ -895,7 +898,7 @@ function deskHtml(a, v, bubbles, inMeeting, { ceo = false, cubicle = false, lamp
 
 function ownerDeskHtml(v, bubbles, inMeeting, meeting) {
   const pend = ownerPending(v);
-  const what = !pend ? "Watching" : pend.kind === "org_approval" ? "Approve the org" : "Your turn";
+  const what = !pend ? "Watching" : pend.kind === "org_approval" ? "Approve the org" : pend.kind === "budget_topup" ? "Add money?" : "Your turn";
   const away = meeting && meeting.open;
   const art = workstationSvg(away ? "meeting" : "working", { seed: "owner", shirt: OWNER.shirt, owner: true, waiting: Boolean(pend), delay: 0.7 });
   return `<button type="button" class="desk owner" id="owner-desk" data-waiting="${pend ? "yes" : "no"}" aria-label="Your seat: ${esc(what)}">
@@ -915,8 +918,8 @@ function wallHtml(v) {
     </div>`;
   const memos = v.memos.slice(-3).reverse();
   return `
-    <div class="kanban" role="group" aria-label="Task board: ${k.todo.length} to do, ${k.doing.length} doing, ${k.review.length} in review, ${k.done.length} done">
-      ${col("todo", "To do")}${col("doing", "Doing")}${col("review", "Review")}${col("done", "Done")}
+    <div class="kanban" role="group" aria-label="Task board: ${k.todo.length} to do, ${k.doing.length} doing, ${k.blocked.length} blocked, ${k.done.length} done">
+      ${col("todo", "To do")}${col("doing", "Doing")}${col("blocked", "Blocked")}${col("done", "Done")}
     </div>
     <span class="wall-item">${plantSvg()}</span>
     <span class="wall-item hang">${clockSvg()}</span>
@@ -996,7 +999,7 @@ async function mountScene() {
         if (kind === "memo_board") selectTab("memos", true);
         else if (kind === "meeting") selectTab("meeting", true);
         else if (kind === "owner") openActionItem();
-        else if (kind === "kanban") selectTab("activity", true);
+        else if (kind === "kanban") selectTab("tasks", true);
       },
       onError: sceneFailed,
     });
@@ -1218,6 +1221,27 @@ function renderOrg(v) {
     : `<p class="empty">The org chart appears once the CEO is hired.</p>`;
 }
 
+const TASK_COLS = [["in_progress", "In progress"], ["blocked", "Blocked"], ["todo", "To do"], ["done", "Done"]];
+
+/** The shared task board (state.tasks): who owns which task, and its status. */
+function renderTasks(v) {
+  const tasks = v.tasks || [];
+  if (!tasks.length) {
+    $("panel-tasks").innerHTML = `<p class="empty">No tasks yet. Every memo of kind "task" becomes a task owned by whoever receives it; agents mark them done or blocked.</p>`;
+    return;
+  }
+  $("panel-tasks").innerHTML = TASK_COLS.map(([status, title]) => {
+    const list = tasks.filter((t) => t.status === status);
+    if (!list.length) return "";
+    const shown = status === "done" ? list.slice(-20).reverse() : list;
+    return `<h3 class="task-head" data-status="${status}">${title} <span class="num">${list.length}</span></h3>
+      <ul class="tasks">${shown.map((t) => `<li data-status="${esc(t.status)}">
+        <p class="task-title">${esc(t.title)}</p>
+        <p class="meta"><strong>${esc(nameOf(v, t.owner_id))}</strong>, from ${esc(nameOf(v, t.created_by))}</p>
+        ${t.note ? `<p class="task-note">${esc(t.note)}</p>` : ""}</li>`).join("")}</ul>`;
+  }).join("");
+}
+
 function renderCosts(v) {
   const { rows, ratio } = costRows(v);
   const pct = (ratio * 100).toFixed(1);
@@ -1322,14 +1346,66 @@ function syncApproval(v) {
   $("approve-btn").focus({ preventScroll: true });
 }
 
+/** Budget pause: the run waits for the owner to add money or stop. */
+function syncBudget(v) {
+  const pend = v.pending;
+  const want = route.mode === "live" && pend && pend.kind === "budget_topup" && !isEnded(v.status);
+  const dlg = $("budget");
+  if (!want) {
+    dlg.hidden = true;
+    shownBudgetSeq = -1;
+    return;
+  }
+  if (shownBudgetSeq === pend.seq) return;
+  shownBudgetSeq = pend.seq;
+  const p = pend.payload || {};
+  const n = (x) => (typeof x === "number" && isFinite(x) ? x : 0);
+  const agents = Array.isArray(p.agents) ? p.agents : [];
+  $("budget-why").textContent = `${typeof p.message === "string" ? p.message : "The run has used its budget."} Spent ${usd(n(p.spent_usd))} of a ${usd(n(p.cap_usd))} cap.`;
+  $("budget-body").innerHTML = agents.length
+    ? `<div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Needs money</th><th scope="col">Spent</th><th scope="col">Left</th></tr></thead>
+      <tbody>${agents.map((a) => `<tr><th scope="row">${esc(String(a.name || ""))}<span>${esc(words(String(a.role || "")))}</span></th>
+        <td class="num">${esc(usd(n(a.spent_usd)))} of ${esc(usd(n(a.budget_usd)))}</td><td class="num">${esc(usd(Math.max(0, n(a.budget_usd) - n(a.spent_usd))))}</td></tr>`).join("")}</tbody></table></div>
+      <p class="hint">An agent stops when what it has left cannot cover its next step at worst, so it can stop before every cent is spent.</p>`
+    : "";
+  const max = n(p.max_add_usd);
+  const add = $("budget-add");
+  add.max = String(max);
+  add.value = n(p.suggested_usd) > 0 ? n(p.suggested_usd).toFixed(2) : "";
+  $("budget-hint").textContent = agents.length
+    ? `The money goes to ${agents.map((a) => a.name).join(", ")} and raises the company cap by the same amount. Up to ${usd(max)} more.`
+    : `Shared across the team in proportion to their budgets; the company cap rises by the same amount. Up to ${usd(max)} more.`;
+  dlg.hidden = false;
+  add.focus({ preventScroll: true });
+}
+
+async function answerBudget(stop) {
+  if (busyAction) return;
+  let body = { stop: true };
+  if (!stop) {
+    const amount = Number($("budget-add").value);
+    const max = Number($("budget-add").max) || 0;
+    if (!(amount > 0) || amount > max + 1e-9) {
+      toast(max > 0 ? `Enter an amount between $0.01 and ${usd(max)}.` : "This run is already at the $1000 limit.", "error");
+      $("budget-add").focus();
+      return;
+    }
+    body = { add_usd: Math.round(amount * 100) / 100 };
+  }
+  $("budget-add-btn").disabled = $("budget-stop-btn").disabled = true;
+  const ok = await act(() => api.budget(route.runId, body), stop ? "Stopping the run." : `Added ${usd(body.add_usd)}. The team is back at work.`);
+  $("budget-add-btn").disabled = $("budget-stop-btn").disabled = false;
+  if (ok) $("budget").hidden = true;
+}
+
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["runs", "connect", "library", "metrics", "team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
+const TABS = ["runs", "connect", "library", "metrics", "team", "activity", "meeting", "org", "tasks", "costs", "memos", "sandbox", "repo", "verdict"];
 const COMPANY_TABS = ["runs", "connect", "library", "metrics"]; // work with or without a project open
 const TAB_LOADERS = { runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics() };
 const TAB_TITLE = {
   runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
-  memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
+  memos: "Memos", tasks: "Task board", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
 const panelEl = (t) => $(t === "verdict" ? "verdict" : `panel-${t}`);
@@ -1532,6 +1608,10 @@ function renderRail(v) {
   const pend = ownerPending(v);
   badge("meeting", pend && pend.kind === "meeting" ? "!" : "", "attention");
   badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
+  const tasks = v.tasks || [];
+  const blockedTasks = tasks.filter((t) => t.status === "blocked").length;
+  const openTasks = tasks.filter((t) => t.status !== "done").length;
+  badge("tasks", blockedTasks ? String(blockedTasks) : openTasks ? String(openTasks) : "", blockedTasks ? "warn" : "");
   const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
   badge("costs", ratio >= 0.8 ? `${Math.min(999, Math.round(ratio * 100))}%` : "", ratio >= 1 ? "danger" : "warn");
   const sbs = Object.values(extras.sandbox || {});
@@ -1566,7 +1646,10 @@ function openActionItem() {
   const v = snap;
   if (!v.pending || isEnded(v.status)) return;
   if (v.pending.kind === "org_approval") reopenApproval();
-  else {
+  else if (v.pending.kind === "budget_topup") {
+    shownBudgetSeq = -1;
+    scheduleRender();
+  } else {
     selectTab("meeting");
     $("say-text").focus();
   }
@@ -1768,6 +1851,11 @@ function initLive() {
   });
 
   $("approve-btn").addEventListener("click", () => decide(true));
+  $("budget-add-btn").addEventListener("click", () => answerBudget(false));
+  $("budget-stop-btn").addEventListener("click", () => answerBudget(true));
+  $("budget-add").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") answerBudget(false);
+  });
   $("reject-btn").addEventListener("click", () => decide(false));
   $("approval-later").addEventListener("click", () => {
     approvalHiddenSeq = snap.pending ? snap.pending.seq : -1;

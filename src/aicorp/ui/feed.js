@@ -257,16 +257,12 @@ export function ago(ts, to) {
  * or the run finished.
  */
 export function kanban(state) {
-  const cols = { todo: [], doing: [], review: [], done: [] };
-  const passed = Boolean(state.verdict && state.verdict.passed) || state.status === "finished";
-  for (const m of state.memos) {
-    if (m.kind !== "task") continue;
-    const back = state.memos.some((x) => x.seq > m.seq && x.from_id === m.to_id && ["status", "review", "answer"].includes(x.kind));
-    const card = { id: m.id, title: m.subject, to_id: m.to_id };
-    if (back && passed) cols.done.push(card);
-    else if (back) cols.review.push(card);
-    else if (m.read) cols.doing.push(card);
-    else cols.todo.push(card);
+  // The shared task board (state.tasks, folded by state.js): the same truth the agents see.
+  const cols = { todo: [], doing: [], blocked: [], done: [] };
+  const col = { todo: "todo", in_progress: "doing", blocked: "blocked", done: "done" };
+  for (const t of state.tasks || []) {
+    const key = col[t.status] || "todo";
+    cols[key].push({ id: t.id, title: t.title, to_id: t.owner_id, note: t.note });
   }
   return cols;
 }

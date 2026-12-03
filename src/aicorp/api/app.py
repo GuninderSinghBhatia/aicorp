@@ -24,6 +24,7 @@ from aicorp.api.contracts import Busy, WrongState
 from aicorp.api.schemas import (
     ActionAccepted,
     ApproveRequest,
+    BudgetRequest,
     KillRequest,
     MessageRequest,
     RunSummary,
@@ -292,6 +293,12 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     def say(run_id: str, req: SayRequest) -> ActionAccepted:
         ctl.say(run_id, req)
         return ActionAccepted(run_id=run_id, action="say")
+
+    @app.post("/api/runs/{run_id}/budget", status_code=202, response_model=ActionAccepted)
+    def budget(run_id: str, req: BudgetRequest) -> ActionAccepted:
+        # Budget pause: add money (add_usd) or stop the run (stop=true).
+        ctl.budget(run_id, req)
+        return ActionAccepted(run_id=run_id, action="budget")
 
     @app.post("/api/runs/{run_id}/message", status_code=202, response_model=ActionAccepted)
     def message(run_id: str, req: MessageRequest) -> ActionAccepted:

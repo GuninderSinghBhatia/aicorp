@@ -103,6 +103,11 @@ class Settings(BaseModel):
     payroll_every_supersteps: int = 5  # HR payroll report cadence (plus one at run end)
     # Fraction of a parent's remaining budget it must keep when hiring (hire reserve).
     hire_reserve_fraction: float = 0.1
+    # Budget pause (2026-12-03): when the run's money runs out (the company cap, or every
+    # agent with work is out of budget, or the tester is), wait for the owner to add money or
+    # stop instead of failing the run. The dataclass default stays off for unit tests;
+    # Settings.from_env (CLI, serve) turns it on unless AICORP_BUDGET_PAUSE=0.
+    budget_pause: bool = False
 
     # ---- V3 ----
     # Strategy meetings (Part C 2.10). Empty list = no meetings.
@@ -230,6 +235,7 @@ class Settings(BaseModel):
         # Runs from the CLI / serve isolate agent code in Docker when it is available
         # ("auto"); the dataclass default stays "subprocess" for unit tests.
         s.sandbox = os.environ.get("AICORP_SANDBOX") or "auto"
+        s.budget_pause = os.environ.get("AICORP_BUDGET_PAUSE", "1") != "0"
         if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
             s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
         if url := os.environ.get("AICORP_DATABASE_URL"):

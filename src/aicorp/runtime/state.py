@@ -23,6 +23,9 @@ class CompanyState(TypedDict, total=False):
     turn_log: Annotated[list[str], operator.add]
     # V3: the meeting in progress: {"trigger", "id", "round", "max_rounds"} or None.
     meeting: dict[str, Any] | None
+    # Budget pause (2026-12-03): why the run waits for the owner's money and the node to go
+    # back to after a top-up: {"reason", "resume", "agent_ids"} or None.
+    budget_pause: dict[str, Any] | None
 
 
 class AgentTurnInput(TypedDict):

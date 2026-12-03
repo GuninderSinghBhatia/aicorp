@@ -21,13 +21,21 @@ when a before_delivery meeting has closed its decision must be acted on first:
 3. otherwise (or once the hold was used) the tester runs.
 Every step is bounded: the meeting fires once per run, the hold happens at most once, and
 max_supersteps / the stall nudges still apply.
+
+Budget pause (2026-12-03, settings.budget_pause): the company cap no longer fails the run
+here, and neither does a stall where the agents with work have each used their own budget:
+both go to the budget_gate node, which asks the owner to add money or stop
+(governance/topup.py).
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 from langgraph.types import Command, Send
 
 from aicorp.errors import Halted, TurnAborted
+from aicorp.governance import topup
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM
@@ -57,6 +65,8 @@ def dispatch(services: Services, state: CompanyState) -> Command:
     stop = stop_reason(services, run_id)
     if stop is not None:
         status, reason = stop
+        if reason == "company_budget_exceeded" and services.settings.budget_pause:
+            return pause_for_budget("company_cap", "dispatcher", [])
         end_run(services, run_id, status, reason)
         return Command(goto="finish", update={"phase": phase_for(status)})
 
@@ -78,6 +88,12 @@ def dispatch(services: Services, state: CompanyState) -> Command:
     nudges = state.get("idle_nudges", 0)
     if ready:
         nudges = 0  # someone has work again: the stall counter starts over
+    elif services.settings.budget_pause and (
+            blocked := topup.budget_blocked_agents(services, run_id)):
+        # Work is waiting, but only for agents that are out of money: nudging the CEO
+        # would not help, so ask the owner.
+        return pause_for_budget("agents_out_of_budget", "dispatcher", [a.id for a in blocked],
+                                update={"superstep": superstep, "idle_nudges": nudges})
     else:
         ceo = agent_by_role(services, run_id, "ceo")
         if ceo is None or nudges >= services.settings.max_idle_nudges:
@@ -91,6 +107,14 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         ready = [ceo.id]
 
     return _fan_out(run_id, ready, superstep, nudges)
+
+
+def pause_for_budget(reason: str, resume: str, agent_ids: list[str], *,
+                     update: dict[str, Any] | None = None) -> Command:
+    """Go to budget_gate (graph.py), which asks the owner and then goes back to `resume`."""
+    return Command(goto="budget_gate", update={
+        **(update or {}),
+        "budget_pause": {"reason": reason, "resume": resume, "agent_ids": list(agent_ids)}})
 
 
 def _before_delivery_step(services: Services, run_id: str) -> str | None:

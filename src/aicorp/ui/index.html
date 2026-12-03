@@ -74,6 +74,9 @@
     <button class="rail-btn" id="rail-org" type="button" data-panel="org" aria-pressed="false" aria-controls="drawer" title="Org">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v2H5zM1 8h3v3H1zM8 8h3v3H8zM5 3h2v2H5zM2 5h8v1H2zM2 6h1v2H2zM9 6h1v2H9z"/></svg></span><span class="rail-label">Org</span><span class="rail-badge" id="rail-org-badge" hidden></span>
     </button>
+    <button class="rail-btn" id="rail-tasks" type="button" data-panel="tasks" aria-pressed="false" aria-controls="drawer" title="Task board: who owns which task">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 1h3v10H1zM5 1h3v6H5zM9 1h2v3H9z"/></svg></span><span class="rail-label">Tasks</span><span class="rail-badge" id="rail-tasks-badge" hidden></span>
+    </button>
     <button class="rail-btn" id="rail-costs" type="button" data-panel="costs" aria-pressed="false" aria-controls="drawer" title="Costs">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 1h2v1H5zM3 2h6v1H3zM3 3h2v2H3zM4 5h4v1H4zM7 6h2v2H7zM3 8h6v1H3zM5 9h2v2H5z"/></svg></span><span class="rail-label">Costs</span><span class="rail-badge" id="rail-costs-badge" hidden></span>
     </button>
@@ -267,6 +270,7 @@
         <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
       </section>
         <section class="panel" id="panel-org" hidden aria-labelledby="drawer-title"></section>
+        <section class="panel" id="panel-tasks" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-costs" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-memos" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-sandbox" hidden aria-labelledby="drawer-title"></section>
@@ -298,6 +302,23 @@
           <button class="pxbtn primary" type="button" id="approve-btn">Approve and hire</button>
           <button class="pxbtn danger" type="button" id="reject-btn">Reject</button>
           <button class="pxbtn" type="button" id="approval-later">Review later</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrim" id="budget" hidden>
+    <div class="dialog window" role="dialog" aria-modal="true" aria-labelledby="budget-h" aria-describedby="budget-why">
+      <h2 class="window-title" id="budget-h">The run is out of money</h2>
+      <div class="window-body">
+        <p id="budget-why"></p>
+        <div id="budget-body"></div>
+        <label for="budget-add">Add (US dollars)</label>
+        <input id="budget-add" type="number" min="0.01" step="0.01" inputmode="decimal">
+        <p class="hint" id="budget-hint"></p>
+        <div class="row wrap">
+          <button class="pxbtn primary" type="button" id="budget-add-btn">Add and continue</button>
+          <button class="pxbtn danger" type="button" id="budget-stop-btn">Stop the run</button>
         </div>
       </div>
     </div>

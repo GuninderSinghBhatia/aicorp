@@ -13,6 +13,7 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from aicorp.observability import tracing
 from aicorp.security.untrusted import wrap_tool_result
 
+from aicorp.bus import board
 from aicorp.errors import Halted, TurnAborted
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec
@@ -76,6 +77,7 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
             workspace.list_files(),
             services.ledger.agent_remaining(agent),
             roster=store.list_agents(run_id),
+            board=board.tasks(store, run_id),
         )
     )
     tools = services.tools.schemas_for(agent)

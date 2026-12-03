@@ -15,7 +15,13 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from aicorp.api.contracts import Busy, WrongState
-from aicorp.api.schemas import ApproveRequest, RunSummary, SayRequest, StartRunRequest
+from aicorp.api.schemas import (
+    ApproveRequest,
+    BudgetRequest,
+    RunSummary,
+    SayRequest,
+    StartRunRequest,
+)
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import EventType
 from aicorp.models.org import new_id
@@ -38,6 +44,18 @@ def owner_prompt_waiting(services: Services, run_id: str) -> bool:
     events = services.store.events.query(
         run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
     return bool(events) and events[-1].type == EventType.HUMAN_INTERRUPT
+
+
+def waiting_prompt_kind(services: Services, run_id: str) -> str | None:
+    """Kind of the owner prompt the run waits on ("org_approval", "meeting",
+    "budget_topup"), from the event log; None when it waits on nothing or has ended."""
+    if services.store.get_run(run_id).status in TERMINAL_STATUSES:
+        return None
+    events = services.store.events.query(
+        run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
+    if not events or events[-1].type != EventType.HUMAN_INTERRUPT:
+        return None
+    return str(events[-1].payload.get("kind") or "")
 
 
 def meeting_seat_waiting(services: Services, run_id: str) -> bool:
@@ -216,6 +234,29 @@ class ThreadRunController:
                 report = company.respond(run_id, {"skip": True})
 
         self._launch(run_id, "say", body, skip_planning=True)
+
+    def budget(self, run_id: str, req: BudgetRequest) -> None:
+        from aicorp.governance.topup import MAX_RUN_BUDGET_USD
+
+        with self._lock:
+            run = self.services.store.get_run(run_id)  # NotFound
+            self._reserve(run_id)
+            problem = None
+            if waiting_prompt_kind(self.services, run_id) != "budget_topup":
+                problem = f"run {run_id} is not waiting for a budget decision"
+            elif not req.stop and req.add_usd is None:
+                problem = "give add_usd (dollars to add) or stop=true"
+            elif not req.stop and run.company_budget_usd + (req.add_usd or 0) > MAX_RUN_BUDGET_USD:
+                problem = (f"a run's budget can be at most ${MAX_RUN_BUDGET_USD:.0f}; this run "
+                           f"has ${run.company_budget_usd:.2f}")
+            if problem:
+                self._active.pop(run_id, None)
+                raise WrongState(problem)
+        answer: dict[str, Any] = ({"stop": True} if req.stop
+                                  else {"add_usd": float(req.add_usd or 0)})
+        _log.info("api budget run %s (%s)", run_id,
+                  "stop" if req.stop else f"add ${req.add_usd:.2f}", extra={"run_id": run_id})
+        self._launch(run_id, "budget", lambda c: c.respond(run_id, answer), skip_planning=True)
 
     def message(self, run_id: str, text: str) -> None:
         from aicorp.models.memos import Memo

@@ -760,7 +760,7 @@ export class OfficeScene {
 
   _hotspotHit(kind) {
     const label = {
-      kanban: "Task board: open the activity feed", memo_board: "Memo board: open memos",
+      kanban: "Task board: open the tasks", memo_board: "Memo board: open memos",
       meeting: "Meeting room: open the meeting", owner: "Your seat: open what needs you",
     }[kind];
     return { hotspot: kind, label };

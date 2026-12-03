@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
+from aicorp.bus.replay import TaskView
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec
 from aicorp.models.run import Run
@@ -69,6 +70,7 @@ def build_turn_messages(
     workspace_files: list[str],
     budget_remaining_usd: float,
     roster: list[AgentSpec],
+    board: list[TaskView] | None = None,
 ) -> list[BaseMessage]:
     """System message: who you are, who you report to (by name), your budget, your tools,
     the approved spec + acceptance criteria (run.approved_proposal), the colleague roster
@@ -81,7 +83,11 @@ def build_turn_messages(
     V2: also your hiring rights (can_hire, direct reports used/max, remaining budget,
     freeze), your direct reports, the teams (for "team:<team>" addressing), the memo kinds
     and when to use each, and thread replies. Each inbox memo shows its memo id, thread id
-    and whether a reply is requested."""
+    and whether a reply is requested.
+
+    Task board (2026-12-03): `board` (bus.board.tasks) is shown after the inbox (it holds
+    agent-written titles and notes, so it stays out of the system message), with a rule
+    to keep one's own tasks current when the agent has update_task."""
     boss = "the owner" if agent.reports_to == "owner" else _name_of(agent.reports_to, roster)
     colleagues = [a for a in roster if a.id != agent.id and not a.protected and a.status != "retired"]
     reports = [a for a in roster if a.parent_id == agent.id and a.status != "retired"]
@@ -124,6 +130,11 @@ def build_turn_messages(
         f"spec: {_spec_author(agent, roster, ceo)}.",
         "- When your task is done, send a status memo to whoever assigned it.",
         "- When you have nothing left to do this turn, reply with a short text and no tool call.",
+        *([
+            "- The task board is the shared truth of who does what. Assigning work = a memo "
+            "of kind 'task' (it becomes a task owned by the recipient). Keep your own tasks "
+            "current with update_task: done when finished, blocked (with a note) when stuck."
+        ] if "update_task" in agent.tools else []),
         "",
         "Memo kinds (send_memo kind=...):",
         *(f"- {kind}: {use}" for kind, use in MEMO_KIND_GUIDE),
@@ -156,4 +167,10 @@ def build_turn_messages(
         files_text += f"\n... and {more} more"
     if UNTRUSTED_RULE:
         lines.append(UNTRUSTED_RULE)
-    return [SystemMessage(content="\n".join(lines)), HumanMessage(content=f"{inbox_text}\n\n{files_text}")]
+    board_text = ""
+    if board is not None:
+        from aicorp.bus.board import prompt_lines
+
+        board_text = "\n".join(prompt_lines(board, agent, roster)).strip() + "\n\n"
+    return [SystemMessage(content="\n".join(lines)),
+            HumanMessage(content=f"{inbox_text}\n\n{board_text}{files_text}")]

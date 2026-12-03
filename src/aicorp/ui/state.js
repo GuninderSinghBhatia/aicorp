@@ -35,6 +35,7 @@ export function initialState() {
     artifacts: {},
     verdict: null,
     backup: null, // GitHub backup: {ok, repo, url, error} of the latest upload
+    tasks: [], // shared task board (TaskView), creation order
     last_seq: 0,
     event_count: 0,
   };
@@ -54,6 +55,17 @@ function setAgent(s, id, patch) {
 
 function hasAgent(s, id) {
   return typeof id === "string" && Object.prototype.hasOwnProperty.call(s.agents, id);
+}
+
+const TASK_STATUSES = new Set(["todo", "in_progress", "blocked", "done"]);
+
+/** Replace the task with id `taskId` by fn(copy); no such task = no change. */
+function updateTask(s, taskId, fn) {
+  const i = s.tasks.findIndex((t) => t.id === taskId);
+  if (i < 0) return;
+  const tasks = s.tasks.slice();
+  tasks[i] = fn({ ...tasks[i] });
+  s.tasks = tasks;
 }
 
 function updateMeeting(s, meetingId, fn) {
@@ -208,7 +220,16 @@ export function reduce(state, event) {
           read: false,
         },
       ];
-      if (hasAgent(s, to)) setAgent(s, to, { unread: s.agents[to].unread + 1 });
+      if (hasAgent(s, to)) {
+        setAgent(s, to, { unread: s.agents[to].unread + 1 });
+        // task board: a task memo to a non-protected agent is a new task
+        if (str(p.kind) === "task" && !s.agents[to].protected) {
+          s.tasks = [
+            ...state.tasks,
+            { id: str(p.memo_id), seq, title: str(p.subject), owner_id: to, created_by: str(event.actor_id), status: "todo", note: "", updated_seq: seq },
+          ];
+        }
+      }
       break;
     }
     case "memo.read": {
@@ -221,6 +242,13 @@ export function reduce(state, event) {
         if (hasAgent(s, memo.to_id)) {
           setAgent(s, memo.to_id, { unread: Math.max(0, s.agents[memo.to_id].unread - 1) });
         }
+        updateTask(s, memo.id, (t) => {
+          if (t.status === "todo") {
+            t.status = "in_progress";
+            t.updated_seq = seq;
+          }
+          return t;
+        });
       }
       break;
     }
@@ -255,6 +283,19 @@ export function reduce(state, event) {
         m.open = false;
         return m;
       });
+      break;
+
+    case "task.updated":
+      updateTask(s, p.task_id, (t) => {
+        if (typeof p.status === "string" && TASK_STATUSES.has(p.status)) t.status = p.status;
+        if (typeof p.owner_id === "string" && hasAgent(s, p.owner_id)) t.owner_id = p.owner_id;
+        t.note = str(p.note);
+        t.updated_seq = seq;
+        return t;
+      });
+      break;
+    case "budget.topped_up":
+      s.cap_usd = num(p.new_cap);
       break;
 
     case "artifact.written":

@@ -202,7 +202,7 @@ def test_hire_carves_budget_and_inserts_child(co: Co) -> None:
     assert (kid.parent_id, kid.reports_to, kid.depth) == (builder.id, builder.id, 2)
     assert kid.team == "engineering"
     assert kid.model == co.settings.model_for_role("intern")
-    assert kid.tools == ["send_memo", "read_file"]
+    assert kid.tools == ["send_memo", "read_file", "update_task"]  # task board goes with memos
     assert kid.status == "active" and not kid.protected
     assert co.store.get_agent(kid.id) == kid
     evs = [e for e in co.store.events.query(co.run.id) if e.seq > before]
@@ -274,9 +274,13 @@ def test_retire_refunds_unspent_budget_to_parent(co: Co) -> None:
     assert co.get("k1").budget_usd == pytest.approx(0.02)  # what it actually spent
     evs = [e for e in co.store.events.query(co.run.id) if e.seq > before]
     assert [e.type for e in evs] == [EventType.MEMO_SENT, EventType.AGENT_RETIRED,
-                                     EventType.BUDGET_ALLOCATED, EventType.BUDGET_ALLOCATED]
+                                     EventType.BUDGET_ALLOCATED, EventType.BUDGET_ALLOCATED,
+                                     EventType.TASK_UPDATED]
     assert evs[1].actor_id == "hr" and evs[1].payload["reason"] == "idle"
-    assert {e.target_id for e in evs[2:]} == {kid.id, co.builder.id}
+    assert {e.target_id for e in evs[2:4]} == {kid.id, co.builder.id}
+    # task board: the kid's open hire task moves to its manager
+    assert evs[4].target_id == co.builder.id
+    assert evs[4].payload["owner_id"] == co.builder.id and evs[4].payload["status"] == "todo"
 
 
 def test_retire_fully_spent_agent_refunds_nothing(co: Co) -> None:

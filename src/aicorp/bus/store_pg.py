@@ -537,6 +537,18 @@ class PostgresStore:
                              actor_id, payload={"reason": reason})
         return True
 
+    def raise_company_budget(self, run_id: str, add_usd: float, *, actor_id: str,
+                             reason: str) -> Run:
+        if not add_usd > 0:
+            raise ValueError("add_usd must be > 0")
+        with self.db.transaction() as conn:
+            old = float(self._lock_run(conn, run_id)["company_budget_usd"])
+            new = old + add_usd
+            self._update_run(conn, run_id, company_budget_usd=new)
+            self.events.emit(run_id, EventType.BUDGET_TOPPED_UP, actor_id, payload={
+                "old_cap": old, "new_cap": new, "added": add_usd, "reason": reason})
+        return self.get_run(run_id)
+
     # ---- V2: templates and evals --------------------------------------------
     def save_template(self, name: str, yaml_text: str, *, run_id: str, actor_id: str) -> None:
         with self.db.transaction() as conn:

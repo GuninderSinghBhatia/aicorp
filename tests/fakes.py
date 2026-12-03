@@ -239,6 +239,17 @@ class InMemoryStore:
                              actor_id, payload={"reason": reason})
         return True
 
+    def raise_company_budget(self, run_id: str, add_usd: float, *, actor_id: str,
+                             reason: str) -> Run:
+        if not add_usd > 0:
+            raise ValueError("add_usd must be > 0")
+        with self._lock:
+            old = self.get_run(run_id).company_budget_usd
+            self._update_run(run_id, company_budget_usd=old + add_usd)
+            self.events.emit(run_id, EventType.BUDGET_TOPPED_UP, actor_id, payload={
+                "old_cap": old, "new_cap": old + add_usd, "added": add_usd, "reason": reason})
+        return self.get_run(run_id)
+
     def save_template(self, name: str, yaml_text: str, *, run_id: str, actor_id: str) -> None:
         self.templates[name] = {"name": name, "yaml": yaml_text, "source_run_id": run_id,
                                 "created_at": utcnow().isoformat()}
@@ -383,6 +394,12 @@ class FlatLedger:
     def release(self, reservation: Reservation) -> None:
         with self._lock:
             self._held.pop(reservation.id, None)
+
+    def forget(self, run_id: str, agent_ids: list[str]) -> None:
+        """Budget pause: after a top-up the run and its agents may work again."""
+        with self._lock:
+            self._exhausted.discard(run_id)
+            self._exhausted.difference_update(agent_ids)
 
     def agent_remaining(self, spec: AgentSpec) -> float:
         r = spec.budget_usd - self.store.agent_spent(spec.id)

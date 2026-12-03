@@ -210,8 +210,26 @@ start Docker, or use a fine-grained token limited to a separate organisation ins
 
 ## 10. The office menu
 
-The icons on the left open one panel at a time: Team, Activity, Meeting, Org, Costs, Memos
-and, once the tester has spoken, Verdict. Badges show how many agents and memos there are, a
+**Tasks** is the shared task board, and so is the board on the office wall. Every memo of
+kind "task" becomes a task owned by whoever receives it; it moves to "in progress" when they
+read it, and agents mark their own tasks done or blocked (with a note) using `update_task`.
+Whoever assigned a task can hand it to someone else. When an agent retires, its open tasks go
+back to its manager. Agents see the same board at the start of every turn. The rail badge
+counts open tasks, or blocked ones in amber. `aicorp replay <run>` prints it too.
+
+**When a run runs out of money** it stops and asks you, instead of failing. That happens
+when the company has spent its whole budget, when every agent with work waiting has used its
+own budget, or when the tester runs out before its verdict. A window shows what ran out and
+suggests an amount: **Add and continue** raises the company budget by that much and gives the
+money to whoever ran out (or shares it over the team when the company budget was the limit);
+**Stop the run** ends it as failed, as before. A run's budget can go up to $1000 in total.
+The kill switch still works while the run waits. From the terminal:
+`aicorp budget <run> --add 2.50` or `aicorp budget <run> --stop` (`aicorp resume` and
+`aicorp run` print these when a run is waiting). Set `AICORP_BUDGET_PAUSE=0` to get the
+old behaviour (the run fails as soon as the money runs out).
+
+The icons on the left open one panel at a time: Team, Activity, Meeting, Org, Tasks, Costs,
+Memos and, once the tester has spoken, Verdict. Badges show how many agents and memos there are, a
 "!" when it is your turn in a meeting, and a warning when spend passes 80% of the cap. Esc
 closes the panel. The address keeps your place (`...?run=<id>#costs`).
 

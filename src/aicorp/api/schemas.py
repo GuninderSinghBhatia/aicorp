@@ -49,13 +49,20 @@ class MessageRequest(BaseModel):
         return v
 
 
+class BudgetRequest(BaseModel):
+    """Answer a budget pause (2026-12-03): add_usd to top the run up, or stop=True."""
+
+    add_usd: float | None = Field(default=None, gt=0, le=MAX_BUDGET_USD, allow_inf_nan=False)
+    stop: bool = False
+
+
 class KillRequest(BaseModel):
     reason: str = Field(default="killed from the UI", max_length=500)
 
 
 class ActionAccepted(BaseModel):
     run_id: str
-    action: Literal["start", "approve", "say", "kill", "message"]
+    action: Literal["start", "approve", "say", "kill", "message", "budget"]
 
 
 class RunSummary(BaseModel):

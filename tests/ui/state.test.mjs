@@ -21,9 +21,10 @@ const close = (a, b) => assert.ok(Math.abs(a - b) <= 1e-9, `${a} != ${b}`);
 const SNAPSHOT_KEYS = [
   "run_id", "goal", "template", "status", "failure_reason", "cap_usd", "spent_usd", "killed",
   "hiring_frozen", "proposal", "pending", "agents", "memos", "meetings", "artifacts", "verdict",
-  "backup",
+  "backup", "tasks",
   "last_seq", "event_count",
 ];
+const TASK_KEYS = ["id", "seq", "title", "owner_id", "created_by", "status", "note", "updated_seq"];
 const AGENT_KEYS = [
   "id", "name", "role", "team", "parent_id", "reports_to", "protected", "budget_usd", "spent_usd",
   "status", "unread", "last_active_seq", "blocked_seq", "activity",
@@ -52,6 +53,7 @@ for (const name of FIXTURES) {
     assert.equal(s.run_id, events[0].run_id);
     for (const a of Object.values(s.agents)) assert.deepEqual(Object.keys(a), AGENT_KEYS);
     for (const m of s.memos) assert.deepEqual(Object.keys(m), MEMO_KEYS);
+    for (const t of s.tasks) assert.deepEqual(Object.keys(t), TASK_KEYS);
     for (const m of s.meetings) {
       assert.deepEqual(Object.keys(m), MEETING_KEYS);
       for (const l of m.transcript) assert.deepEqual(Object.keys(l), TRANSCRIPT_KEYS);

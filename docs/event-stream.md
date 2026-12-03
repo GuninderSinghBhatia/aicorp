@@ -46,8 +46,10 @@ plus `event: ping` / `data: {}` every 15 s while idle, and a final
 | run.started | owner | - | goal, template, budget_usd |
 | org.template_selected | ceo | - | template |
 | org.proposed | ceo | - | the OrgProposal (roles, spec, acceptance_criteria, test_command, rubric) |
-| human.interrupt | system | owner | kind ("org_approval" or "meeting"), meeting_id, round, trigger, proposal_event_id |
-| human.reply | owner | - | kind, approved, note, say, skipped, meeting_id, round |
+| human.interrupt | system | owner | kind ("org_approval", "meeting" or "budget_topup"), meeting_id, round, trigger, proposal_event_id; budget_topup: reason, message, spent_usd, cap_usd, agents, suggested_usd, max_add_usd |
+| human.reply | owner | - | kind, approved, note, say, skipped, meeting_id, round; budget_topup: add_usd, stop |
+| task.updated | changer | task owner | task_id, status, owner_id, note |
+| budget.topped_up | owner | - | old_cap, new_cap, added, reason |
 | org.approved | owner | - | the approved OrgProposal |
 | org.rejected | owner | - | note |
 | agent.hired | hirer/system | new agent id | name, role, team, parent_id, reports_to, tools, model, budget_usd, depth, protected |
@@ -120,6 +122,13 @@ Meetings (`meetings` keeps start order):
 - meeting.decision: that meeting's decision, owner_input; open = false.
 
 Artifacts: artifact.written: artifacts[path] = artifact_id.
+
+Task board (`tasks` keeps creation order; 2026-12-03):
+- memo.sent with kind "task" whose target_id is a known agent that is not protected: append {id: payload.memo_id, seq, title: subject, owner_id: target_id, created_by: actor_id, status: "todo", note: "", updated_seq: seq}.
+- memo.read that marks a memo read (see Memos): the task with id == that memo's id, if its status is "todo": status = "in_progress", updated_seq = seq.
+- task.updated: the task with id == payload.task_id (any other value: ignored): status = payload.status if it is one of todo / in_progress / blocked / done; owner_id = payload.owner_id if it is a known agent's id; note = payload.note (string, else ""); updated_seq = seq.
+
+Budget (2026-12-03): budget.topped_up: cap_usd = payload.new_cap.
 
 Derived agent activity (computed when the snapshot is read, never stored):
 1. status "retired" -> "retired"; 2. run status is finished/failed/halted -> "idle";

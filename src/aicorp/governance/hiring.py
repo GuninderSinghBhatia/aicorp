@@ -38,7 +38,7 @@ from aicorp.errors import HireDenied, NotFound, ToolDenied
 from aicorp.governance.contracts import Ledger
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec, HireRequest
-from aicorp.tools.base import CEO_ONLY_TOOLS
+from aicorp.tools.base import CEO_ONLY_TOOLS, with_board_tool
 
 RESERVED_NAMES: frozenset[str] = frozenset({"ceo", "tester", "hr", "owner", "system"})
 DISALLOWED_ROLES: frozenset[str] = frozenset({"ceo", "tester", "hr"})
@@ -154,7 +154,7 @@ class HiringManager:
             child = AgentSpec(
                 run_id=caller.run_id, name=name, role=role,
                 team=req.team or caller.team, parent_id=caller.id, reports_to=caller.id,
-                system_prompt=req.system_prompt, tools=list(req.tools),
+                system_prompt=req.system_prompt, tools=with_board_tool(list(req.tools)),
                 model=req.model or self.settings.model_for_role(role),
                 budget_usd=req.budget_usd, can_hire=req.can_hire,
                 max_children=req.max_children, depth=self.effective_depth(caller) + 1,
@@ -213,6 +213,11 @@ class HiringManager:
                                             reports_to=agent.reports_to,
                                             actor_id=actor_id, reason=f"{agent.name} retired",
                                             new_depth=new_depth)
+            # 5. Task board: open tasks move to the manager (task.updated), so the board
+            #    never shows work owned by someone who left.
+            from aicorp.bus import board
+
+            board.reassign_open(self.store, agent, actor_id=actor_id, reason="retired")
         self._after_retire(agent)
         return retired
 

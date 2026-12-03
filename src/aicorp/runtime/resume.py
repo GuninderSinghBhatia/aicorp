@@ -132,6 +132,8 @@ def _print_pending(report: Any, flags: str) -> None:
         cli._out(f"run {report.run_id} is waiting for the owner in a meeting:")
         cli._out(f'  aicorp say {report.run_id} "your words"{flags}')
         cli._out(f"  aicorp say {report.run_id} --skip{flags}")
+    elif pending.get("kind") == "budget_topup":
+        cli.print_budget_pause(report.run_id, pending, flags)
     else:
         cli._out(f"run {report.run_id} is waiting for the owner ({pending.get('kind')}).")
 

@@ -52,6 +52,8 @@ export const api = {
   },
   approve: (id, approved, note) => call("POST", `${run(id)}/approve`, { approved, note }),
   say: (id, body) => call("POST", `${run(id)}/say`, body),
+  // Budget pause: add money ({add_usd}) or stop ({stop: true}).
+  budget: (id, body) => call("POST", `${run(id)}/budget`, body),
   kill: (id, reason) => call("POST", `${run(id)}/kill`, { reason }),
   voiceConfig: () => call("GET", "/api/voice/config"),
   // Claude account (the owner's Claude Console API key; never echoed back).

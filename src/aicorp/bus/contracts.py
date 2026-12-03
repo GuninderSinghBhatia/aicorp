@@ -186,6 +186,13 @@ class Store(Protocol):
         Returns True when it changed."""
         ...
 
+    def raise_company_budget(self, run_id: str, add_usd: float, *, actor_id: str,
+                             reason: str) -> Run:
+        """Budget pause (2026-12-03): add add_usd (> 0) to the run's company cap. Emits
+        budget.topped_up (payload: old_cap, new_cap, added, reason) in the same
+        transaction."""
+        ...
+
     # ---- V2: templates and evals --------------------------------------------
     def save_template(self, name: str, yaml_text: str, *, run_id: str, actor_id: str) -> None:
         """Insert or replace a company template. Emits template.saved in run_id's log

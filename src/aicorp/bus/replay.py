@@ -78,6 +78,26 @@ class MeetingView(BaseModel):
     open: bool = True
 
 
+TaskStatus = Literal["todo", "in_progress", "blocked", "done"]
+TASK_STATUSES: tuple[str, ...] = ("todo", "in_progress", "blocked", "done")
+
+
+class TaskView(BaseModel):
+    """One task on the shared board. A memo of kind "task" to a (non-protected) agent is a
+    new task: id = memo id, title = subject, owner = recipient, created_by = sender. Reading
+    that memo moves a "todo" task to "in_progress"; task.updated records every later change
+    (status, owner, note)."""
+
+    id: str
+    seq: int
+    title: str
+    owner_id: str
+    created_by: str
+    status: TaskStatus = "todo"
+    note: str = ""
+    updated_seq: int = 0
+
+
 class PendingView(BaseModel):
     kind: str  # "org_approval" | "meeting"
     seq: int
@@ -103,6 +123,7 @@ class CompanySnapshot(BaseModel):
     verdict: dict[str, Any] | None = None
     # GitHub backup: {ok, repo, url, error} of the latest upload, or None
     backup: dict[str, Any] | None = None
+    tasks: list[TaskView] = Field(default_factory=list)  # shared task board, creation order
     last_seq: int = 0
     event_count: int = 0
 
@@ -299,6 +320,10 @@ def _memo_sent(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any])
     agent = snap.agents.get(to_id)
     if agent is not None:
         agent.unread += 1
+        if _text(p, "kind") == "task" and not agent.protected:
+            snap.tasks.append(TaskView(
+                id=_text(p, "memo_id"), seq=seq, title=_text(p, "subject"), owner_id=to_id,
+                created_by=event.actor_id, status="todo", note="", updated_seq=seq))
 
 
 def _memo_read(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
@@ -309,6 +334,33 @@ def _memo_read(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any])
     agent = snap.agents.get(memo.to_id)
     if agent is not None:
         agent.unread = max(0, agent.unread - 1)
+    task = _find_task(snap, memo.id)
+    if task is not None and task.status == "todo":
+        task.status = "in_progress"
+        task.updated_seq = seq
+
+
+def _find_task(snap: CompanySnapshot, task_id: Any) -> TaskView | None:
+    return next((t for t in snap.tasks if t.id == task_id), None)
+
+
+def _task_updated(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
+    task = _find_task(snap, p.get("task_id"))
+    if task is None:
+        return
+    status = p.get("status")
+    if isinstance(status, str) and status in TASK_STATUSES:
+        task.status = status  # type: ignore[assignment]
+    owner = p.get("owner_id")
+    if isinstance(owner, str) and owner in snap.agents:
+        task.owner_id = owner
+    task.note = _text(p, "note")
+    task.updated_seq = seq
+
+
+def _budget_topped_up(snap: CompanySnapshot, event: Event, seq: int,
+                      p: dict[str, Any]) -> None:
+    snap.cap_usd = _num(p.get("new_cap"))
 
 
 def _meeting_started(snap: CompanySnapshot, event: Event, seq: int,
@@ -380,6 +432,8 @@ _HANDLERS: dict[EventType, _Handler] = {
     EventType.MEETING_MESSAGE: _meeting_message,
     EventType.MEETING_DECISION: _meeting_decision,
     EventType.ARTIFACT_WRITTEN: _artifact_written,
+    EventType.TASK_UPDATED: _task_updated,
+    EventType.BUDGET_TOPPED_UP: _budget_topped_up,
 }
 
 
@@ -591,6 +645,8 @@ def _print_view(snap: CompanySnapshot, total: int, at: int | None) -> None:
         if snap.pending.kind == "meeting":
             extra = (f" ({snap.pending.payload.get('trigger', '?')}, round "
                      f"{snap.pending.payload.get('round', '?')})")
+        elif snap.pending.kind == "budget_topup":
+            extra = f" ({snap.pending.payload.get('reason', '?')}: add money or stop)"
         _out(f"Pending:   {snap.pending.kind}{extra}, since seq {snap.pending.seq}")
     _out()
     _print_org(snap)
@@ -602,6 +658,15 @@ def _print_view(snap: CompanySnapshot, total: int, at: int | None) -> None:
     for m in memos:
         _out(f"  {m.seq:>5}  {name(m.from_id)} -> {name(m.to_id)}  [{m.kind}] "
              f"{_clip(m.subject, 70)}  ({'read' if m.read else 'unread'})")
+    _out()
+    done = sum(1 for t in snap.tasks if t.status == "done")
+    _out(f"Tasks ({len(snap.tasks)}, {done} done)")
+    if not snap.tasks:
+        _out("  (none)")
+    for t in snap.tasks:
+        note = f"  ({_clip(t.note, 60)})" if t.note else ""
+        _out(f"  [{t.status:<11}] {_clip(t.title, 60)}  owner {name(t.owner_id)}, "
+             f"from {name(t.created_by)}{note}")
     _out()
     _out(f"Meetings ({len(snap.meetings)})")
     if not snap.meetings:

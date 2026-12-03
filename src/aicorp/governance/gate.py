@@ -52,7 +52,10 @@ class GovernanceGate:
     def _already_reported(self, run_id: str, scope: str, target_id: str | None) -> bool:
         """The event log is the truth, so a second gate instance (or a resumed process)
         does not report again."""
-        for e in self.store.events.query(run_id, types=[EventType.BUDGET_EXCEEDED]):
+        from aicorp.governance.ledger import last_topup_seq
+
+        for e in self.store.events.query(run_id, types=[EventType.BUDGET_EXCEEDED],
+                                         after_seq=last_topup_seq(self.store, run_id)):
             if e.payload.get("scope") == scope and (target_id is None or e.target_id == target_id):
                 return True
         return False
@@ -86,6 +89,13 @@ class GovernanceGate:
                 return
             self.store.events.emit(run_id, EventType.BUDGET_EXCEEDED, SYSTEM,
                                    payload={"scope": "company", "spent": spent, "cap": cap})
+
+    def forget(self, run_id: str, agent_ids: list[str]) -> None:
+        """Budget pause: after a top-up, report a run or agent that runs out again."""
+        with self._lock:
+            self._company_exceeded.discard(run_id)
+            for agent_id in agent_ids:
+                self._agent_exceeded.discard(agent_id)
 
     def _is_agent(self, agent_id: str) -> bool:
         try:

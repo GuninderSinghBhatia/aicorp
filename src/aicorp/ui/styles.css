@@ -330,7 +330,7 @@ body.replaying .rail { max-height: calc(100dvh - 92px - 84px); }
   padding-bottom: 2px; border-bottom: 3px solid var(--idle);
 }
 .kb-col[data-col="doing"] .kb-head { border-color: var(--owner); }
-.kb-col[data-col="review"] .kb-head { border-color: var(--blocked); }
+.kb-col[data-col="blocked"] .kb-head { border-color: var(--blocked); }
 .kb-col[data-col="done"] .kb-head { border-color: var(--working); }
 .kanban ul { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 3px; }
 .kanban li {
@@ -590,6 +590,20 @@ tr[data-over="true"] { background: var(--blocked-soft); }
 .memos li[data-read="false"] { background: #fff9d6; }
 .memo-route { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 13px; }
 .memo-subject { margin-top: 3px; }
+/* Task board panel (shared tasks: owner and status) */
+.task-head { display: flex; gap: 6px; align-items: baseline; margin: 12px 0 6px; font-size: 14px; border-bottom: 2px solid var(--ink); }
+.task-head:first-child { margin-top: 0; }
+.task-head[data-status="in_progress"] { border-color: var(--owner); }
+.task-head[data-status="blocked"] { border-color: var(--blocked); }
+.task-head[data-status="done"] { border-color: var(--working); }
+.tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.tasks li { background: #ffffff; border: 2px solid var(--ink); border-left-width: 6px; padding: 6px 8px; }
+.tasks li[data-status="in_progress"] { border-left-color: var(--owner); }
+.tasks li[data-status="blocked"] { border-left-color: var(--blocked); background: #fff6e3; }
+.tasks li[data-status="done"] { border-left-color: var(--working); opacity: 0.8; }
+.task-title { font-weight: 600; }
+.task-note { margin-top: 3px; font-size: 13px; }
+#budget-add { width: 10ch; }
 
 /* ------------------------------------------------------------ approval dialog */
 .scrim { position: fixed; inset: 0; z-index: 40; background: rgba(29, 27, 47, 0.72); display: grid; place-items: center; padding: 16px; }

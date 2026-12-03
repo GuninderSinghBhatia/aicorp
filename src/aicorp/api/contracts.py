@@ -21,7 +21,13 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from aicorp.api.schemas import ApproveRequest, RunSummary, SayRequest, StartRunRequest
+from aicorp.api.schemas import (
+    ApproveRequest,
+    BudgetRequest,
+    RunSummary,
+    SayRequest,
+    StartRunRequest,
+)
 from aicorp.errors import AicorpError
 
 
@@ -53,6 +59,12 @@ class RunController(Protocol):
     def message(self, run_id: str, text: str) -> None:
         """Put a memo from the owner in the CEO's inbox (the dispatcher gives the CEO a
         turn to read it). NotFound / WrongState (the run is not working, or has no CEO)."""
+        ...
+
+    def budget(self, run_id: str, req: BudgetRequest) -> None:
+        """Answer a budget pause: background Company.respond(run_id, {"add_usd": x} or
+        {"stop": True}). NotFound / WrongState (no budget pause waiting, or the amount
+        would take the run past MAX_BUDGET_USD) / Busy."""
         ...
 
     def kill(self, run_id: str, reason: str) -> None:

@@ -20,6 +20,14 @@ from aicorp.models.events import EventType
 from aicorp.models.org import SYSTEM, AgentSpec
 
 
+def last_topup_seq(store: Store, run_id: str) -> int:
+    """Seq of the run's latest budget.topped_up (0 = never topped up). Once-only budget
+    events (warning, exceeded) count only after it: a run the owner topped up can warn and
+    run out again."""
+    events = store.events.query(run_id, types=[EventType.BUDGET_TOPPED_UP])
+    return (events[-1].seq or 0) if events else 0
+
+
 class BudgetLedger:
     def __init__(self, store: Store, settings: Settings) -> None:
         self.store = store
@@ -130,7 +138,8 @@ class BudgetLedger:
                 return
             self._company_reported.add(run_id)
             # The event log is the truth: the gate (or another process) may have reported.
-            for e in self.store.events.query(run_id, types=[EventType.BUDGET_EXCEEDED]):
+            for e in self.store.events.query(run_id, types=[EventType.BUDGET_EXCEEDED],
+                                             after_seq=last_topup_seq(self.store, run_id)):
                 if e.payload.get("scope") == "company":
                     return
             self.store.events.emit(run_id, EventType.BUDGET_EXCEEDED, SYSTEM, payload={
@@ -150,10 +159,22 @@ class BudgetLedger:
             self._warned.add(run_id)
             # The event log is the truth: another ledger instance (a resumed process) may
             # already have warned for this run.
-            if self.store.events.query(run_id, types=[EventType.BUDGET_WARNING], limit=1):
+            if self.store.events.query(run_id, types=[EventType.BUDGET_WARNING],
+                                       after_seq=last_topup_seq(self.store, run_id), limit=1):
                 return
             self.store.events.emit(run_id, EventType.BUDGET_WARNING, SYSTEM,
                                    payload={"spent": spent, "cap": cap, "fraction": fraction})
+
+    def forget(self, run_id: str, agent_ids: list[str]) -> None:
+        """Budget pause: the owner added money. Drop this process's "exhausted" and
+        "already reported" marks for the run and those agents, so they can work (and warn,
+        and run out) again."""
+        with self._res_lock, self._lock:
+            self._run_exhausted.discard(run_id)
+            self._company_reported.discard(run_id)
+            self._warned.discard(run_id)
+            for agent_id in agent_ids:
+                self._agent_exhausted.discard(agent_id)
 
     # ---- reads ------------------------------------------------------------------------
 

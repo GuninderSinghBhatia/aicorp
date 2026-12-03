@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import re
 import sys
 from collections.abc import Callable, Sequence
@@ -113,6 +114,18 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the run uses the scripted demo LLM (as passed to run/approve)")
     say.add_argument("--demo", choices=DEMOS, default="todo",
                      help="the scripted demo the run was started with (--fake only)")
+    # ---- Budget pause (2026-12-03) ----
+    bp = sub.add_parser("budget", help="add money to a run that ran out, or stop it")
+    bp.add_argument("run_id")
+    bp_how = bp.add_mutually_exclusive_group(required=True)
+    bp_how.add_argument("--add", type=float, metavar="USD", help="dollars to add")
+    bp_how.add_argument("--stop", action="store_true", help="end the run (failed)")
+    bp.add_argument("--skip-meetings", action="store_true",
+                    help="skip any later meeting seats in this run")
+    bp.add_argument("--fake", action="store_true",
+                    help="the run uses the scripted demo LLM (as passed to run/approve)")
+    bp.add_argument("--demo", choices=DEMOS, default="todo",
+                    help="the scripted demo the run was started with (--fake only)")
     # ---- V4 ----
     sv = sub.add_parser("serve", help="run the office UI and API (http://127.0.0.1:8765)")
     sv.add_argument("--host", default="127.0.0.1",
@@ -243,6 +256,7 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "eval": _cmd_eval,
         "eval-results": _cmd_eval_results,
         "say": _cmd_say,
+        "budget": _cmd_budget,
         "serve": _cmd_serve,
         "replay": _cmd_replay,
         "audit": _cmd_audit,
@@ -847,7 +861,22 @@ def _meeting_loop(company: Company, report: RunReport, *, skip: bool,
         _out(f'  aicorp say {report.run_id} "your words"{flags}')
         _out(f"  aicorp say {report.run_id} --skip{flags}")
         return report
+    if report.pending is not None and report.pending.get("kind") == "budget_topup":
+        print_budget_pause(report.run_id, report.pending, flags)  # never answered for you
     return report
+
+
+def print_budget_pause(run_id: str, pending: dict[str, Any], flags: str = "") -> None:
+    """Budget pause (2026-12-03): what ran out, and the commands that answer it."""
+    _out(f"Budget pause: {pending.get('message', 'the run is out of money.')}")
+    _out(f"  spent ${float(pending.get('spent_usd') or 0):.4f} of a "
+         f"${float(pending.get('cap_usd') or 0):.2f} cap")
+    for a in pending.get("agents") or []:
+        _out(f"  {a.get('name')} ({a.get('role')}): ${float(a.get('spent_usd') or 0):.4f} of "
+             f"${float(a.get('budget_usd') or 0):.4f}")
+    _out("The run waits for you. Add money (it goes to whoever ran out) or stop:")
+    _out(f"  aicorp budget {run_id} --add {float(pending.get('suggested_usd') or 1):.2f}{flags}")
+    _out(f"  aicorp budget {run_id} --stop{flags}")
 
 
 def _cmd_say(args: argparse.Namespace, settings: Settings) -> int:
@@ -862,6 +891,36 @@ def _cmd_say(args: argparse.Namespace, settings: Settings) -> int:
     answer = {"skip": True} if args.skip or not text else {"say": text}
     report = company.respond(args.run_id, answer)
     _out("Skipped." if "skip" in answer else "Said.")
+    report = _meeting_loop(company, report, skip=args.skip_meetings,
+                           flags=_fake_flags(args))
+    if report.pending is not None:
+        return EXIT_OK
+    _print_final(report)
+    return _exit_code(report)
+
+
+def _cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.governance.topup import MAX_RUN_BUDGET_USD
+
+    company = Company(_services(settings, fake=args.fake, skip_planning=True,
+                                demo=args.demo))
+    current = company.report(args.run_id)
+    if current.pending is None or current.pending.get("kind") != "budget_topup":
+        _err(f"run {args.run_id} is not waiting for a budget decision "
+             f"(status: {current.status})")
+        return EXIT_USAGE
+    if not args.stop:
+        add = float(args.add)
+        if not (add > 0 and math.isfinite(add)):
+            _err("--add must be a positive number of dollars")
+            return EXIT_USAGE
+        if current.cap_usd + add > MAX_RUN_BUDGET_USD:
+            _err(f"a run's budget can be at most ${MAX_RUN_BUDGET_USD:.0f} "
+                 f"(this run has ${current.cap_usd:.2f})")
+            return EXIT_USAGE
+    answer: dict[str, Any] = {"stop": True} if args.stop else {"add_usd": float(args.add)}
+    report = company.respond(args.run_id, answer)
+    _out("Stopped." if args.stop else f"Added ${float(args.add):.2f}; the team is back at work.")
     report = _meeting_loop(company, report, skip=args.skip_meetings,
                            flags=_fake_flags(args))
     if report.pending is not None:

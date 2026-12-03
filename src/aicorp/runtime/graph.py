@@ -3,6 +3,12 @@
 Nodes: ceo_plan -> human_gate (interrupt) -> apply_org -> dispatcher <-> agent_turn (Send,
 parallel) ... -> tester_branch -> finish. The graph is fixed; agents are rows.
 
+Budget pause (2026-12-03, settings.budget_pause): where running out of money used to end
+the run (the company cap anywhere; the CEO's budget in planning; the tester's budget; the
+agents with work all out of budget), the node goes to budget_gate instead. budget_gate
+interrupts with {"kind": "budget_topup", ...}; the owner answers {"add_usd": x} (top up,
+then back to the node that paused) or {"stop": true} (the run fails as before).
+
 Routing uses Command(goto=..., update=...) (verified against langgraph 1.2.22: a node may
 return Command(goto=[Send(...), ...]) to fan out; parallel Send targets run in one
 superstep on separate threads, and the static edge agent_turn -> dispatcher triggers the
@@ -24,13 +30,14 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, OrgProposal
 from aicorp.governance import policies
+from aicorp.governance import topup
 from aicorp.meetings import meeting as meetings
 from aicorp.roles import ceo as ceo_role
 from aicorp.roles import hr as hr_role
 from aicorp.roles import templates_store
 from aicorp.roles import tester as tester_role
 from aicorp.runtime.agent_turn import run_agent_turn
-from aicorp.runtime.dispatcher import dispatch
+from aicorp.runtime.dispatcher import dispatch, pause_for_budget
 from aicorp.runtime.llm import governed_call
 from aicorp.runtime.run_ops import (
     TERMINAL,
@@ -64,6 +71,21 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     def _killed(run_id: str) -> Command:
         end_run(services, run_id, "halted", "killswitch")
         return Command(goto="finish", update={"phase": "halted"})
+
+    def _pause(run_id: str, exc: Halted | TurnAborted, resume: str, *,
+               agent_reason: str | None = None, role: str | None = None) -> Command | None:
+        """Budget pause instead of a halt, when it applies: the company cap (Halted), or
+        the budget of the agent with `role` running out (TurnAborted). None = halt."""
+        if not settings.budget_pause or store.is_killed(run_id):
+            return None
+        if isinstance(exc, Halted) and exc.reason == "company_budget_exceeded":
+            return pause_for_budget("company_cap", resume, [])
+        if (isinstance(exc, TurnAborted) and exc.reason == "agent_budget_exceeded"
+                and agent_reason and role):
+            agent = agent_by_role(services, run_id, role)
+            if agent is not None:
+                return pause_for_budget(agent_reason, resume, [agent.id])
+        return None
 
     # ---- ceo_plan -----------------------------------------------------------------
     def ceo_plan(state: CompanyState) -> Command:
@@ -99,7 +121,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                         ),
                     ]
         except (Halted, TurnAborted) as exc:
-            return _halt(run_id, exc)
+            return (_pause(run_id, exc, "ceo_plan", agent_reason="ceo_out_of_budget",
+                           role="ceo")
+                    or _halt(run_id, exc))
         except FileNotFoundError:
             return _fail(run_id, "unknown_template")
         except Exception as exc:  # noqa: BLE001 - e.g. a provider 401: fail, don't escape
@@ -244,6 +268,10 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         except NotImplementedError:  # Phase 0 stub until V3 S2 merges
             tester_role.record_prepare_failure(services, run_id, "not_implemented")
         except (Halted, TurnAborted) as exc:
+            paused = _pause(run_id, exc, "tester_prepare", agent_reason="tester_out_of_budget",
+                            role="tester")
+            if paused is not None:  # prepared again after the top-up
+                return paused
             tester_role.record_prepare_failure(services, run_id, f"tester_{exc.reason}")
             return _halt(run_id, exc, prefix="tester_")
         except Exception as exc:  # noqa: BLE001 - a broken preparation must not kill the run
@@ -281,7 +309,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             meetings.run_round(services, run_id, info.id, rnd)
             prompt = meetings.human_seat_prompt(services, run_id, info.id, rnd)
         except (Halted, TurnAborted) as exc:
-            return _halt(run_id, exc)
+            return _pause(run_id, exc, "meeting_node") or _halt(run_id, exc)
         except NotImplementedError:
             return Command(goto="dispatcher", update={"meeting": None})
         answer = interrupt(prompt)
@@ -293,7 +321,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 meetings.close_meeting(services, run_id, info.id)
                 return Command(goto="dispatcher", update={"meeting": None, "phase": "building"})
         except (Halted, TurnAborted) as exc:
-            return _halt(run_id, exc)
+            return _pause(run_id, exc, "meeting_node") or _halt(run_id, exc)
         return Command(goto="meeting_node",
                        update={"meeting": {**m, "id": info.id, "round": rnd + 1}})
 
@@ -327,9 +355,11 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         try:
             verdict = tester_role.run_tester(services, run_id)
         except Halted as exc:
-            return _halt(run_id, exc)
+            return _pause(run_id, exc, "tester_branch") or _halt(run_id, exc)
         except TurnAborted as exc:
-            return _halt(run_id, exc, prefix="tester_")
+            return (_pause(run_id, exc, "tester_branch", agent_reason="tester_out_of_budget",
+                           role="tester")
+                    or _halt(run_id, exc, prefix="tester_"))
         except Exception:  # noqa: BLE001 - surface as a failed run, not a crash
             _log.exception("tester failed for run %s", run_id)
             return _fail(run_id, "tester_error")
@@ -345,6 +375,57 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         # The tester already memoed the CEO with the failures; back to work.
         store.clear_done(run_id)
         return Command(goto="dispatcher", update={**update, "phase": "building"})
+
+    # ---- budget_gate (budget pause, 2026-12-03) ------------------------------------
+    def budget_gate(state: CompanyState) -> Command:
+        """Ask the owner to add money or stop. Re-runs from the top on resume, so the
+        human.interrupt is emitted once per pause and a top-up happens once."""
+        run_id = state["run_id"]
+        info = dict(state.get("budget_pause") or {})
+        reason = str(info.get("reason") or "company_cap")
+        if reason not in topup.STOP_REASON:
+            reason = "company_cap"
+        resume = str(info.get("resume") or "dispatcher")
+        if resume not in BUDGET_RESUME:
+            resume = "dispatcher"
+        agent_ids = [str(i) for i in info.get("agent_ids") or []]
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        asked = _open_owner_prompt(run_id)
+        if asked is None or asked.payload.get("kind") != "budget_topup":
+            payload = topup.pause_payload(services, run_id, reason, agent_ids)
+            asked = store.events.emit(run_id, EventType.HUMAN_INTERRUPT, SYSTEM,
+                                      target_id=OWNER, payload=payload)
+        answer = interrupt(asked.payload)
+        add: Any = answer.get("add_usd") if isinstance(answer, dict) else None
+        stop = (not isinstance(answer, dict)) or bool(answer.get("stop")) or add is None
+        store.events.emit(run_id, EventType.HUMAN_REPLY, OWNER, payload={
+            "kind": "budget_topup", "add_usd": None if stop else add, "stop": stop})
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        if stop:
+            end_run(services, run_id, "failed", topup.STOP_REASON[reason], actor_id=OWNER)
+            return Command(goto="finish", update={"phase": "done", "budget_pause": None})
+        done = store.events.query(run_id, types=[EventType.BUDGET_TOPPED_UP],
+                                  after_seq=asked.seq or 0)
+        if not done:  # a replayed node must not top up twice
+            try:
+                topup.top_up(services, run_id, float(add), agent_ids)
+            except (TypeError, ValueError) as exc:
+                _log.warning("budget top-up refused for run %s: %s", run_id, exc,
+                             extra={"run_id": run_id})
+                end_run(services, run_id, "failed", topup.STOP_REASON[reason],
+                        actor_id=OWNER)
+                return Command(goto="finish", update={"phase": "done", "budget_pause": None})
+        return Command(goto=resume, update={"budget_pause": None})
+
+    def _open_owner_prompt(run_id: str) -> Any:
+        """The latest human.interrupt if no human.reply came after it, else None."""
+        events = store.events.query(
+            run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
+        if events and events[-1].type == EventType.HUMAN_INTERRUPT:
+            return events[-1]
+        return None
 
     # ---- finish -------------------------------------------------------------------
     def finish(state: CompanyState) -> dict[str, Any]:
@@ -383,15 +464,20 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         return {"phase": phase_for(run.status)}
 
     g = StateGraph(CompanyState)
-    g.add_node("ceo_plan", ceo_plan, destinations=("human_gate", "finish"))
+    g.add_node("ceo_plan", ceo_plan, destinations=("human_gate", "finish", "budget_gate"))
     g.add_node("human_gate", human_gate, destinations=("apply_org", "finish"))
     g.add_node("apply_org", apply_org, destinations=("tester_prepare", "finish", END))
-    g.add_node("tester_prepare", tester_prepare, destinations=("dispatcher", "finish"))
+    g.add_node("tester_prepare", tester_prepare,
+               destinations=("dispatcher", "finish", "budget_gate"))
     g.add_node("dispatcher", dispatcher,
-               destinations=("agent_turn", "tester_branch", "meeting_node", "finish"))
-    g.add_node("meeting_node", meeting_node, destinations=("meeting_node", "dispatcher", "finish"))
+               destinations=("agent_turn", "tester_branch", "meeting_node", "finish",
+                             "budget_gate"))
+    g.add_node("meeting_node", meeting_node,
+               destinations=("meeting_node", "dispatcher", "finish", "budget_gate"))
     g.add_node("agent_turn", agent_turn)
-    g.add_node("tester_branch", tester_branch, destinations=("dispatcher", "finish"))
+    g.add_node("tester_branch", tester_branch,
+               destinations=("dispatcher", "finish", "budget_gate"))
+    g.add_node("budget_gate", budget_gate, destinations=(*BUDGET_RESUME, "finish"))
     g.add_node("finish", finish)
     g.add_edge(START, "ceo_plan")
     g.add_node("hr_check", hr_check)
@@ -399,6 +485,11 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g.add_edge("hr_check", "dispatcher")
     g.add_edge("finish", END)
     return g.compile(checkpointer=checkpointer)
+
+
+# Nodes a budget pause can go back to after a top-up.
+BUDGET_RESUME: tuple[str, ...] = ("dispatcher", "ceo_plan", "tester_prepare", "meeting_node",
+                                  "tester_branch")
 
 
 def _runtime_error(exc: BaseException) -> str:

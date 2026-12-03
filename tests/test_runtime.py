@@ -201,7 +201,8 @@ def fake_parse_proposal(message: AIMessage, template: Any = None) -> OrgProposal
 
 def fake_build_turn_messages(agent: AgentSpec, run: Run, inbox: list[Memo],
                              workspace_files: list[str], budget_remaining_usd: float,
-                             roster: list[AgentSpec]) -> list[BaseMessage]:
+                             roster: list[AgentSpec],
+                             board: list[Any] | None = None) -> list[BaseMessage]:
     lines = [f"{m.kind}|{m.from_id}|{m.subject}" for m in inbox]
     return [SystemMessage(content=f"You are {agent.name}"),
             HumanMessage(content="INBOX\n" + "\n".join(lines))]
