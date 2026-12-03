@@ -232,9 +232,14 @@ V7 implements docs/sandbox-and-github.md (per-agent sandboxes and a GitHub repo 
 - builder's call: every container is labelled `aicorp.run`, `aicorp.owner`, `aicorp.home`; `SandboxManager.gc_orphans()` removes labelled containers of this home whose run is terminal or unknown to the store (docker only; no-op without a daemon). It also runs once, lazily, when the manager first creates a container; calling it at `aicorp worker` / `aicorp serve` start needs cli/worker_cli (change request). `DockerSandbox.close` (and so `destroy_all`) also removes in-flight one-shot containers.
 - UNVERIFIED without a Docker daemon: the network create/inspect commands and that `--internal` + icc=false still lets containers reach the proxy on the gateway address (Docker Desktop may not expose the gateway; the loopback fallback is used then), host.docker.internal resolution, label filtering in `docker ps`, one-shot removal, and OOM exit-code detection. All are covered only by argv / fake-subprocess unit tests; the proxy auth, Host rewrite, billing and workspace guard are tested for real.
 
-### Desktop app (launcher and office UI)
+## Desktop app (launcher and office UI)
 
 - builder's call: Cargo forbids a space in a binary name, so the launcher builds as `ai-corp.exe`; `packaging/build.ps1` copies it into the install as `AI Corp.exe`.
 - builder's call: the office asks `/api/health` once at load whether it is in the desktop app and keeps the answer in a plain variable, so ChatGPT sign-in can still open its browser tab synchronously inside the click (an `await` first would get the tab blocked as a pop-up in a browser).
 - builder's call: the "connect first" notice for the lobby already existed in the prompt bar (`pb-note`, with Start disabled), so no second notice was added.
 - builder's call: an interrupted run's chip reuses the owner-blue "needs you" style of `awaiting_approval`; no new colours.
+- builder's call: `src/aicorp/__main__.py` added. The launcher runs `python -m aicorp serve`, which failed with "No module named aicorp.__main__" on the first manual check; only the `aicorp` console script existed.
+- builder's call: the launcher talks to the local server over a hand-written HTTP/1.0 GET on `std::net::TcpStream` (health and `/api/runs`); `ureq` is not used. It pins the `windows` crate to 0.62, the version wry 0.58 already pulls in, so there is one copy.
+- builder's call: the second instance finds the first window by its title "AI Corp" (tao's window class is the generic "Window Class") and keeps looking for up to 10 s, so a double-click while the first is still starting focuses it once its window exists.
+- builder's call: only http(s) and mailto URLs are handed to ShellExecute; file:, shell and app-protocol links from the page are dropped.
+- builder's call: the app icon is an original 16x16 pixel building in the office palette, drawn by `packaging/launcher/icon/make_icon.py` (stdlib only) into `app.ico` (16/32/48/256 PNG) and embedded as resource 1 by `build.rs` (embed-resource).

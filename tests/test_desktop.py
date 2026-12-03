@@ -70,3 +70,13 @@ def test_prompt_has_venv_line_only_in_desktop(
     monkeypatch.setenv("AICORP_DESKTOP", "1")
     assert VENV_LINE in system_text(co.agent("builder"))
     assert VENV_LINE not in system_text(co.agent("planner"))  # no shell tools
+
+
+def test_python_dash_m_aicorp_runs_the_cli() -> None:
+    """The desktop launcher starts the server as `python -m aicorp serve` (no aicorp.exe)."""
+    import subprocess
+    import sys
+
+    r = subprocess.run([sys.executable, "-m", "aicorp", "--help"], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert "serve" in r.stdout

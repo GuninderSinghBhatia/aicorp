@@ -137,9 +137,27 @@ pub fn allowed_in_window(url: &str, port: u16) -> bool {
     }
 }
 
+/// URLs that may be handed to the system (default browser, mail app). Never file:, shell
+/// or app-protocol links, which ShellExecute would happily run.
+pub fn external_ok(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_ok_only_web_and_mail() {
+        assert!(external_ok("https://auth.openai.com/x"));
+        assert!(external_ok("http://example.com"));
+        assert!(external_ok("mailto:a@b.c"));
+        assert!(!external_ok(r"file:///C:/Windows/System32/calc.exe"));
+        assert!(!external_ok(r"C:\Windows\System32\calc.exe"));
+        assert!(!external_ok("ms-settings:"));
+        assert!(!external_ok("javascript:alert(1)"));
+    }
 
     fn paths() -> Paths {
         Paths::new(
