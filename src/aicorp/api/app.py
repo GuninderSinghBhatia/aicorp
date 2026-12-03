@@ -304,6 +304,11 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         ctl.message(run_id, req.text)
         return ActionAccepted(run_id=run_id, action="message")
 
+    @app.post("/api/runs/{run_id}/resume", status_code=202, response_model=ActionAccepted)
+    def resume(run_id: str) -> ActionAccepted:
+        ctl.resume(run_id)
+        return ActionAccepted(run_id=run_id, action="resume")
+
     @app.post("/api/runs/{run_id}/kill", status_code=200, response_model=ActionAccepted)
     def kill(run_id: str, req: KillRequest | None = None) -> ActionAccepted:
         ctl.kill(run_id, (req or KillRequest()).reason)

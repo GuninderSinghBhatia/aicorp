@@ -55,7 +55,7 @@ class KillRequest(BaseModel):
 
 class ActionAccepted(BaseModel):
     run_id: str
-    action: Literal["start", "approve", "say", "kill", "message"]
+    action: Literal["start", "approve", "say", "kill", "message", "resume"]
 
 
 class RunSummary(BaseModel):
@@ -68,6 +68,9 @@ class RunSummary(BaseModel):
     spent_usd: float
     created_at: datetime | None = None  # ts of run.started
     busy: bool = False  # an API action (start/approve/say) is running for this run
+    # Cut off mid-work (e.g. the app was closed): planning/running, not killed, no action
+    # running here and not waiting for the owner. POST /resume continues it.
+    interrupted: bool = False
 
 
 class VoiceConfig(BaseModel):

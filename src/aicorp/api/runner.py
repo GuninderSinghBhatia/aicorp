@@ -22,6 +22,7 @@ from aicorp.models.org import new_id
 
 if TYPE_CHECKING:
     from aicorp.config import Settings
+    from aicorp.models.run import Run
     from aicorp.runtime.company import Company
     from aicorp.services import Services
 
@@ -70,7 +71,7 @@ class ThreadRunController:
 
     # ---- helpers ------------------------------------------------------------------
 
-    def _company(self, *, skip_planning: bool) -> Company:
+    def _company(self, *, skip_planning: bool, demo: str | None = None) -> Company:
         from aicorp.cli import services_for
         from aicorp.runtime.company import Company
 
@@ -78,7 +79,7 @@ class ThreadRunController:
         # action its own copy so concurrent runs never see each other's changes.
         settings = self.settings.model_copy(deep=True)
         services = services_for(settings, fake=self.fake, skip_planning=skip_planning,
-                                demo=self.demo)
+                                demo=demo or self.demo)
         return Company(services)
 
     def _reserve(self, run_id: str) -> None:
@@ -88,13 +89,13 @@ class ThreadRunController:
         self._active[run_id] = None  # reserved; the thread is set by _launch
 
     def _launch(self, run_id: str, action: str, body: Callable[[Company], Any], *,
-                skip_planning: bool) -> threading.Thread:
+                skip_planning: bool, demo: str | None = None) -> threading.Thread:
         """Run body(company) in a background thread; the slot is already reserved."""
 
         def target() -> None:
             company: Company | None = None
             try:
-                company = self._company(skip_planning=skip_planning)
+                company = self._company(skip_planning=skip_planning, demo=demo)
                 with self._lock:
                     self._action_services[run_id] = company.services
                 body(company)
@@ -217,6 +218,23 @@ class ThreadRunController:
 
         self._launch(run_id, "say", body, skip_planning=True)
 
+    def resume(self, run_id: str) -> None:
+        from aicorp.runtime import resume
+
+        with self._lock:
+            run = self.services.store.get_run(run_id)  # NotFound
+            self._reserve(run_id)
+            if not self._interrupted(run, busy=False):
+                self._active.pop(run_id, None)
+                raise WrongState(f"run {run_id} was not interrupted (status: {run.status}"
+                                 f"{', killed' if run.killed else ''})")
+        _log.info("api resume run %s", run_id, extra={"run_id": run_id})
+        # A fake run continues the scripted demo it was started with (as `aicorp resume`).
+        demo = resume.demo_for(run) if self.fake else None
+        self._launch(run_id, "resume",
+                     lambda c: resume.continue_run(c, run, fake=self.fake),
+                     skip_planning=False, demo=demo)
+
     def message(self, run_id: str, text: str) -> None:
         from aicorp.models.memos import Memo
         from aicorp.models.org import OWNER
@@ -279,10 +297,18 @@ class ThreadRunController:
 
     # ---- reads --------------------------------------------------------------------
 
+    def _interrupted(self, run: Run, *, busy: bool) -> bool:
+        """Cut off mid-work: planning/running, not killed, no action running here and not
+        parked on the owner (org approval or a meeting seat)."""
+        return (run.status in ("planning", "running") and not run.killed and not busy
+                and not owner_prompt_waiting(self.services, run.id)
+                and not meeting_seat_waiting(self.services, run.id))
+
     def summary(self, run_id: str) -> RunSummary:
         store = self.services.store
         run = store.get_run(run_id)  # NotFound
         started = store.events.query(run_id, types=[EventType.RUN_STARTED], limit=1)
+        busy = self.busy(run_id)
         return RunSummary(
             run_id=run.id,
             goal=run.goal,
@@ -292,7 +318,8 @@ class ThreadRunController:
             cap_usd=run.company_budget_usd,
             spent_usd=store.run_spent(run_id),
             created_at=started[0].ts if started else run.created_at,
-            busy=self.busy(run_id),
+            busy=busy,
+            interrupted=self._interrupted(run, busy=busy),
         )
 
     def summaries(self) -> list[RunSummary]:

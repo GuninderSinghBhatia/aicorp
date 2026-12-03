@@ -22,9 +22,7 @@ WAIT_S = 60.0
 
 
 @pytest.fixture
-def api(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, ThreadRunController]]:
-    monkeypatch.setenv("AICORP_SANDBOX", "subprocess")
-    settings.sandbox = "subprocess"
+def api(settings: Settings) -> Iterator[tuple[TestClient, ThreadRunController]]:
     ctl = ThreadRunController(settings, fake=True, demo="todo")
     app = create_app(settings, fake=True, demo="todo", controller=ctl, poll_interval_s=0.02)
     with TestClient(app, base_url="http://127.0.0.1") as client:
