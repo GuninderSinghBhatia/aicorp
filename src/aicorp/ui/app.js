@@ -971,33 +971,20 @@ function loungeHtml(v, meeting) {
 
 // ---------------------------------------------------------------- the living office
 
-let scene = null; // iso/scene.js OfficeScene, when the living office is shown
-let floorMode = "iso"; // "iso" (living office) or "2d" (the flat floor)
+let scene = null; // iso/scene.js OfficeScene: the living office is the only floor view
 let sceneJump = true; // next scene update snaps (reload, replay scrub)
 let replaySpeed = 1;
 
-function wantedFloor() {
-  try {
-    if (sessionStorage.getItem("aicorp.floor.failed")) return "2d";
-    return localStorage.getItem("aicorp.floor") === "2d" ? "2d" : "iso";
-  } catch {
-    return "iso";
-  }
-}
-
+/** The canvas shows when the scene is running; the flat floor is only a crash fallback. */
 function applyFloorMode() {
-  const iso = floorMode === "iso" && !!scene;
+  const iso = !!scene;
   $("stage").dataset.view = iso ? "iso" : "flat";
   $("iso").hidden = !iso;
   $("iso-ctl").hidden = !iso;
-  $("tb-view").textContent = floorMode === "iso" ? "2D view" : "Living office";
-  $("tb-view").setAttribute("aria-pressed", String(floorMode !== "iso"));
 }
 
 async function mountScene() {
-  floorMode = wantedFloor();
-  if (!$("iso")) return; // a stale cached page without the canvas: keep the flat floor, no flag
-  if (floorMode !== "iso" || scene) return applyFloorMode();
+  if (!$("iso") || scene) return; // a stale cached page without the canvas keeps the flat floor
   try {
     const { OfficeScene } = await import("./iso/scene.js");
     $("iso").hidden = false; // the scene measures it
@@ -1023,35 +1010,14 @@ async function mountScene() {
   scheduleRender();
 }
 
-/** The living office could not start or crashed: show the flat floor for this session. */
+/** The living office could not start or crashed: fall back to the flat floor for this page
+ *  load only, so the page is never blank. A reload tries the living office again. */
 function sceneFailed(err) {
   console.error("living office failed; showing the flat floor", err);
-  try {
-    sessionStorage.setItem("aicorp.floor.failed", "1");
-  } catch {
-    /* storage may be blocked; the fallback still applies to this page */
-  }
   if (scene) scene.destroy();
   scene = null;
-  floorMode = "2d";
   applyFloorMode();
   scheduleRender();
-}
-
-function toggleFloor() {
-  floorMode = floorMode === "iso" ? "2d" : "iso";
-  try {
-    localStorage.setItem("aicorp.floor", floorMode);
-    sessionStorage.removeItem("aicorp.floor.failed");
-  } catch {
-    /* the choice still applies to this page */
-  }
-  if (floorMode === "iso" && !scene) mountScene();
-  else {
-    sceneJump = true;
-    applyFloorMode();
-    scheduleRender();
-  }
 }
 
 /** Make the canvas end exactly at the bottom of the window (above the replay bar), so the
@@ -1091,7 +1057,7 @@ function renderScene(v) {
 }
 
 function renderStage(v, meeting, inMeeting) {
-  if (scene && floorMode === "iso") {
+  if (scene) {
     renderScene(v);
     return;
   }
@@ -1915,7 +1881,6 @@ function boot() {
   loadLibrary(); // fills the prompt bar's template picker
   const hashTab = tabFromHash();
   if (hashTab) selectTab(hashTab);
-  $("tb-view").addEventListener("click", toggleFloor);
   $("iso-in").addEventListener("click", () => scene && scene.zoomBy(1));
   $("iso-out").addEventListener("click", () => scene && scene.zoomBy(-1));
   $("iso-fit").addEventListener("click", () => scene && scene.fit());
