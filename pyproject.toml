@@ -29,6 +29,10 @@ dependencies = [
     "uvicorn>=0.38",
 ]
 
+[project.optional-dependencies]
+# The desktop app bundles pytest: the tester agent runs project tests with the app's Python.
+desktop = ["pytest>=9.2.0"]
+
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"

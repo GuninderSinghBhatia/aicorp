@@ -8,3 +8,7 @@ __pycache__/
 *.sqlite-wal
 *.sqlite-shm
 .env
+packaging/build/
+packaging/dist/
+packaging/cache/
+packaging/launcher/target/
