@@ -97,9 +97,25 @@ async function loadRuns() {
         <div class="run-actions">
           <a class="pxbtn" href="?run=${id}">Open</a>
           ${ended ? `<a class="pxbtn" href="?replay=${id}">Replay</a>` : ""}
+          <button class="pxbtn" type="button" data-backup="${esc(r.run_id)}" title="Upload this project to GitHub now">Back up</button>
         </div>
       </li>`;
     }).join("");
+    for (const btn of list.querySelectorAll("[data-backup]")) {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Uploading…";
+        try {
+          const r = await api.backupRun(btn.dataset.backup);
+          toast(r.ok ? `Uploaded to ${r.url}` : `Backup failed: ${r.error}`, r.ok ? "info" : "error");
+        } catch (err) {
+          toast(errorText(err), "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Back up";
+        }
+      });
+    }
   } catch (err) {
     list.innerHTML = `<li class="empty">${esc(errorText(err))}</li>`;
   }
@@ -257,6 +273,7 @@ function renderAccount(a) {
 }
 
 async function loadAccount() {
+  loadGithub(); // in parallel: the Claude status can take seconds (it asks Claude Code)
   try {
     renderAccount(await api.account());
   } catch (err) {
@@ -266,7 +283,149 @@ async function loadAccount() {
   }
 }
 
+// ---- GitHub backup card
+
+let githubPoll = 0;
+let githubWasWaiting = false; // a device sign-in was showing its code at the last render
+
+function renderGithub(g) {
+  const chip = $("gh-chip");
+  const on = g.connected && g.enabled;
+  chip.dataset.state = on ? "connected" : "missing";
+  chip.textContent = on ? "Connected" : g.connected ? "Connected, off for projects" : "Not connected";
+  const who = g.login ? `@${g.login}` : g.has_token ? `token ${g.hint}` : "";
+  $("gh-detail").textContent = g.has_token
+    ? `${who}${g.owner ? ` · repos go to ${g.owner}` : " · choose where repos go"}` : "";
+  if (document.activeElement !== $("gh-owner")) $("gh-owner").value = g.owner || "";
+  if (document.activeElement !== $("gh-client")) $("gh-client").value = g.client_id || "";
+  $("gh-enabled").checked = !!g.enabled;
+  $("gh-clear").hidden = !g.has_token;
+  $("gh-connect").textContent = g.has_token ? "Reconnect GitHub" : "Connect GitHub";
+  $("gh-setup").open = !g.client_id && !g.has_token;
+  $("gh-test").disabled = !g.connected;
+  $("gh-all").disabled = !on;
+  $("gh-warn").hidden = !g.agent_code_on_host || !g.has_token;
+  // the device sign-in in progress
+  const d = g.signing_in || {};
+  const waiting = d.state === "waiting";
+  $("gh-device").hidden = !waiting;
+  $("gh-connect").disabled = waiting;
+  if (waiting) {
+    $("gh-code").textContent = d.user_code;
+    $("gh-verify").href = d.verification_uri || "https://github.com/login/device";
+  } else if (d.state === "failed" && d.error) {
+    $("gh-out").className = "hint acct-test-bad";
+    $("gh-out").textContent = `Sign-in failed: ${d.error}`;
+  }
+  const all = g.backup_all || {};
+  clearTimeout(githubPoll);
+  if (githubWasWaiting && d.state === "connected") toast(`GitHub connected as @${g.login}.`);
+  githubWasWaiting = waiting;
+  if (waiting) {
+    githubPoll = setTimeout(loadGithub, 3000);
+  } else if (all.running) {
+    $("gh-out").className = "hint";
+    $("gh-out").textContent = `Uploading past projects: ${all.done} of ${all.total} done…`;
+    githubPoll = setTimeout(loadGithub, 1500);
+  } else if (all.total) {
+    const parts = [`${all.done - all.failed - all.skipped} uploaded`];
+    if (all.skipped) parts.push(`${all.skipped} had no files yet`);
+    if (all.failed) parts.push(`${all.failed} failed (see each project's top bar)`);
+    $("gh-out").className = all.failed ? "hint acct-test-bad" : "hint acct-test-ok";
+    $("gh-out").textContent = `Past projects: ${parts.join(", ")}.`;
+  }
+}
+
+async function loadGithub() {
+  try {
+    renderGithub(await api.github());
+  } catch (err) {
+    $("gh-chip").dataset.state = "missing";
+    $("gh-chip").textContent = "Unknown";
+    $("gh-detail").textContent = errorText(err);
+  }
+}
+
+function bindGithub() {
+  $("gh-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fields = { owner: $("gh-owner").value.trim(), enabled: $("gh-enabled").checked,
+      client_id: $("gh-client").value.trim() };
+    const tok = $("gh-token").value.trim();
+    if (tok) fields.token = tok;
+    const btn = $("gh-save");
+    btn.disabled = true;
+    try {
+      const g = await api.saveGithub(fields);
+      $("gh-token").value = ""; // never keep the token in the page
+      renderGithub(g);
+      if (g.connected) runGithubTest();
+      else if (g.client_id && !g.has_token) toast("Saved. Now press Connect GitHub.");
+      else toast("Saved.");
+    } catch (err) {
+      toast(err && err.status === 422 ? err.message : errorText(err), "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("gh-test").addEventListener("click", runGithubTest);
+  $("gh-all").addEventListener("click", async () => {
+    try {
+      renderGithub({ ...(await api.github()), backup_all: await api.backupAll() });
+      loadGithub();
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  $("gh-clear").addEventListener("click", async () => {
+    try {
+      const g = await api.clearGithub();
+      renderGithub(g);
+      $("gh-out").className = "hint";
+      $("gh-out").innerHTML = g.revoked
+        ? "Disconnected: AI Corp's access was revoked on GitHub and the sign-in is forgotten."
+        : 'Disconnected here. To revoke the access on GitHub too, open <a href="https://github.com/settings/applications" target="_blank" rel="noopener noreferrer">github.com/settings/applications</a> (or delete the token).';
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  $("gh-connect").addEventListener("click", async () => {
+    const client = $("gh-client").value.trim();
+    try {
+      if (client) await api.saveGithub({ client_id: client });
+      const g = await api.githubConnect();
+      $("gh-out").textContent = "";
+      renderGithub(g);
+      window.open((g.signing_in && g.signing_in.verification_uri) || "https://github.com/login/device", "_blank", "noopener");
+    } catch (err) {
+      if (err && err.status === 409) $("gh-setup").open = true;
+      toast(err && (err.status === 409 || err.status === 422) ? err.message : errorText(err), "error");
+    }
+  });
+  $("gh-copy").addEventListener("click", () => {
+    navigator.clipboard.writeText($("gh-code").textContent).then(
+      () => toast("Code copied."), () => toast("Copy failed: select the code instead.", "error"));
+  });
+}
+
+async function runGithubTest() {
+  const out = $("gh-out");
+  out.className = "hint";
+  out.textContent = "Checking the token with GitHub…";
+  try {
+    const r = await api.testGithub();
+    out.className = r.ok ? "hint acct-test-ok" : "hint acct-test-bad";
+    out.textContent = r.ok
+      ? `Working: projects will go to private repos under ${r.owner} (${r.owner_kind === "org" ? "organisation" : "your own account"}).`
+      : `Failed: ${r.error}`;
+  } catch (err) {
+    out.className = "hint acct-test-bad";
+    out.textContent = errorText(err);
+  }
+}
+
 function bindAccount() {
+  bindGithub();
   $("acct-key-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = $("acct-key");
@@ -622,6 +781,7 @@ function renderBar(v) {
     $("tb-items").hidden = true;
     $("tb-replay").hidden = true;
     $("kill").hidden = true;
+    $("bar-backup").hidden = true;
     return;
   }
   $("bar-goal").textContent = v.goal || "Connecting to the run…";
@@ -629,6 +789,18 @@ function renderBar(v) {
   const st = $("bar-status");
   st.textContent = statusLabel(v.status, v.killed);
   st.dataset.status = v.killed && !isEnded(v.status) ? "halted" : v.status;
+
+  // GitHub backup: a link to the project's repo, or why the last upload failed
+  const bk = $("bar-backup");
+  const b = v.backup;
+  bk.hidden = !b;
+  if (b) {
+    bk.dataset.ok = String(!!b.ok);
+    bk.textContent = b.ok ? "On GitHub ↗" : "GitHub backup failed";
+    bk.title = b.ok ? `Open ${b.repo} on GitHub` : b.error;
+    if (b.url) bk.href = b.url;
+    else bk.removeAttribute("href");
+  }
 
   const n = extras.sandboxes;
   $("tb-sandbox").dataset.on = String(n > 0);

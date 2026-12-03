@@ -187,3 +187,145 @@ async def claude_sign_out(request: Request) -> dict[str, Any]:
     settings = _settings(request)
     await run_in_threadpool(account.claude_sign_out)
     return await run_in_threadpool(account.describe, settings, fake=_fake(request))
+
+
+# ---- GitHub backup: every project in a private repo of the owner's
+# (docs/superpowers/specs/2026-12-03-github-backup-design.md)
+
+
+class GitHubRequest(BaseModel):
+    token: str | None = Field(default=None, max_length=400)
+    owner: str | None = Field(default=None, max_length=60)
+    enabled: bool | None = None
+    client_id: str | None = Field(default=None, max_length=60)
+
+
+def _backup_service(request: Request) -> Any:
+    from aicorp.repos.backup import BackupService
+
+    state = request.app.state
+    svc = getattr(state, "backup_service", None)
+    if svc is None:
+        svc = state.backup_service = BackupService(state.settings, state.store)
+    return svc
+
+
+def _agent_code_on_host(settings: Any) -> bool:
+    kind = settings.sandbox
+    if kind == "auto":
+        from aicorp.workspace import sandbox as _sb
+
+        return not _sb.docker_available()
+    return kind != "docker"
+
+
+def _github_status(request: Request) -> dict[str, Any]:
+    from aicorp import github_account
+
+    settings = _settings(request)
+    out = github_account.status(settings.home)
+    out["agent_code_on_host"] = _agent_code_on_host(settings)
+    out["backup_all"] = dict(getattr(request.app.state, "backup_all", None) or {})
+    return out
+
+
+@router.get("/api/account/github")
+async def github_get(request: Request) -> dict[str, Any]:
+    return await run_in_threadpool(_github_status, request)
+
+
+@router.post("/api/account/github")
+async def github_save(req: GitHubRequest, request: Request) -> dict[str, Any]:
+    from aicorp import github_account
+
+    home = _settings(request).home
+    try:
+        if req.token:
+            await run_in_threadpool(github_account.save_token, home, req.token)
+        if req.owner is not None or req.enabled is not None or req.client_id is not None:
+            await run_in_threadpool(lambda: github_account.save_config(
+                home, owner=req.owner, enabled=req.enabled, client_id=req.client_id))
+    except github_account.TokenError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return await run_in_threadpool(_github_status, request)
+
+
+@router.delete("/api/account/github")
+async def github_clear(request: Request) -> dict[str, Any]:
+    from aicorp import github_account
+
+    home = _settings(request).home
+    out = await run_in_threadpool(github_account.disconnect, home)
+    return {**(await run_in_threadpool(_github_status, request)), **out}
+
+
+@router.post("/api/account/github/connect")
+async def github_connect(request: Request) -> dict[str, Any]:
+    """Connect GitHub: start GitHub's device sign-in. Returns the one-time code the owner
+    enters at github.com/login/device; the token arrives in the background."""
+    from aicorp import github_account
+
+    try:
+        await run_in_threadpool(github_account.device_start, _settings(request).home)
+    except github_account.TokenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return await run_in_threadpool(_github_status, request)
+
+
+@router.post("/api/account/github/test")
+async def github_test(request: Request) -> dict[str, Any]:
+    from aicorp import github_account
+
+    return await run_in_threadpool(github_account.test, _settings(request).home)
+
+
+@router.post("/api/runs/{run_id}/backup")
+async def backup_run(run_id: str, request: Request) -> dict[str, Any]:
+    from aicorp import github_account
+
+    if github_account.ready(_settings(request).home) is None:
+        raise HTTPException(status_code=409, detail=(
+            "connect GitHub and switch backups on first (Connect → GitHub)"))
+    try:
+        request.app.state.store.get_run(run_id)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=404, detail="no such run") from None
+    out = await run_in_threadpool(_backup_service(request).backup, run_id, "manual")
+    if out is None:
+        raise HTTPException(status_code=409, detail="this project has no files to upload yet")
+    return out
+
+
+@router.post("/api/backup/all", status_code=202)
+async def backup_all(request: Request) -> dict[str, Any]:
+    """Upload every past project, one after another, in the background."""
+    import threading
+
+    from aicorp import github_account
+
+    state = request.app.state
+    if github_account.ready(state.settings.home) is None:
+        raise HTTPException(status_code=409, detail=(
+            "connect GitHub and switch backups on first (Connect → GitHub)"))
+    current = getattr(state, "backup_all", None)
+    if current and current.get("running"):
+        return dict(current)
+    runs = [r.id for r in state.store.list_runs()]
+    progress = state.backup_all = {"running": True, "total": len(runs), "done": 0,
+                                   "failed": 0, "skipped": 0}
+    svc = _backup_service(request)
+
+    def work() -> None:
+        try:
+            for rid in runs:
+                out = svc.backup(rid, "manual")
+                if out is None:
+                    progress["skipped"] += 1
+                elif not out.get("ok"):
+                    progress["failed"] += 1
+                progress["done"] += 1
+        finally:
+            progress["running"] = False
+
+    threading.Thread(target=work, daemon=True, name="backup-all").start()
+    return dict(progress)

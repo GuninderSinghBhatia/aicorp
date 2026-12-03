@@ -197,6 +197,17 @@ switch) the sandboxes are destroyed and the token is dropped.
 The GitHub backend has been tested against a fake HTTP layer only. Try it on a throwaway
 org first.
 
+**Easier: connect GitHub in the office** (docs/github-integration.md). Open Connect → GitHub,
+follow "Set up the sign-in (once)" to register an OAuth app with Device Flow, paste its
+Client ID, then press **Connect GitHub** and enter the code on github.com. After that every
+project gets a private repo in your account, named after the project: AI Corp creates it,
+builders and fixers push branches and open pull requests, the tester gates merges into
+`main`, the latest state is always on `aicorp/snapshot`, and `main` gets the final state at
+the end when nothing was merged. Each project also ships `VERIFIED_REPORT.md` (what the
+tester really ran) and is reviewed for a README with run steps. The kill switch stops every
+push. Without Docker, agent code runs on your computer and could read the stored sign-in:
+start Docker, or use a fine-grained token limited to a separate organisation instead.
+
 ## 10. The office menu
 
 The icons on the left open one panel at a time: Team, Activity, Meeting, Org, Costs, Memos

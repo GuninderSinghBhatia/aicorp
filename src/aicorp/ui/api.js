@@ -66,6 +66,14 @@ export const api = {
   // Claude plan (personal use): the owner's own Claude Code sign-in on this computer.
   claudePlanRefresh: () => call("POST", "/api/account/claude-plan/refresh", {}),
   claudePlanTest: () => call("POST", "/api/account/claude-plan/test", {}),
+  // GitHub backup: every project in a private repo of the owner's (token never echoed).
+  github: () => call("GET", "/api/account/github"),
+  saveGithub: (fields) => call("POST", "/api/account/github", fields),
+  clearGithub: () => call("DELETE", "/api/account/github", {}),
+  githubConnect: () => call("POST", "/api/account/github/connect", {}),
+  testGithub: () => call("POST", "/api/account/github/test", {}),
+  backupRun: (id) => call("POST", `${run(id)}/backup`, {}),
+  backupAll: () => call("POST", "/api/backup/all", {}),
   // The owner talks to the CEO of a working run (a memo the CEO reads on its next turn).
   message: (id, text) => call("POST", `${run(id)}/message`, { text }),
   metrics: () => call("GET", "/api/metrics"),

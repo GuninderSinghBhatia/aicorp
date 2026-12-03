@@ -101,6 +101,8 @@ class CompanySnapshot(BaseModel):
     meetings: list[MeetingView] = Field(default_factory=list)  # start order
     artifacts: dict[str, str] = Field(default_factory=dict)  # path -> artifact id
     verdict: dict[str, Any] | None = None
+    # GitHub backup: {ok, repo, url, error} of the latest upload, or None
+    backup: dict[str, Any] | None = None
     last_seq: int = 0
     event_count: int = 0
 
@@ -206,6 +208,16 @@ def _run_failed(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]
 
 def _test_verdict(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
     snap.verdict = copy.deepcopy(p)
+
+
+def _backup_pushed(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
+    snap.backup = {"ok": True, "repo": _text(p, "repo"), "url": _text(p, "url"), "error": ""}
+
+
+def _backup_failed(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
+    prev = snap.backup or {}
+    snap.backup = {"ok": False, "repo": _text(p, "repo") or prev.get("repo", ""),
+                   "url": prev.get("url", ""), "error": _text(p, "error")}
 
 
 def _agent_hired(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any]) -> None:
@@ -349,6 +361,8 @@ _HANDLERS: dict[EventType, _Handler] = {
     EventType.RUN_FINISHED: _run_finished,
     EventType.RUN_FAILED: _run_failed,
     EventType.TEST_VERDICT: _test_verdict,
+    EventType.BACKUP_PUSHED: _backup_pushed,
+    EventType.BACKUP_FAILED: _backup_failed,
     EventType.AGENT_HIRED: _agent_hired,
     EventType.AGENT_IDLE: _agent_status("idle"),
     EventType.AGENT_REACTIVATED: _agent_status("active"),

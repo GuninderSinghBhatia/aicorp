@@ -73,6 +73,8 @@ WRITE_TESTS_TOOL_NAME = "write_acceptance_tests"
 SUBMIT_SCORES_TOOL_NAME = "submit_scores"
 OUTPUT_TAIL_CHARS = 4_000
 CHECK_TAIL_CHARS = 1_000
+README_CRITERION = ("README.md explains how to run the project: install steps, the environment variables "
+                    "it needs (or that it needs none), and the start command")
 FILE_CHARS = 4_000
 FILES_TOTAL_CHARS = 30_000
 
@@ -591,7 +593,9 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
 
     # Then one LLM review. Only the private submit_review tool is offered; any other tool
     # call is ignored, so the tester cannot write to the workspace or message the team.
-    criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
+    # Every code project must ship a README with run steps (docs/github-integration.md,
+    # "Required outputs"), whatever the approved criteria say.
+    criteria = "\n".join(f"- {c}" for c in [*proposal.acceptance_criteria, README_CRITERION])
     check_lines = "\n".join(f"- {name}: exit code {code}" for name, code in checks.items()
                             if name != HIDDEN_CHECK)
     extra = "".join(f"\n- {n}" for n in notes)

@@ -83,6 +83,9 @@ class EventType(StrEnum):
     REPO_MERGED = "repo.merged"  # only after a passing tester verdict for the PR head
     REPO_DENIED = "repo.denied"  # a repo tool was refused (limits, no tester approval, ...)
     REPO_TOKEN_REVOKED = "repo.token_revoked"  # kill switch or run end: the project token is gone
+    # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
+    BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
+    BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
 
 
 class Event(BaseModel):

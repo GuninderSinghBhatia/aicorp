@@ -21,6 +21,7 @@ export const EVENT_TYPES = [
   "sandbox.limit_hit", "sandbox.destroyed", "sandbox.charged",
   "repo.created", "repo.branch_created", "repo.pushed", "repo.pr_opened", "repo.merged",
   "repo.denied", "repo.token_revoked",
+  "backup.pushed", "backup.failed",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

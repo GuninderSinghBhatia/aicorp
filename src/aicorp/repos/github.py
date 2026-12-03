@@ -63,9 +63,12 @@ def subprocess_git(argv: list[str], env: dict[str, str]) -> tuple[int, str, str]
 class GitHubBackend:
     def __init__(self, settings: Settings, *, token: str | None = None,
                  transport: Transport | None = None, git_runner: GitRunner | None = None,
-                 git_host: str | None = None) -> None:
+                 git_host: str | None = None, owner: str | None = None,
+                 owner_kind: str = "org") -> None:
         self._token: str | None = token if token is not None else settings.github_token
-        self.org = settings.github_org
+        self.org = owner or settings.github_org
+        # "org": repos are created under /orgs/{org}; "user": under the token's own account
+        self.owner_kind = owner_kind
         self.api = settings.github_api_url.rstrip("/")
         if git_host is None:
             u = urlparse(self.api)
@@ -121,8 +124,8 @@ class GitHubBackend:
     # -- RepoBackend --
     def create_repo(self, name: str, *, private: bool) -> RepoInfo:
         self._need_token()
-        d = self._call("POST", f"/orgs/{self.org}/repos",
-                       {"name": name, "private": private, "auto_init": True})
+        path = "/user/repos" if self.owner_kind == "user" else f"/orgs/{self.org}/repos"
+        d = self._call("POST", path, {"name": name, "private": private, "auto_init": True})
         return RepoInfo(name=d["name"], url=f"{self.git_host}/{self.org}/{d['name']}.git",
                         private=bool(d.get("private", private)),
                         default_branch=d.get("default_branch", "main"))

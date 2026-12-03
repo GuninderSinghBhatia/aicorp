@@ -357,10 +357,17 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 services.sandboxes.close(run_id)
             except Exception:  # noqa: BLE001
                 _log.warning("sandbox close failed for run %s", run_id, exc_info=True)
+        # Required output: what the tester really ran (written by AI Corp, never raises).
+        from aicorp.roles.report import write_verified_report
+
+        write_verified_report(services, run_id)
         try:
             services.workspaces.get(run_id).commit(f"run {run.status}", author=SYSTEM)
         except Exception:  # noqa: BLE001 - a missing workspace must not crash finish
             _log.warning("final workspace commit failed for run %s", run_id, exc_info=True)
+        backup = getattr(services, "backup", None)
+        if backup is not None:  # the final upload (none after the kill switch); never raises
+            backup.backup(run_id, "run end")
         # V6: lessons learned for the company handbook (never fails finish).
         try:
             from aicorp.roles import handbook

@@ -103,6 +103,13 @@ def extra_tools_for_role(role: str, settings: Any) -> list[str]:
         out += OPTIONAL_ROLE_TOOLS["sandbox"].get(role, [])
     if getattr(settings, "repo_backend", "off") not in ("off", "", None):
         out += OPTIONAL_ROLE_TOOLS["repo"].get(role, [])
+    elif settings is not None:
+        # GitHub connected in the UI: the project repo is created automatically (one per
+        # project, named after it), so the CEO only merges; builders and fixers push.
+        from aicorp.repos.manager import repos_enabled
+
+        if repos_enabled(settings):
+            out += [t for t in OPTIONAL_ROLE_TOOLS["repo"].get(role, []) if t != "repo_create"]
     return out
 
 

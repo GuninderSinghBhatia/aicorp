@@ -140,6 +140,9 @@ textarea, input { caret-color: var(--owner); }
 .chip[data-activity="idle"] { background: var(--idle-soft); color: var(--idle-ink); border-color: var(--idle-ink); }
 .chip[data-activity="retired"] { background: var(--paper-2); color: var(--ink-soft); border-style: dashed; }
 .chip-line { background: var(--paper); }
+.chip-backup { text-decoration: none; background: var(--owner-soft); color: var(--owner-dark); border-color: var(--owner-dark); }
+.chip-backup[href]:hover { background: var(--paper); }
+.chip-backup[data-ok="false"] { background: var(--blocked-soft); color: var(--blocked-ink); border-color: var(--blocked-ink); }
 .chip-replay { background: var(--owner); color: #ffffff; }
 
 .meter { display: block; width: 120px; height: 10px; background: var(--paper-2); border: 2px solid var(--ink); overflow: hidden; }
@@ -696,6 +699,13 @@ body.replaying .toast { bottom: 96px; }
 .acct-connect .row, .acct-actions .row, .acct-models .row { margin-top: 6px; gap: 10px; align-items: center; }
 .acct-alt summary { cursor: pointer; font-weight: 700; font-size: 13px; }
 .acct-alt p { margin: 6px 0 0; font-size: 13px; }
+.acct-alt ol { margin: 6px 0 8px; padding-left: 20px; }
+.acct-alt ol li { margin: 2px 0; }
+.gh-device { margin: 10px 0; padding: 10px 12px; background: var(--owner-soft); border: 2px solid var(--owner-dark); }
+.gh-device p { margin: 4px 0; font-size: 13px; }
+.gh-code { display: flex; align-items: center; gap: 10px; }
+.gh-code strong { font-family: "Pixelify Sans", "Courier New", monospace; font-size: 24px; letter-spacing: 2px; color: var(--owner-dark); }
+#gh-form { margin-top: 10px; }
 .acct-test-ok { color: var(--working-ink); font-weight: 700; }
 .acct-test-bad { color: var(--kill-dark); font-weight: 700; }
 .acct-models select { min-width: 0; }

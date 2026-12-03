@@ -134,13 +134,33 @@ class RepoManager:
 
     @property
     def enabled(self) -> bool:
-        return self.settings.repo_backend not in ("off", "", None)
+        return repos_enabled(self.settings)
+
+    def connected_mode(self) -> bool:
+        """True when the repos come from the owner's connected GitHub account (Connect →
+        GitHub), not from the AICORP_REPO_BACKEND environment configuration."""
+        return env_backend(self.settings) is None and repos_enabled(self.settings)
 
     # -- internals --
 
     def _backend(self) -> RepoBackend:
         if not self.enabled:
             raise RepoDisabled("the repo module is switched off (repo_backend=off)")
+        if self.connected_mode():
+            # Built per call from the live connection, so a disconnect takes effect at once.
+            from aicorp import github_account
+            from aicorp.repos.github import GitHubBackend
+
+            try:
+                conn = github_account.connection(self.settings.home)
+            except Exception as exc:  # noqa: BLE001
+                raise RepoDenied(f"the GitHub connection is not usable: {redact(str(exc))[:200]}") from None
+            if conn is None:
+                raise RepoDisabled("GitHub is not connected")
+            if self.backend is not None and not isinstance(self.backend, GitHubBackend):
+                return self.backend  # tests inject a fake backend
+            tok, owner, kind = conn
+            return GitHubBackend(self.settings, token=tok, owner=owner, owner_kind=kind)
         if self.backend is None:
             if self.settings.repo_backend == "local":
                 from aicorp.repos.local import LocalBackend
@@ -433,3 +453,24 @@ class RepoManager:
 def build_repo_manager(settings: Settings, store: Any) -> RepoManager:
     """The manager for settings (a backend only when repo_backend is not "off")."""
     return RepoManager(settings, store)
+
+
+def env_backend(settings: Any) -> str | None:
+    """The backend set by AICORP_REPO_BACKEND ("local" | "github"), or None when off."""
+    v = getattr(settings, "repo_backend", "off")
+    return None if v in ("off", "", None) else str(v)
+
+
+def repos_enabled(settings: Any) -> bool:
+    """Project repos are on: configured by environment, or GitHub connected in the UI."""
+    if env_backend(settings) is not None:
+        return True
+    home = getattr(settings, "home", None)
+    if home is None:
+        return False
+    from aicorp import github_account
+
+    try:
+        return github_account.ready(home) is not None
+    except Exception:  # noqa: BLE001
+        return False

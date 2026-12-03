@@ -21,6 +21,7 @@ const close = (a, b) => assert.ok(Math.abs(a - b) <= 1e-9, `${a} != ${b}`);
 const SNAPSHOT_KEYS = [
   "run_id", "goal", "template", "status", "failure_reason", "cap_usd", "spent_usd", "killed",
   "hiring_frozen", "proposal", "pending", "agents", "memos", "meetings", "artifacts", "verdict",
+  "backup",
   "last_seq", "event_count",
 ];
 const AGENT_KEYS = [
@@ -395,4 +396,13 @@ test("edge cases: missing keys, no seq, re-hire in place, reparent, rejected run
   assert.equal(s.status, "failed");
   s = reduce(s, ev("run.failed", { payload: {} }));
   assert.equal(s.failure_reason, null);
+});
+
+test("GitHub backup: pushed links the repo, a later failure keeps the link", () => {
+  const ev = (seq, type, payload) => ({ seq, type, run_id: "r", actor_id: "system", payload });
+  let s = foldAll([ev(1, "backup.pushed", { repo: "todo-01m8y4", url: "https://github.com/acme/todo-01m8y4", reason: "progress", sha: "abc" })]);
+  assert.deepEqual(s.backup, { ok: true, repo: "todo-01m8y4", url: "https://github.com/acme/todo-01m8y4", error: "" });
+  s = reduce(s, ev(2, "backup.failed", { repo: "todo-01m8y4", reason: "run end", error: "GitHub POST -> 403: boom" }));
+  assert.deepEqual(s.backup, { ok: false, repo: "todo-01m8y4", url: "https://github.com/acme/todo-01m8y4", error: "GitHub POST -> 403: boom" });
+  assert.equal(foldAll([]).backup, null);
 });

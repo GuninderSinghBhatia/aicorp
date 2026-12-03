@@ -34,6 +34,7 @@ export function initialState() {
     meetings: [],
     artifacts: {},
     verdict: null,
+    backup: null, // GitHub backup: {ok, repo, url, error} of the latest upload
     last_seq: 0,
     event_count: 0,
   };
@@ -119,6 +120,14 @@ export function reduce(state, event) {
     case "test.verdict":
       s.verdict = p;
       break;
+    case "backup.pushed":
+      s.backup = { ok: true, repo: str(p.repo), url: str(p.url), error: "" };
+      break;
+    case "backup.failed": {
+      const prev = state.backup || {};
+      s.backup = { ok: false, repo: str(p.repo) || prev.repo || "", url: prev.url || "", error: str(p.error) };
+      break;
+    }
 
     case "agent.hired": {
       const id = event.target_id;

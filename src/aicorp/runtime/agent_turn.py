@@ -127,3 +127,6 @@ def _commit(services: Services, run_id: str, agent: AgentSpec) -> None:
         services.workspaces.get(run_id).commit(f"{agent.name}: turn", author=agent.name)
     except Exception:  # noqa: BLE001 - a failed commit must not end the run
         _log.exception("workspace commit after %s's turn failed", agent.name)
+    backup = getattr(services, "backup", None)
+    if backup is not None:  # GitHub backup: throttled, in the background, never raises
+        backup.on_commit(run_id)
