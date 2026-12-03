@@ -52,6 +52,11 @@ export const api = {
   approve: (id, approved, note) => call("POST", `${run(id)}/approve`, { approved, note }),
   say: (id, body) => call("POST", `${run(id)}/say`, body),
   kill: (id, reason) => call("POST", `${run(id)}/kill`, { reason }),
+  // Continue a run the app or server stopped mid-way (RunSummary.interrupted).
+  resume: (id) => call("POST", `${run(id)}/resume`, {}),
+  // Desktop app only: open the run's project folder in Explorer.
+  openFolder: (id) => call("POST", `${run(id)}/open-folder`, {}),
+  health: () => call("GET", "/api/health"),
   voiceConfig: () => call("GET", "/api/voice/config"),
   // Connections: Claude plan, ChatGPT and the model for each seat.
   account: () => call("GET", "/api/account"),

@@ -133,7 +133,7 @@ textarea, input { caret-color: var(--owner); }
   background: var(--paper-2); color: var(--ink); border: 2px solid var(--ink);
 }
 .chip[data-status="running"], .chip[data-activity="working"] { background: var(--working-soft); color: var(--working-ink); border-color: var(--working-ink); }
-.chip[data-status="awaiting_approval"], .chip[data-activity="meeting"] { background: var(--owner-soft); color: var(--owner-dark); border-color: var(--owner-dark); }
+.chip[data-status="awaiting_approval"], .chip[data-status="interrupted"], .chip[data-activity="meeting"] { background: var(--owner-soft); color: var(--owner-dark); border-color: var(--owner-dark); }
 .chip[data-status="finished"] { background: var(--working); color: #ffffff; }
 .chip[data-status="failed"], .chip[data-status="halted"] { background: var(--kill); color: #ffffff; }
 .chip[data-activity="blocked"] { background: var(--blocked-soft); color: var(--blocked-ink); border-color: var(--blocked-ink); }
