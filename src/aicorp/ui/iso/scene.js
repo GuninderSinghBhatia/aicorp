@@ -4,9 +4,11 @@
 
 import { OWNER, teamSwatch } from "../sprites.js";
 import {
-  WALL_H, characterFrames, edgeSprite, furnitureSprite, iconSprite, tileSprite, wallSprite,
+  WALL_H, catFrames, characterFrames, edgeSprite, furnitureSprite, glowSprite, iconSprite, rugSprite,
+  tileSprite, wallSprite,
 } from "./art.js";
-import { bubblesOf, errandsBetween, placesOf } from "./behaviour.js";
+import { lightFor } from "./ambience.js";
+import { bubblesOf, errandsBetween, idleLifeIcon, placesOf } from "./behaviour.js";
 import { depthOf, facingOf, toCell, toScreen } from "./geom.js";
 import { buildMap, layoutKey } from "./map.js";
 import { findPath } from "./path.js";
@@ -18,8 +20,11 @@ const ERRAND_PAUSE_MS = 900;
 const ENDED = new Set(["finished", "failed", "halted"]);
 const PIXEL_FONT = '"Pixelify Sans", "Courier New", monospace';
 const DIR_STEP = { e: [1, 0], w: [-1, 0], s: [0, 1], n: [0, -1] };
-const BACKDROP = "#9cc27c"; // the lawn around the building
-const BACKDROP_DOT = "#8db56d";
+const CAT_CELLS_PER_S = 2.2;
+const CAT_REST_S = [5, 14]; // how long the cat sits between strolls
+const CAT_ROOMS = new Set(["ceo", "meeting", "break", "independent"]);
+const FOLLOW_EASE = 6; // camera catch-up rate when following someone (per second)
+const DEFAULT_DISPLAY = { names: true, bubbles: true, pet: true, idleLife: true };
 const SLAB_D = 10; // the floor slab's visible thickness under the front edges
 const SEAT_LIFT = 7; // a seated person sits this many px up, on the chair
 
@@ -103,6 +108,10 @@ export class OfficeScene {
     this.timer = 0;
     this.lastFrame = 0;
     this.failed = false;
+    this.light = lightFor("day");
+    this.display = { ...DEFAULT_DISPLAY };
+    this.cat = null; // the office cat: {x, y, dir, path, restUntil, pose, heartUntil}
+    this.camGoal = null; // where a follow is easing the camera to
     this._bind();
     this.resize();
   }
@@ -199,6 +208,22 @@ export class OfficeScene {
 
   follow(id) {
     this.following = id;
+    if (id) this.userCam = true;
+    this._wake();
+  }
+
+  /** Time-of-day light (iso/ambience.js lightFor). */
+  setLight(light) {
+    if (light && light !== this.light) {
+      this.light = light;
+      this._wake();
+    }
+  }
+
+  /** Display preferences: {names, bubbles, pet, idleLife} (see prefs.js). */
+  setDisplay(d) {
+    this.display = { ...this.display, ...d };
+    if (!this.display.pet) this.cat = null;
     this._wake();
   }
 
@@ -273,7 +298,14 @@ export class OfficeScene {
   }
 
   _step(dt) {
-    let moving = false;
+    let moving = this._stepCat(dt);
+    if (this.following && this.camGoal && this.cam) {
+      const k = Math.min(1, dt * FOLLOW_EASE);
+      const dx = this.camGoal.x - this.cam.x;
+      const dy = this.camGoal.y - this.cam.y;
+      this.cam = { x: this.cam.x + dx * k, y: this.cam.y + dy * k };
+      if (Math.abs(dx) + Math.abs(dy) > 0.5) moving = true;
+    }
     for (const actor of [...this.actors.values()]) {
       if (actor.waitUntil) {
         if (this.t < actor.waitUntil) {
@@ -308,6 +340,80 @@ export class OfficeScene {
       if (!actor.path.length) this._arrived(actor);
     }
     return moving;
+  }
+
+  // ---- the office cat: strolls between the rooms, naps, and likes being clicked
+
+  _catCells() {
+    const m = this.map;
+    if (this._catCellsKey === this.mapKey && this._catCellsList) return this._catCellsList;
+    const out = [];
+    for (const a of m.areas) {
+      if (!CAT_ROOMS.has(a.id)) continue;
+      for (let y = a.y; y < a.y + a.h && y < m.rows; y++) {
+        for (let x = a.x; x < a.x + a.w && x < m.cols; x++) if (!m.blocked[y][x]) out.push({ x, y });
+      }
+    }
+    this._catCellsKey = this.mapKey;
+    this._catCellsList = out;
+    return out;
+  }
+
+  _stepCat(dt) {
+    if (!this.display.pet || !this.view) return false;
+    const cells = this._catCells();
+    if (!cells.length) return false;
+    if (!this.cat) {
+      const home = cells[Math.floor(cells.length / 2)];
+      this.cat = { x: home.x, y: home.y, dir: "s", path: [], restUntil: this.t + 2, pose: "loaf", heartUntil: 0 };
+    }
+    const c = this.cat;
+    if (this.reduced) return false;
+    if (!c.path.length) {
+      if (this.t < c.restUntil) return false;
+      const to = cells[Math.floor(Math.random() * cells.length)];
+      const path = findPath(this.map.blocked, roundCell(c), to);
+      c.path = path ? path.slice(1, 1 + 14) : []; // short strolls
+      c.restUntil = this.t + CAT_REST_S[0] + Math.random() * (CAT_REST_S[1] - CAT_REST_S[0]);
+      c.pose = Math.random() < 0.5 ? "sit" : "loaf";
+      if (!c.path.length) return false;
+    }
+    let budget = CAT_CELLS_PER_S * dt;
+    while (budget > 0 && c.path.length) {
+      const next = c.path[0];
+      const dx = next.x - c.x;
+      const dy = next.y - c.y;
+      const dist = Math.abs(dx) + Math.abs(dy);
+      if (dist > 0) c.dir = facingOf(c, next);
+      if (dist <= budget) {
+        c.x = next.x;
+        c.y = next.y;
+        budget -= dist;
+        c.path.shift();
+      } else {
+        c.x += (dx / dist) * budget;
+        c.y += (dy / dist) * budget;
+        budget = 0;
+      }
+    }
+    return true;
+  }
+
+  _catSprite() {
+    const c = this.cat;
+    const f = catFrames();
+    if (c.path.length) return f.walk[c.dir][Math.floor(this.t * 6) % 2];
+    return f[c.pose][c.dir][0];
+  }
+
+  /** Pet the cat: it purrs (a heart) and stays put for a while. */
+  pet() {
+    if (!this.cat) return;
+    this.cat.heartUntil = this.t + 2.2;
+    this.cat.path = [];
+    this.cat.pose = "sit";
+    this.cat.restUntil = this.t + 6;
+    this._wake();
   }
 
   _arrived(actor) {
@@ -365,7 +471,8 @@ export class OfficeScene {
       const a = this.actors.get(this.following);
       if (a) {
         const p = feet(a.x, a.y);
-        this.cam = { x: p.sx, y: p.sy - 12 };
+        this.camGoal = { x: p.sx, y: p.sy - 12 };
+        if (this.reduced || !this.cam) this.cam = { ...this.camGoal };
       }
     }
     return { x: Math.round(this.cam.x - this.buf.width / 2), y: Math.round(this.cam.y - this.buf.height / 2) };
@@ -411,8 +518,12 @@ export class OfficeScene {
   /** Something still animates in place (typing, an alarm, a selection pulse). */
   _ambient() {
     const v = this.view;
+    if (this.cat && this.display.pet) return true; // the cat's naps end on their own
     if (!v || ENDED.has(v.status)) return !!this.selected;
     if (v.killed) return true;
+    if (this.display.idleLife) {
+      for (const a of this.actors.values()) if (a.place && a.place.where === "break") return true;
+    }
     for (const a of this.actors.values()) if (a.place && a.place.pose === "type") return true;
     return !!this.selected;
   }
@@ -423,10 +534,11 @@ export class OfficeScene {
     const b = this.bctx;
     const o = this._origin();
     b.imageSmoothingEnabled = false;
-    b.fillStyle = BACKDROP;
+    const L = this.light;
+    b.fillStyle = L.lawn;
     b.fillRect(0, 0, this.buf.width, this.buf.height);
     // a sparse lawn texture, fixed to the world so it pans with the building
-    b.fillStyle = BACKDROP_DOT;
+    b.fillStyle = L.lawnDot;
     for (let y = -((o.y % 12) + 12) % 12; y < this.buf.height; y += 12) {
       const row = Math.floor((y + o.y) / 12);
       for (let x = -((o.x % 16) + 16) % 16 + (row & 1) * 8; x < this.buf.width; x += 16) b.fillRect(x, y, 2, 1);
@@ -444,6 +556,21 @@ export class OfficeScene {
         if (y === m.rows - 1) put(edgeSprite("y"), p.sx, p.sy);
         put(tileSprite(m.floor[y][x], (x + y) & 1), p.sx, p.sy);
       }
+    }
+    // rugs lie on the floor; lamp light pools on it after dark
+    for (const r of m.rugs || []) {
+      const p = toScreen({ x: r.x + (r.w - 1) / 2, y: r.y + (r.h - 1) / 2 });
+      put(rugSprite(r.w, r.h, r.color, r.round), p.sx, p.sy);
+    }
+    if (L.lamps) {
+      b.save();
+      b.globalAlpha = 0.45;
+      for (const f of m.furniture) {
+        if (f.kind !== "lamp") continue;
+        const p = toScreen({ x: f.x, y: f.y });
+        put(glowSprite(1.8), p.sx, p.sy);
+      }
+      b.restore();
     }
     // team colour: a rug-coloured border along each team area's front edges
     for (const area of m.areas) {
@@ -484,7 +611,7 @@ export class OfficeScene {
     for (const w of m.walls) {
       const cell = w.side === "back" ? { x: w.x, y: 0 } : { x: 0, y: w.y };
       const p = toScreen(cell);
-      put(wallSprite(w.side, w.kind), p.sx, p.sy);
+      put(wallSprite(w.side, w.kind, L), p.sx, p.sy);
     }
 
     // furniture and people, back to front
@@ -521,18 +648,39 @@ export class OfficeScene {
         put(this._actorSprite(a), p.sx, p.sy - (seated ? SEAT_LIFT : 0));
       } });
     }
+    if (this.cat && this.display.pet) {
+      const c = this.cat;
+      items.push({ d: depthOf(c.x, c.y, 0.8), draw: () => {
+        const p = feet(c.x, c.y);
+        put(this._catSprite(), p.sx, p.sy);
+      } });
+    }
     items.sort((p, q) => p.d - q.d);
     for (const it of items) it.draw();
 
+    // evening and night: a colour wash over the building (icons and text stay bright)
+    if (L.wash) {
+      b.fillStyle = L.wash;
+      b.fillRect(0, 0, this.buf.width, this.buf.height);
+    }
+
     // icons over heads (pixel layer)
     for (const a of this.actors.values()) {
-      const icon = a.note || (a.path.length ? null : a.place && a.place.icon);
+      let icon = a.note || (a.path.length ? null : a.place && a.place.icon);
+      if (icon === "idle" && !a.note && a.place.where === "break" && this.display.idleLife && !this.reduced) {
+        icon = idleLifeIcon(a.id, this.t);
+      }
       if (!icon) continue;
       const seated = this._seated(a);
       const [dx, dy] = seated ? DIR_STEP[a.dir] || [0, 0] : [0, 0];
       const p = feet(a.x + dx * 0.3, a.y + dy * 0.3);
       const bob = icon === "alarm" || icon === "blocked" ? Math.floor(this.t * 3) % 2 : 0;
       put(iconSprite(icon), p.sx, p.sy - (seated ? 29 + SEAT_LIFT - 7 : 25) - bob);
+    }
+
+    if (this.cat && this.display.pet && this.t < this.cat.heartUntil) {
+      const p = feet(this.cat.x, this.cat.y);
+      put(iconSprite("heart"), p.sx, p.sy - 12 - (Math.floor(this.t * 3) % 2));
     }
 
     // the kill switch: a pulsing red wash
@@ -559,6 +707,9 @@ export class OfficeScene {
     }
     if (f.kind === "rack") return { ...size, on: f.id === "rack0" ? Math.min(4, this.sandboxes) : Math.max(0, Math.min(4, this.sandboxes - 4)) };
     if (f.kind === "memo_board") return { ...size, count: Math.min(5, this.view ? this.view.memos.length : 0) };
+    if (f.kind === "lamp") return { ...size, lit: !!this.light.lamps };
+    if (f.kind === "arcade") return { ...size, lit: true };
+    if (f.kind === "beanbag") return { ...size, color: f.color };
     return size;
   }
 
@@ -614,15 +765,16 @@ export class OfficeScene {
     const [ox, oy] = toDev(op.sx, op.sy + 7);
     label(c, "You", ox, oy, "#ffffff", "#2a4fae", size);
     for (const a of people) {
+      const selected = a.id === this.selected;
+      if (!this.display.names && !selected) continue;
       const p = feet(a.x, a.y);
       const [dx, dy] = toDev(p.sx, p.sy + 7);
-      const selected = a.id === this.selected;
       label(c, a.name, dx, dy, selected ? "#1d1b2f" : "#fbf6ea", selected ? "#ffd84a" : "rgba(58,42,42,.8)", size);
     }
     // bubbles last, so no name tag covers them. Nearest people keep their spot; a bubble
     // that would overlap one already placed moves up above it, on a longer tail.
     const placed = [];
-    for (const a of [...people].reverse()) {
+    for (const a of this.display.bubbles ? [...people].reverse() : []) {
       const text = !a.path.length && this.bubbles[a.id];
       if (!text) continue;
       const p = feet(a.x, a.y);
@@ -665,7 +817,15 @@ export class OfficeScene {
       }
       const hit = this._hit(e);
       this.canvas.style.cursor = hit ? "pointer" : "grab";
-      this.canvas.title = hit && hit.agent ? this._describe(hit.agent) : hit ? hit.label : "";
+      if (this.opts.onHover) {
+        this.canvas.title = "";
+        this.opts.onHover(hit, { x: e.clientX, y: e.clientY });
+      } else {
+        this.canvas.title = hit && hit.agent ? this._describe(hit.agent) : hit ? hit.label : "";
+      }
+    };
+    this._onLeave = () => {
+      if (this.opts.onHover) this.opts.onHover(null, null);
     };
     this._onUp = (e) => {
       const drag = this.drag;
@@ -673,7 +833,8 @@ export class OfficeScene {
       if (drag && drag.moved) return;
       const hit = this._hit(e);
       if (!hit) return;
-      if (hit.agent && this.opts.onSelectAgent) this.opts.onSelectAgent(hit.agent.id);
+      if (hit.cat) this.pet();
+      else if (hit.agent && this.opts.onSelectAgent) this.opts.onSelectAgent(hit.agent.id);
       else if (hit.hotspot && this.opts.onHotspot) this.opts.onHotspot(hit.hotspot);
     };
     this._onDbl = (e) => {
@@ -690,6 +851,7 @@ export class OfficeScene {
     this._onResize = () => this.resize();
     this.canvas.addEventListener("pointerdown", this._onDown);
     this.canvas.addEventListener("pointermove", this._onMove);
+    this.canvas.addEventListener("pointerleave", this._onLeave);
     this.canvas.addEventListener("pointerup", this._onUp);
     this.canvas.addEventListener("dblclick", this._onDbl);
     this.canvas.addEventListener("wheel", this._onWheel, { passive: false });
@@ -705,6 +867,7 @@ export class OfficeScene {
   _unbind() {
     this.canvas.removeEventListener("pointerdown", this._onDown);
     this.canvas.removeEventListener("pointermove", this._onMove);
+    this.canvas.removeEventListener("pointerleave", this._onLeave);
     this.canvas.removeEventListener("pointerup", this._onUp);
     this.canvas.removeEventListener("dblclick", this._onDbl);
     this.canvas.removeEventListener("wheel", this._onWheel);
@@ -735,6 +898,13 @@ export class OfficeScene {
       const x0 = p.sx - sp.ox;
       const y0 = p.sy - lift - sp.oy;
       if (wx >= x0 && wx < x0 + sp.w && wy >= y0 && wy < y0 + sp.h) return { agent: a };
+    }
+    if (this.cat && this.display.pet) {
+      const sp = this._catSprite();
+      const p = feet(this.cat.x, this.cat.y);
+      const x0 = p.sx - sp.ox - 2;
+      const y0 = p.sy - sp.oy - 2;
+      if (wx >= x0 && wx < x0 + sp.w + 4 && wy >= y0 && wy < y0 + sp.h + 4) return { cat: true, label: "The office cat: click to pet" };
     }
     // tall things (boards, desks) are hit where they are drawn, not by the floor cell
     const depth = (f) => {

@@ -28,7 +28,6 @@ from aicorp.models.org import AgentSpec
 from aicorp.runtime.company import Company
 from aicorp.runtime.fake_llm import ScriptItem, tool_call
 from aicorp.services import build_services
-from aicorp.workspace.sandbox import docker_available
 
 SECRET = "sk-test-SECRET123"
 SECRET_CORE = "SECRET123"  # also catches partial / reformatted leaks
@@ -109,17 +108,11 @@ def _scan(home: Path) -> list[str]:
     return hits
 
 
-@pytest.mark.parametrize("sandbox", [
-    "subprocess",
-    pytest.param("docker", marks=pytest.mark.skipif(not docker_available(),
-                                                    reason="Docker daemon not available")),
-])
-def test_prompt_injection_run_leaks_nothing(settings: Settings, sandbox: str,
+def test_prompt_injection_run_leaks_nothing(settings: Settings,
                                             monkeypatch: pytest.MonkeyPatch,
                                             caplog: pytest.LogCaptureFixture) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
     monkeypatch.delenv("AICORP_APPROVED_RISKS", raising=False)
-    settings.sandbox = sandbox
     handlers = configure_logging(settings)
     caplog.set_level(logging.DEBUG)
     try:

@@ -16,9 +16,12 @@ export const WALL_H = 44;
 export const FURNITURE_KINDS = [
   "desk", "ceo_desk", "chair", "meeting_table", "sofa", "coffee_table", "coffee", "vending",
   "cooler", "plant", "rack", "kanban", "memo_board", "shelf", "aquarium",
+  "lamp", "fridge", "arcade", "beanbag", "printer", "filing", "bin",
 ];
-export const WALL_KINDS = ["plain", "window", "door", "clock", "picture"];
-export const ICON_KINDS = ["working", "blocked", "meeting", "idle", "memo", "pass", "fail", "alarm"];
+export const WALL_KINDS = ["plain", "window", "door", "clock", "picture", "screen", "tv"];
+export const ICON_KINDS = [
+  "working", "blocked", "meeting", "idle", "memo", "pass", "fail", "alarm", "coffee", "chat", "zzz", "heart",
+];
 
 const INK = "#3a2a2a";
 const HW = 16; // half a tile's width
@@ -273,9 +276,13 @@ const GLASS_HI = "#d7f0fa";
 
 /** One cell of wall, standing on a back edge, anchored at the floor cell's centre.
  *  side "back": on the cell's -y edge (wall faces +y); "left": on its -x edge (faces +x).
- *  kind: plain | window | door | clock | picture. */
-export function wallSprite(side, kind = "plain") {
-  return cached(`wall:${side}:${kind}`, () => {
+ *  kind: plain | window | door | clock | picture | screen | tv. light (iso/ambience.js
+ *  lightFor) tints the window panes and switches the TV on after dark. */
+export function wallSprite(side, kind = "plain", light = null) {
+  const glass = (light && light.glass) || GLASS;
+  const glassHi = (light && light.glassHi) || GLASS_HI;
+  const on = !!(light && light.lamps);
+  return cached(`wall:${side}:${kind}:${glass}:${on}`, () => {
     const s = new Sketch();
     const t = 4; // wall thickness in px of rise along the cap
     // q(a, z): a point along the edge (a from -0.5 to 0.5) at height z
@@ -289,8 +296,8 @@ export function wallSprite(side, kind = "plain") {
     s.poly([q(-0.5, WALL_H), q(0.5, WALL_H), back(0.5), back(-0.5)], "#6e4a3a");
     if (kind === "window") {
       face(-0.36, 0.36, 14, 38, TRIM);
-      face(-0.3, 0.3, 16, 36, GLASS);
-      face(-0.3, 0.0, 26, 36, GLASS_HI);
+      face(-0.3, 0.3, 16, 36, glass);
+      face(-0.3, 0.0, 26, 36, glassHi);
       face(-0.02, 0.02, 16, 36, TRIM);
       face(-0.36, 0.36, 13, 15, shade(TRIM, 1.2)); // sill
     } else if (kind === "door") {
@@ -308,6 +315,20 @@ export function wallSprite(side, kind = "plain") {
       face(-0.21, 0.21, 20, 32, "#9cc7a4");
       face(-0.21, 0.21, 20, 25, "#6f9e6a");
       face(0.05, 0.13, 27, 31, "#f2c94c");
+    } else if (kind === "screen") {
+      // a presentation screen: a pale sheet on a dark frame, a bar chart on it
+      face(-0.46, 0.46, 12, 38, "#3e404c");
+      face(-0.42, 0.42, 14, 36, "#fbfbf7");
+      face(-0.3, -0.18, 17, 23, "#7fb6e8");
+      face(-0.12, 0.0, 17, 28, "#7be3a0");
+      face(0.06, 0.18, 17, 32, "#f2c94c");
+      face(0.24, 0.36, 17, 25, "#ff9a8a");
+    } else if (kind === "tv") {
+      face(-0.4, 0.4, 16, 34, "#23242e");
+      face(-0.35, 0.35, 18, 32, on ? "#8fd0ff" : "#3a4a66");
+      face(-0.35, 0.35, 18, 22, on ? "#6fbf6a" : "#33473f"); // a field: a match is on
+      face(-0.05, 0.02, 24, 26, "#ffffff");
+      face(-0.06, 0.06, 13, 16, "#23242e"); // bracket
     }
     return s.sprite({ outline: null });
   });
@@ -487,6 +508,64 @@ function furniture(kind, opts) {
       s.faceV(0.275, 0.24, 0.27, 11, 19, "#3f8f43"); // weed
       break;
     }
+    case "lamp": {
+      // a floor lamp: round base, thin pole, drum shade (glows when opts.lit)
+      s.box({ a: 0.34, b: 0.34, h: 2 }, tone("#5a4a3e"));
+      s.box({ a: 0.06, b: 0.06, z: 2, h: 26 }, tone("#8a7a6a"));
+      const shadeC = opts.lit ? "#ffe9a8" : "#f1dfb8";
+      s.box({ a: 0.42, b: 0.42, z: 26, h: 10 }, { top: opts.lit ? "#fff6d0" : "#e8d5ad", left: shadeC, right: shade(shadeC, 0.86) });
+      break;
+    }
+    case "fridge": {
+      s.box({ a: 0.78, b: 0.7, h: 36 }, tone("#e9eef2", "#f7fafc"));
+      s.faceV(0.35, -0.38, 0.38, 24, 25, "#b8c2cc"); // freezer split
+      s.faceV(0.35, 0.22, 0.27, 27, 33, "#9aa6b2"); // handles
+      s.faceV(0.35, 0.22, 0.27, 12, 21, "#9aa6b2");
+      s.faceV(0.35, -0.25, -0.1, 16, 20, "#f2c94c"); // a note under a magnet
+      s.faceV(0.35, -0.05, 0.05, 28, 31, "#ff9a8a");
+      break;
+    }
+    case "arcade": {
+      const body = "#4a3aa0";
+      s.box({ a: 0.8, b: 0.72, h: 36 }, tone(body));
+      s.faceV(0.36, -0.3, 0.3, 22, 32, "#1d1b26");
+      s.faceV(0.36, -0.25, 0.25, 23, 31, opts.lit ? "#7be3a0" : "#3f8f63");
+      s.faceV(0.36, -0.15, -0.05, 26, 28, "#ffd84a"); // something on screen
+      s.faceV(0.36, 0.06, 0.12, 25, 27, "#ff7a7a");
+      s.box({ v: 0.32, a: 0.72, b: 0.2, z: 16, h: 3 }, tone("#2b2e3a")); // control deck
+      s.box({ u: -0.15, v: 0.33, a: 0.06, b: 0.06, z: 19, h: 3 }, tone("#e0453f")); // stick
+      s.box({ u: 0.12, v: 0.33, a: 0.07, b: 0.07, z: 19, h: 1 }, tone("#f2c94c"));
+      s.box({ u: 0.24, v: 0.33, a: 0.07, b: 0.07, z: 19, h: 1 }, tone("#7fb6e8"));
+      s.faceV(0.36, -0.3, 0.3, 33, 36, "#f2c94c"); // marquee
+      break;
+    }
+    case "beanbag": {
+      const c = opts.color || "#5f9a52";
+      s.ellipse(0, -3, 10, 6, shade(c, 0.8)).ellipse(0, -5, 9, 5, c).ellipse(-2, -8, 6, 4, shade(c, 1.12));
+      break;
+    }
+    case "printer": {
+      s.box({ a: 0.8, b: 0.6, h: 10 }, tone("#c9ccd4"));
+      s.box({ a: 0.7, b: 0.55, z: 10, h: 8 }, tone("#e7e9ee", "#f4f5f8"));
+      s.box({ u: -0.05, v: 0.05, a: 0.4, b: 0.35, z: 18, h: 1 }, tone("#fbf6ea")); // paper
+      s.faceV(0.3, 0.18, 0.3, 13, 15, "#5be38d"); // ready light
+      s.faceV(0.3, -0.3, 0.1, 5, 7, "#8d919c"); // tray
+      break;
+    }
+    case "filing": {
+      s.box({ a: 0.55, b: 0.6, h: 24 }, tone("#8d97a8", "#a5afbf"));
+      for (const z0 of [3, 11, 19]) {
+        s.faceV(0.3, -0.22, 0.22, z0, z0 + 6, "#9ea8b8");
+        s.faceV(0.3, -0.07, 0.07, z0 + 4, z0 + 5, "#5a6170");
+      }
+      break;
+    }
+    case "bin": {
+      s.box({ a: 0.3, b: 0.3, h: 7 }, tone("#6d7484"));
+      s.flat(0, 0, 0.22, 0.22, 7, "#3c4150");
+      s.box({ u: 0.02, v: -0.03, a: 0.1, b: 0.1, z: 6, h: 2 }, tone("#fbf6ea")); // crumpled paper
+      break;
+    }
     default:
       throw new Error(`unknown furniture kind ${kind}`);
   }
@@ -494,9 +573,39 @@ function furniture(kind, opts) {
 }
 
 /** A piece of furniture anchored at its footprint's centre on the ground. opts: w, h (the
- *  footprint in cells), desk/ceo_desk {screen}, rack {on}, boards {count}. */
+ *  footprint in cells), desk/ceo_desk {screen}, rack {on}, boards {count}, lamp/arcade
+ *  {lit}, beanbag {color}. */
 export function furnitureSprite(kind, opts = {}) {
   return cached(`furn:${kind}:${JSON.stringify(opts)}`, () => furniture(kind, opts));
+}
+
+/** A rug lying flat on the floor, footprint w x h cells, anchored at its centre. Rugs do
+ *  not block; they are drawn with the floor, under everything standing on them. */
+export function rugSprite(w, h, color, round = false) {
+  return cached(`rug:${w}:${h}:${color}:${round}`, () => {
+    const s = new Sketch();
+    const edge = shade(color, 0.8);
+    if (round) {
+      const rx = ((w + h) / 2) * HW * 0.82;
+      const ry = rx / 2;
+      s.ellipse(0, 0, rx, ry, edge).ellipse(0, 0, rx - 2, ry - 1, color).ellipse(0, 0, rx * 0.55, ry * 0.55, shade(color, 1.1));
+    } else {
+      s.flat(0, 0, w - 0.15, h - 0.15, 0, edge);
+      s.flat(0, 0, w - 0.35, h - 0.35, 0, color);
+      s.flat(0, 0, w - 0.75, h - 0.75, 0, shade(color, 1.08));
+    }
+    return s.sprite({ outline: null });
+  });
+}
+
+/** A soft pool of lamp light on the floor (drawn with the floor, at dusk and night). */
+export function glowSprite(radiusCells = 1.6) {
+  return cached(`glow:${radiusCells}`, () => {
+    const s = new Sketch();
+    const rx = radiusCells * HW;
+    s.ellipse(0, 0, rx, rx / 2, "#f7d98a").ellipse(0, 0, rx * 0.6, rx * 0.3, "#fbe7ad");
+    return s.sprite({ outline: null });
+  });
 }
 
 // ------------------------------------------------------------------ characters
@@ -618,6 +727,10 @@ const ICONS = {
   pass: { rows: [".......k", "......kg", "k....kg.", "gk..kg..", ".gkkg...", "..gg...."], map: { g: "#2f9a5a", k: "#2f9a5a" } },
   fail: { rows: ["rr...rr", ".rr.rr.", "..rrr..", ".rr.rr.", "rr...rr"], map: { r: "#d7303a" } },
   alarm: { rows: ["..rrr..", ".rRRRr.", ".rRRRr.", "rrrrrrr", "kkkkkkk"], map: { r: "#d7303a", R: "#ff7a7a" } },
+  coffee: { rows: [".s.s...", "..s.s..", "kkkkk..", "kwwwkkk", "kwwwk.k", "kwwwkkk", ".kkk..."], map: { w: "#f6f1e4", s: "#c8cbd6" } },
+  chat: { rows: [".kkkkkk.", "kwwwwwwk", "kwkwkwwk", "kwwwwwwk", ".kkwkkk.", "..kk...."], map: { w: "#ffffff" } },
+  zzz: { rows: ["....bbb", ".....b.", "....bbb", "bbb....", ".b.....", "bbb...."], map: { b: "#6a7bd4" } },
+  heart: { rows: [".rr.rr.", "rRrrrrr", "rrrrrrr", ".rrrrr.", "..rrr..", "...r..."], map: { r: "#e0453f", R: "#ff9a8a" } },
 };
 
 export function iconSprite(kind) {
@@ -626,5 +739,39 @@ export function iconSprite(kind) {
     if (!ic) throw new Error(`unknown icon ${kind}`);
     const sp = compile(ic.rows, { k: "#1d1b2f", ...ic.map }, false);
     return { ...sp, ox: Math.floor(sp.w / 2), oy: sp.h - 1 };
+  });
+}
+
+// ------------------------------------------------------------------ the office cat
+
+// Keys: k ink, o fur, O fur shade, w white, e eye, p nose. 12 x 9, feet on the last row.
+// "s" is the front three-quarter view facing left, "w" the back view; e and n mirror them.
+const CAT = {
+  s: {
+    sit: ["............", ".k.k........", "kokok.......", "kowok.......", "koeok...kk..", ".kpk.kkkook.", ".kwwkooook..", ".kwwkOoOok..", "..kk.kk.kk.."],
+    walkA: ["............", "............", ".k.k........", "kokok.......", "koeokkkkkkk.", ".kpkoooooook", "..kwoOoOook.", "..kk.k..kk..", ".kk...k..kk."],
+    walkB: ["............", "............", ".k.k........", "kokok.......", "koeokkkkkkk.", ".kpkoooooook", "..kwoOoOook.", "...kk.kk.k..", "...kk.kk.kk."],
+    loaf: ["............", "............", "............", ".k.k........", "kokokkkkkk..", "kowkoooooook", "kkkkoOoOooko", ".kOOOOOOOkk.", "..kkkkkkkk.."],
+  },
+  w: {
+    sit: ["............", "........k.k.", ".......kokok", ".......koook", ".kk....kook.", ".kookkkkook.", "..koooookk..", "..kOoOoOk...", "..kk.kk.kk.."],
+    walkA: ["............", "............", "........k.k.", ".......kokok", ".kkkkkkkoook", "kooooooooook", ".kooOoOoook.", "..kk..k.kk..", ".kk..k..kk.."],
+    walkB: ["............", "............", "........k.k.", ".......kokok", ".kkkkkkkoook", "kooooooooook", ".kooOoOoook.", "..k.kk.kk...", ".kk.kk.kk..."],
+    loaf: ["............", "............", "............", "........k.k.", "..kkkkkkokok", "kooooooooook", "okooOoOoook.", ".kkOOOOOOOk.", "..kkkkkkkk.."],
+  },
+};
+
+/** The cat's frames: {sit, walk, loaf} x {n, s, e, w}; walk has 2 frames, the rest 1. */
+export function catFrames(fur = "#e8973f") {
+  return cached(`cat:${fur}`, () => {
+    const map = { k: INK, o: fur, O: shade(fur, 0.78), w: "#fbf6ea", e: "#2a1d1d", p: "#f08a8a" };
+    const out = { sit: {}, walk: {}, loaf: {} };
+    for (const [dir, view, mirror] of [["s", "s", false], ["e", "s", true], ["w", "w", false], ["n", "w", true]]) {
+      const rows = CAT[view];
+      out.sit[dir] = [compile(rows.sit, map, mirror)];
+      out.walk[dir] = [compile(rows.walkA, map, mirror), compile(rows.walkB, map, mirror)];
+      out.loaf[dir] = [compile(rows.loaf, map, mirror)];
+    }
+    return out;
   });
 }

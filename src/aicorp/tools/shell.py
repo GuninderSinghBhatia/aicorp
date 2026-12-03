@@ -3,8 +3,7 @@
 NOT A SECURITY BOUNDARY. V1 runs commands with subprocess in the run's workspace with a
 timeout, an output cap and an allowlisted environment (no API keys, no AICORP_* settings),
 and nothing else: commands can read and write anywhere the aicorp process can, and can
-reach the network. The sandbox (Docker container per run, no network, CPU/memory limits)
-arrives in V3; hardening in V5. Output is redacted (aicorp.redact) before it is returned.
+reach the network (the owner chose no container isolation; workspace/sandbox.py). Output is redacted (aicorp.redact) before it is returned.
 """
 
 from __future__ import annotations

@@ -223,28 +223,6 @@ def test_merge_is_pinned_to_the_approved_head(co: Company) -> None:
     assert "evil.py" not in b.list_files(repo, "main")
 
 
-def test_github_backend_is_refused_when_agent_code_runs_on_the_host(
-        co: Company, rsettings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    from aicorp.workspace import sandbox as sb
-
-    co.services.repos.settings = rsettings.model_copy(
-        update={"repo_backend": "github", "sandbox": "subprocess"})
-    r = co.call("ceo", "repo_create", {"project_name": "p"})
-    assert not r.ok and "use Docker" in r.output
-    assert co.events(EventType.REPO_DENIED)[-1].payload["tool"] == "repo_create"
-    monkeypatch.setattr(sb, "docker_available", lambda *a, **k: False)
-    co.services.repos.settings = rsettings.model_copy(
-        update={"repo_backend": "github", "sandbox": "auto"})
-    assert not co.call("ceo", "repo_create", {"project_name": "p"}).ok
-    monkeypatch.setattr(sb, "docker_available", lambda *a, **k: True)
-    r = co.call("ceo", "repo_create", {"project_name": "p"})
-    assert "use Docker" not in r.output  # allowed to proceed (then fails: no real GitHub)
-    # the local backend is never affected
-    co.services.repos.settings = rsettings
-    co.services.repos.backend = None
-    assert co.call("ceo", "repo_create", {"project_name": "p"}).ok
-
-
 def test_secret_content_is_never_pushed(co: Company) -> None:
     co.call("ceo", "repo_create", {"project_name": "p"})
     co.call("builder", "repo_branch", {"branch": "feature/s"})

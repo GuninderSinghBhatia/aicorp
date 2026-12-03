@@ -142,3 +142,15 @@ export function bubblesOf(v) {
   }
   return out;
 }
+
+const IDLE_LIFE = ["coffee", "chat", "idle", "coffee", "zzz", "chat"];
+const IDLE_SLOT_S = 7;
+
+/** What an idle person in the break room is up to at scene time t (seconds): sipping
+ *  coffee, chatting, dozing. Each person keeps a beat for a few seconds, offset by their
+ *  id so the room never changes all at once. Pure. */
+export function idleLifeIcon(id, t) {
+  const h = hashStr(id);
+  const slot = Math.floor((t + (h % IDLE_SLOT_S)) / IDLE_SLOT_S);
+  return IDLE_LIFE[(slot + h) % IDLE_LIFE.length];
+}

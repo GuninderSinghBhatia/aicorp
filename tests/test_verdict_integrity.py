@@ -334,21 +334,6 @@ def test_hidden_isolated_false_in_subprocess_mode(settings: Settings) -> None:
     Verdict.model_validate(payload)  # the extra key does not break readers
 
 
-def test_hidden_isolated_true_with_docker_sandbox(settings: Settings) -> None:
-    co = _co(settings, files={"app.py": BUGGY, "tests/test_app.py": TEAM_TEST})
-    hidden, visible = _split(co)
-    co.services.llm.add("tester@prepare", _write_tests(  # type: ignore[attr-defined]
-        {hidden: SECRET_ACC, visible: GOOD_ACC}))
-    co.services.sandboxes = _Mgr(DockerSpy())  # type: ignore[assignment]
-    prepare_tests(co.services, co.run.id)
-    assert co.events(EventType.TEST_PREPARED)[-1].payload["hidden_isolated"] is True
-    run_tester(co.services, co.run.id)
-    payload = _last_verdict_payload(co)
-    assert payload["hidden_isolated"] is True
-    # DockerSpy returns no JUnit summary, so nothing passed on its word alone.
-    assert payload["passed"] is False
-
-
 # ---- 2. eval hidden suites go through the run's sandbox --------------------------------------
 
 

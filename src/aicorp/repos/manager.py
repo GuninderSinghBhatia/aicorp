@@ -188,14 +188,6 @@ class RepoManager:
         exc.emitted = True  # type: ignore[attr-defined]
         raise exc
 
-    def _agent_code_on_host(self) -> bool:
-        kind = self.settings.sandbox
-        if kind == "auto":
-            from aicorp.workspace import sandbox as _sb
-
-            return not _sb.docker_available()
-        return kind != "docker"
-
     def _revoked(self, run_id: str) -> bool:
         return bool(self._events(run_id, EventType.REPO_TOKEN_REVOKED))
 
@@ -213,10 +205,6 @@ class RepoManager:
             killed = True
         if killed:  # a kill from another process counts before end_run has run
             self._deny(run_id, agent, tool, "the run was killed; the repo token is unusable")
-        if self.settings.repo_backend == "github" and self._agent_code_on_host():
-            self._deny(run_id, agent, tool,
-                       "agent code on the host could read the GitHub token; use Docker "
-                       "(sandbox=docker) with the github backend")
         if getattr(agent, "role", None) not in roles:
             self._deny(run_id, agent, tool,
                        f"the {getattr(agent, 'role', '?')} role may not use {tool} "

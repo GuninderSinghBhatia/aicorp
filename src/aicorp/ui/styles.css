@@ -829,3 +829,287 @@ body.replaying .toast { bottom: 96px; }
 .mstat span { font-size: 12px; color: var(--ink-soft); }
 .mstat strong { font-size: 15px; }
 .alerts { margin: 0; padding-left: 18px; font-size: 13px; }
+
+/* ================================================================ full-screen office (HUD)
+   The living office fills the window; the controls float on it as pixel cards. No top bar.
+   Everything keeps its id, so app.js drives it exactly as before. */
+html, body { height: 100%; }
+body { overflow: hidden; min-height: 0; }
+body.replaying { padding-bottom: 0; }
+
+/* the floor: the canvas covers the whole window, under every card */
+.office { display: block; padding: 0; gap: 0; }
+.office[data-drawer="open"] { margin-right: 0; }
+.stage-wrap { position: static; }
+.stage { border: 0; box-shadow: none; background: transparent; }
+.iso { position: fixed; inset: 0; z-index: 0; width: 100vw; height: 100dvh !important; min-height: 0; }
+.iso:active { cursor: grabbing; }
+/* fallback flat floor (only if the canvas fails): a scrolling card in the same space */
+.stage[data-view="flat"] {
+  position: fixed; z-index: 1; top: 76px; left: 104px; right: 16px; bottom: 96px;
+  overflow: auto; border: var(--line); box-shadow: var(--shadow); background: var(--ink);
+}
+
+/* the old top bar becomes two floating clusters: who/what on the left, money + kill on the right */
+.toolbar {
+  position: fixed; z-index: 45; top: 12px; left: 12px; right: 12px;
+  display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px;
+  padding: 0; background: none; border: 0; box-shadow: none; pointer-events: none;
+}
+.toolbar > * { pointer-events: auto; }
+.brand { background: var(--paper); border: var(--line); box-shadow: var(--shadow); padding: 5px 12px 5px 8px; min-height: 50px; }
+.tb-run {
+  flex: 0 1 auto; max-width: min(560px, 40vw); min-height: 50px;
+  background: var(--paper); border: var(--line); box-shadow: var(--shadow); padding: 6px 12px;
+}
+.tb-tools {
+  margin-left: auto; min-height: 50px; flex-wrap: wrap; justify-content: flex-end;
+  background: rgba(29, 27, 47, 0.82); border: var(--line); box-shadow: var(--shadow); padding: 6px 8px;
+}
+.tb-tools:not(:has(> :not([hidden]))) { display: none; } /* nothing to show (the lobby) */
+.toolbar:has(.tb-tools[hidden]) .kill, .toolbar:has(.tb-tools:not(:has(> :not([hidden])))) .kill { margin-left: auto; }
+.kill-confirm { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100vw - 24px)); margin: 0; }
+
+/* the side menu: a floating dock down the left edge */
+.rail {
+  position: fixed; z-index: 20; top: 76px; left: 12px; width: 80px;
+  max-height: calc(100dvh - 76px - 96px);
+}
+body.replaying .rail { max-height: calc(100dvh - 76px - 180px); }
+
+/* news over the floor: banner at the top centre */
+.banner {
+  position: fixed; z-index: 25; top: 76px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(640px, calc(100vw - 220px)); margin: 0;
+}
+
+/* the prompt bar floats at the bottom centre; it slides left when a panel is open */
+.prompt-bar {
+  position: fixed; z-index: 25; bottom: 16px; left: 50%; transform: translateX(-50%);
+  width: min(860px, calc(100vw - 220px)); margin: 0;
+}
+body.replaying .prompt-bar { bottom: 100px; }
+@media (min-width: 1100px) {
+  .office[data-drawer="open"] .prompt-bar { left: calc(50% - 216px); width: min(860px, calc(100vw - 560px)); }
+  .office[data-drawer="open"] .banner { left: calc(50% - 216px); }
+}
+
+/* zoom buttons: bottom right, out of the prompt bar's way */
+.iso-ctl { position: fixed; z-index: 25; right: 16px; bottom: 16px; }
+body.replaying .iso-ctl { bottom: 100px; }
+.office[data-drawer="open"] .iso-ctl { right: 444px; }
+
+/* panels: a floating card on the right, the floor still visible around it */
+.drawer {
+  top: 76px; right: 12px; bottom: 16px; width: min(420px, calc(100vw - 24px));
+  border: var(--line); box-shadow: var(--shadow);
+}
+body.replaying .drawer { bottom: 100px; }
+
+@media (max-width: 900px) {
+  .rail { width: 60px; }
+  .stage[data-view="flat"] { left: 84px; }
+  .prompt-bar { width: calc(100vw - 100px); left: calc(50% + 36px); }
+  .tb-run { max-width: 46vw; }
+}
+@media (max-width: 640px) {
+  .toolbar { flex-wrap: wrap; top: 8px; left: 8px; right: 8px; }
+  .brand-name { display: none; }
+  .tb-run { order: 3; flex-basis: 100%; max-width: none; min-height: 0; }
+  .tb-tools { order: 4; flex-basis: 100%; margin-left: 0; justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; }
+  .rail { top: auto; bottom: 120px; width: 52px; left: 8px; max-height: 50dvh; }
+  .prompt-bar { width: calc(100vw - 16px); left: 50%; bottom: 8px; }
+  .drawer { top: 0; right: 0; bottom: 0; width: 100vw; }
+  .iso-ctl { bottom: auto; top: 140px; right: 8px; }
+  .stage[data-view="flat"] { top: 150px; left: 68px; right: 8px; bottom: 130px; }
+}
+
+/* ---------------------------------------------------------------- HUD plates
+   One look for every floating bar: cream plate, pixel bevel, hard drop shadow that lifts it
+   off the busy floor. Buttons inside a plate are flat, split by thin dividers. */
+:root {
+  --hud-h: 44px;
+  --hud-bevel: inset 2px 2px 0 #fffbf1, inset -2px -2px 0 var(--paper-3);
+  --hud-shadow: 3px 3px 0 var(--ink);
+  --hud-div: 2px solid var(--paper-3);
+}
+.brand, .tb-run, .tb-tools, .rail, .prompt-bar, .iso-ctl, .banner {
+  background: var(--paper); border: var(--line); box-shadow: var(--hud-bevel), var(--hud-shadow);
+}
+
+/* top left: logo and project fused into one plate */
+.toolbar { gap: 12px; }
+.brand { min-height: var(--hud-h); padding: 4px 12px 4px 8px; }
+.brand:hover { background: #fffaf0; }
+.brand-name { font-size: 18px; }
+.brand + .tb-run { margin-left: -14px; border-left: var(--hud-div); box-shadow: inset 0 2px 0 #fffbf1, inset -2px -2px 0 var(--paper-3), var(--hud-shadow); }
+.tb-run { min-height: var(--hud-h); padding: 4px 12px; gap: 10px; }
+.tb-goal { color: var(--ink); font-weight: 600; font-size: 14px; }
+.tb-run .chip { font-size: 11px; padding: 3px 6px; }
+
+/* top right: status, money and actions on one plate; kill sits beside it, same height */
+.tb-tools { min-height: var(--hud-h); padding: 0; gap: 0; flex-wrap: nowrap; align-items: stretch; }
+.tb-tools > .pxbtn {
+  min-height: 0; height: auto; border: 0; box-shadow: none; background: transparent;
+  padding: 0 12px; font-size: 14px;
+}
+.tb-tools > :not([hidden]) ~ .pxbtn { border-left: var(--hud-div); }
+.tb-tools > .pxbtn:hover:not(:disabled) { background: #fffaf0; }
+.tb-tools > .pxbtn:active:not(:disabled) { transform: none; background: var(--paper-2); }
+.tb-tools > .sandbox { color: var(--ink-soft); font-family: var(--font-body); font-size: 12px; font-weight: 700; cursor: default; }
+.tb-tools > .sandbox:hover { background: transparent !important; }
+.tb-tools > .sandbox .led { width: 10px; height: 10px; border: 2px solid var(--ink); }
+.tb-tools > .spend { gap: 10px; font-size: 13px; }
+.tb-tools > .spend .meter { width: 96px; height: 12px; }
+.tb-tools > .action-items { background: var(--items); font-weight: 700; }
+.tb-tools > .action-items:hover:not(:disabled) { background: #ffe57d; }
+.toolbar .kill {
+  min-height: var(--hud-h); padding: 4px 16px; font-size: 17px; gap: 8px;
+  box-shadow: inset 2px 2px 0 #ff6b73, inset -2px -3px 0 var(--kill-dark), var(--hud-shadow);
+}
+.toolbar .kill:disabled { box-shadow: inset 2px 2px 0 #8b889e, inset -2px -3px 0 #4f4c62, var(--hud-shadow); font-size: 15px; }
+.toolbar .kill-icon { width: 14px; height: 14px; }
+
+/* the menu: compact enough to fit a laptop screen without a scrollbar */
+.rail { width: 72px; padding: 6px 5px; gap: 2px; scrollbar-width: none; }
+.rail::-webkit-scrollbar { display: none; }
+.rail-btn { padding: 5px 2px 4px; font-size: 10.5px; gap: 1px; }
+.rail-ico { height: 20px; }
+.rail-ico svg { width: 20px; height: 20px; }
+.rail-btn[aria-pressed="true"] { box-shadow: inset 2px 2px 0 #3a3757; }
+.rail-company-last { border-bottom: var(--hud-div); padding-bottom: 6px; margin-bottom: 4px; }
+.rail-badge { top: 1px; right: 2px; font-size: 10px; line-height: 12px; min-width: 16px; padding: 1px 3px; }
+
+/* the prompt bar: one slim plate */
+.prompt-bar { padding: 6px; gap: 6px; align-items: stretch; }
+.pb-modes { border: var(--line); }
+.pb-mode { font-size: 13px; padding: 4px 10px; }
+.pb-mode:disabled { opacity: 1; color: #a49d88; background: var(--paper-2); }
+#pb-text { min-height: 36px; padding: 7px 10px; border: var(--line); box-shadow: inset 2px 2px 0 var(--paper-2); background: #fffdf7; }
+#pb-text:focus { outline: none; border-color: var(--owner); box-shadow: inset 2px 2px 0 var(--owner-soft), 0 0 0 2px var(--owner-soft); }
+.pb-opts > summary { font-family: var(--font-pixel); font-weight: 500; font-size: 13px; }
+.pb-opts > summary:hover, .pb-opts[open] > summary { background: #fffaf0; }
+.prompt-bar #pb-send { min-height: 0; padding: 0 16px; font-size: 15px; box-shadow: inset 2px 2px 0 #7097ff, inset -2px -2px 0 var(--owner-dark); }
+.prompt-bar #pb-send:active:not(:disabled) { transform: translate(1px, 1px); }
+
+/* zoom: a small vertical stack */
+.iso-ctl { flex-direction: column; gap: 0; padding: 0; }
+.iso-ctl .pxbtn { border: 0; box-shadow: none; background: transparent; min-width: 40px; min-height: 32px; font-size: 16px; }
+.iso-ctl .pxbtn + .pxbtn { border-top: var(--hud-div); }
+.iso-ctl .pxbtn:hover { background: #fffaf0; }
+.iso-ctl #iso-fit { font-size: 12px; }
+.office[data-drawer="open"] .iso-ctl { right: 448px; }
+
+/* banner and panels use the same plate */
+.banner { padding: 8px 14px; }
+.drawer { box-shadow: var(--hud-shadow); }
+.drawer-head { box-shadow: inset 0 -2px 0 var(--paper-3); }
+
+@media (max-width: 900px) {
+  .rail { width: 56px; }
+  .rail-label { display: none; }
+  .tb-tools > .spend .meter { width: 60px; }
+}
+@media (max-width: 640px) {
+  .brand + .tb-run { margin-left: 0; border-left: var(--line); }
+  .tb-tools { min-height: 38px; }
+  .toolbar .kill { min-height: 38px; font-size: 14px; }
+}
+
+/* ================================================================ office extras
+   Hover card, the selected-person card, task board, settings and the shortcuts list. Same
+   plate look as the HUD: cream paper, ink border, pixel bevel, hard shadow. */
+
+/* hover card: follows the pointer over the floor, never takes clicks */
+.hover-card {
+  position: fixed; z-index: 60; top: 0; left: 0; pointer-events: none;
+  max-width: 260px; padding: 6px 9px; font-size: 13px; line-height: 1.35;
+  background: var(--paper); border: var(--line); box-shadow: var(--hud-bevel), var(--hud-shadow);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.hover-card strong { font-family: var(--font-pixel); font-weight: 500; font-size: 15px; }
+.hover-card .hint { font-size: 12px; }
+.hc-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-soft); }
+.hc-line .chip { font-size: 11px; padding: 1px 5px; }
+.hc-tip { font-size: 11px; color: var(--ink-soft); }
+
+/* the selected person: a card at the bottom left, clear of the menu and the prompt bar */
+.agent-card {
+  position: fixed; z-index: 26; left: 96px; bottom: 84px; width: 300px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  background: var(--paper); border: var(--line); box-shadow: var(--hud-bevel), var(--hud-shadow);
+}
+body.replaying .agent-card { bottom: 168px; }
+.ac-top { display: flex; align-items: center; gap: 10px; }
+.ac-face { width: 44px; height: 44px; flex: none; border: var(--line); background: var(--paper-2); display: grid; place-items: center; overflow: hidden; }
+.ac-face svg { width: 40px; height: 40px; }
+.ac-id { min-width: 0; flex: 1; }
+.ac-name { margin: 0; font-family: var(--font-pixel); font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-role { margin: 0; font-size: 12px; color: var(--ink-soft); }
+.ac-x { align-self: flex-start; min-width: 28px; padding: 2px 6px; }
+.ac-state { margin: 0; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ac-facts { margin: 0; display: grid; gap: 4px; font-size: 13px; }
+.ac-facts div { display: grid; grid-template-columns: 92px 1fr; gap: 6px; }
+.ac-facts dt { color: var(--ink-soft); font-size: 12px; }
+.ac-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ac-meter { display: block; height: 8px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper-2); }
+.ac-meter span { display: block; height: 100%; background: var(--working); }
+.ac-meter span[data-over="true"] { background: var(--kill); }
+.ac-actions { gap: 6px; align-items: center; }
+.ac-actions [aria-pressed="true"] { background: var(--items); }
+
+/* task board: four columns of cards inside the panel */
+.tk-board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tk-col { border: var(--line); background: var(--paper-2); padding: 6px; min-height: 90px; display: flex; flex-direction: column; gap: 6px; }
+.tk-col[data-col="doing"] { background: var(--working-soft); }
+.tk-col[data-col="review"] { background: var(--blocked-soft); }
+.tk-col[data-col="done"] { background: #dfe9fb; }
+.tk-head { display: flex; justify-content: space-between; align-items: center; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; }
+.tk-head .num { background: var(--paper); border: 2px solid var(--ink); padding: 0 5px; font-size: 12px; }
+.tk-col ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow: auto; }
+.tk-card {
+  width: 100%; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 7px; background: var(--paper); border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); font: inherit;
+}
+.tk-card:hover { background: #fffaf0; }
+.tk-card:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink); }
+.tk-card:focus-visible { outline: 3px solid var(--owner); outline-offset: 1px; }
+.tk-title { font-size: 13px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tk-who { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-soft); }
+.tk-face { width: 18px; height: 18px; display: inline-grid; place-items: center; overflow: hidden; border: 1px solid var(--ink); background: var(--paper-2); }
+.tk-face svg { width: 16px; height: 16px; }
+.tk-empty { margin: 0; font-size: 12px; color: var(--ink-soft); }
+
+/* settings */
+.set-group { border: var(--line); background: var(--paper); margin: 0 0 12px; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
+.set-group legend { font-family: var(--font-pixel); font-size: 15px; padding: 0 4px; }
+.set-group .hint { margin: 0; }
+.set-group .pxbtn { align-self: flex-start; }
+.seg { display: flex; flex-wrap: wrap; border: var(--line); width: fit-content; }
+.seg button {
+  font-family: var(--font-pixel); font-size: 13px; padding: 5px 10px; cursor: pointer;
+  background: var(--paper); color: var(--ink); border: 0; border-right: 2px solid var(--ink);
+}
+.seg button:last-child { border-right: 0; }
+.seg button:hover { background: #fffaf0; }
+.seg button[aria-checked="true"] { background: var(--ink); color: var(--paper); }
+.seg button:focus-visible { outline: 3px solid var(--owner); outline-offset: -3px; }
+
+/* keyboard shortcuts */
+.keys-dialog { width: min(480px, calc(100vw - 24px)); }
+.keys-list { margin: 0 0 10px; display: grid; gap: 6px; }
+.keys-list div { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: center; }
+.keys-list dt { white-space: nowrap; }
+.keys-list dd { margin: 0; font-size: 14px; }
+
+@media (max-width: 900px) {
+  .agent-card { left: 76px; width: min(300px, calc(100vw - 92px)); }
+}
+@media (max-width: 640px) {
+  .agent-card { left: 8px; right: 8px; width: auto; top: 150px; bottom: auto; }
+  .tk-board { grid-template-columns: 1fr; }
+  .hover-card { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tk-card:active { transform: none; }
+}

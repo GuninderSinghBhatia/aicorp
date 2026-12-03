@@ -109,13 +109,6 @@ class Settings(BaseModel):
     meeting_triggers: list[str] = Field(
         default_factory=lambda: ["after_planning", "first_build", "before_delivery"])
     meeting_max_rounds: int = 2
-    # Sandbox for agent and tester commands (Part C 2.11): "subprocess" (dev fallback, NOT
-    # a security boundary), "docker" (container per run, no network), "auto" (docker if
-    # the daemon answers, else subprocess).
-    sandbox: str = "subprocess"
-    sandbox_image: str = "aicorp-sandbox:py313"
-    sandbox_cpus: str = "1"
-    sandbox_memory: str = "1g"
     # Share of the tester's acceptance tests kept hidden from the team.
     hidden_test_fraction: float = 0.5
 
@@ -145,20 +138,15 @@ class Settings(BaseModel):
     # ---- V7: per-agent sandboxes (docs/sandbox-and-github.md) ----
     # Offer the sandbox_* tools to builder and fixer seats.
     sandbox_tools: bool = False
-    # One container per agent (plus a separate one for the tester) instead of one per run.
-    # The project workspace is the only thing they share.
+    # One sandbox per agent (plus a separate one for the tester) instead of one per run:
+    # each gets its own scratch folder; the project workspace is the only thing they share.
+    # Agent commands always run on this computer in the project folder (workspace/sandbox.py).
     sandbox_per_agent: bool = False
-    sandbox_disk_mb: int = 512  # size of each sandbox's private scratch space (tmpfs)
+    sandbox_disk_mb: int = 512  # size limit of each sandbox's private scratch folder
     # The shared project workspace is bounded too: a per-agent sandbox that leaves it larger
     # than this is refused further commands until it is under the limit again.
     sandbox_workspace_mb: int = 2048
     sandbox_wall_s: int = 300  # hard ceiling for one command, whatever the tool asks for
-    # Egress allowlist (hostnames, e.g. pypi.org, github.com). Empty = no network at all.
-    sandbox_network_allow: list[str] = Field(default_factory=list)
-    # Sandbox runtime billed like tokens (Docker sandboxes only), dollars per second.
-    sandbox_usd_per_second: float = 0.00001
-    # Docker network the egress allowlist proxy is reachable on (see workspace/egress.py).
-    sandbox_network_name: str = "aicorp-egress"
 
     # ---- V7: a GitHub repo per project ----
     # "off" | "local" (bare git repos under <home>/repos: dev and tests) | "github".
@@ -185,8 +173,8 @@ class Settings(BaseModel):
 
     @property
     def tester_dir(self) -> Path:
-        """Tester-only files (hidden tests). Outside every workspace; in docker mode it is
-        never mounted into team containers."""
+        """Tester-only files (hidden tests). Outside every workspace (team
+        code runs on this computer, so this is not a security boundary)."""
         return self.home / "tester"
 
     def model_for_role(self, role: str) -> str:
@@ -227,9 +215,6 @@ class Settings(BaseModel):
             s.role_models["default"] = cheap
             for role in set(routed) - {"ceo", "tester", "default"}:
                 s.role_models.pop(role, None)  # "everyone else" means the routed roles too
-        # Runs from the CLI / serve isolate agent code in Docker when it is available
-        # ("auto"); the dataclass default stays "subprocess" for unit tests.
-        s.sandbox = os.environ.get("AICORP_SANDBOX") or "auto"
         if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
             s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
         if url := os.environ.get("AICORP_DATABASE_URL"):
@@ -244,8 +229,6 @@ class Settings(BaseModel):
             s.spend_alert_fraction = float(frac)
         s.sandbox_tools = os.environ.get("AICORP_SANDBOX_TOOLS", "") == "1"
         s.sandbox_per_agent = os.environ.get("AICORP_SANDBOX_PER_AGENT", "") == "1"
-        if v := os.environ.get("AICORP_SANDBOX_NETWORK_ALLOW"):
-            s.sandbox_network_allow = [h.strip() for h in v.split(",") if h.strip()]
         if v := os.environ.get("AICORP_REPO_BACKEND"):
             s.repo_backend = v
         if v := os.environ.get("AICORP_GITHUB_ORG"):

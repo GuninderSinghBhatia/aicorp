@@ -24,7 +24,7 @@
       <span class="conn" id="bar-conn" hidden></span>
     </div>
     <div class="tb-tools" id="bar-tools" hidden>
-      <span class="pxbtn sandbox" id="tb-sandbox" title="Docker or subprocess sandboxes running now"><span class="led" aria-hidden="true"></span><span id="tb-sandbox-text">Sandbox · 0</span></span>
+      <span class="pxbtn sandbox" id="tb-sandbox" title="Agent sandboxes (project-folder command runners) open now"><span class="led" aria-hidden="true"></span><span id="tb-sandbox-text">Sandbox · 0</span></span>
       <button class="pxbtn spend" id="bar-spend" type="button" title="Spend against the company cap: open the cost panel">
         <span class="spend-text" id="bar-spend-text"></span>
         <span class="meter" aria-hidden="true"><span id="bar-spend-fill"></span></span>
@@ -59,14 +59,20 @@
     <button class="rail-btn" id="rail-library" type="button" data-panel="library" aria-pressed="false" aria-controls="drawer" title="Company templates and the handbook">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 2h3v8H1zM5 2h3v8H5zM9 3l2-1 1 7-2 1z"/></svg></span><span class="rail-label">Library</span><span class="rail-badge" id="rail-library-badge" hidden></span>
     </button>
-    <button class="rail-btn rail-company-last" id="rail-metrics" type="button" data-panel="metrics" aria-pressed="false" aria-controls="drawer" title="Tokens, dollars, calls and alerts">
+    <button class="rail-btn" id="rail-metrics" type="button" data-panel="metrics" aria-pressed="false" aria-controls="drawer" title="Tokens, dollars, calls and alerts">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 10h10v1H1zM2 6h2v4H2zM5 3h2v7H5zM8 5h2v5H8z"/></svg></span><span class="rail-label">Metrics</span><span class="rail-badge" id="rail-metrics-badge" hidden></span>
+    </button>
+    <button class="rail-btn rail-company-last" id="rail-settings" type="button" data-panel="settings" aria-pressed="false" aria-controls="drawer" title="Light, sounds, the office cat and what the floor shows">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M5 0h2v2H5zM5 10h2v2H5zM0 5h2v2H0zM10 5h2v2h-2zM2 2h2v2H2zM8 2h2v2H8zM2 8h2v2H2zM8 8h2v2H8zM3 3h6v6H3zM5 5v2h2V5z" fill-rule="evenodd"/></svg></span><span class="rail-label">Settings</span><span class="rail-badge" id="rail-settings-badge" hidden></span>
     </button>
     <button class="rail-btn" id="rail-team" type="button" data-panel="team" aria-pressed="false" aria-controls="drawer" title="Team">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h3v3H2zM7 2h3v3H7zM1 6h5v4H1zM6 6h5v4H6z"/></svg></span><span class="rail-label">Team</span><span class="rail-badge" id="rail-team-badge" hidden></span>
     </button>
     <button class="rail-btn" id="rail-activity" type="button" data-panel="activity" aria-pressed="false" aria-controls="drawer" title="Activity">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 6h2l1-3 2 6 1-3h4v1H8L7 10 5 4 4 7H1z"/></svg></span><span class="rail-label">Activity</span><span class="rail-badge" id="rail-activity-badge" hidden></span>
+    </button>
+    <button class="rail-btn" id="rail-tasks" type="button" data-panel="tasks" aria-pressed="false" aria-controls="drawer" title="Task board: what is to do, in progress, in review and done">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 1h3v10H1zM5 1h3v6H5zM9 1h2v8H9z"/></svg></span><span class="rail-label">Tasks</span><span class="rail-badge" id="rail-tasks-badge" hidden></span>
     </button>
     <button class="rail-btn" id="rail-meeting" type="button" data-panel="meeting" aria-pressed="false" aria-controls="drawer" title="Meeting">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 2h10v6H6l-3 2V8H1z"/></svg></span><span class="rail-label">Meeting</span><span class="rail-badge" id="rail-meeting-badge" hidden></span>
@@ -101,6 +107,8 @@
           <button class="pxbtn small" type="button" id="iso-fit">Fit</button>
         </div>
         <ul class="sr-only" id="floor-a11y" aria-label="Who is where"></ul>
+        <div class="hover-card" id="hover-card" hidden aria-hidden="true"></div>
+        <section class="agent-card" id="agent-card" hidden aria-label="Selected person"></section>
         <div class="wall" id="wall"></div>
         <div class="floor" id="floor"></div>
       </div>
@@ -184,7 +192,7 @@
             <h3 id="gh-h">GitHub</h3>
             <div class="acct-status" aria-live="polite"><span class="chip" id="gh-chip">Checking…</span> <span id="gh-detail"></span></div>
             <p class="hint">Every project gets its own private repo in your GitHub account, named after the project. Builders and fixers commit to working branches and the tester must pass the work before it merges into <code>main</code>. The latest state is always on the <code>aicorp/snapshot</code> branch, and each project ships a README and a <code>VERIFIED_REPORT.md</code>. The kill switch stops every push at once.</p>
-            <p class="notice" id="gh-warn" hidden>Agent code runs directly on this computer (Docker is off), so it could read the stored GitHub sign-in, which can reach <strong>all your repositories</strong>. Start Docker to isolate agents, or use a token limited to a separate GitHub organisation (below).</p>
+            <p class="notice" id="gh-warn" hidden>Agent code runs directly on this computer, so it could read the stored GitHub sign-in, which can reach <strong>all your repositories</strong>. To limit that, use a token limited to a separate GitHub organisation instead (below).</p>
             <div class="row wrap">
               <button class="pxbtn primary" type="button" id="gh-connect">Connect GitHub</button>
               <button class="pxbtn danger" type="button" id="gh-clear" hidden>Disconnect</button>
@@ -245,12 +253,43 @@
           <ul class="lesson-list" id="lesson-list"><li class="empty">Loading lessons…</li></ul>
         </section>
         <section class="panel panel-metrics" id="panel-metrics" hidden aria-labelledby="drawer-title"></section>
+        <section class="panel panel-settings" id="panel-settings" hidden aria-labelledby="drawer-title">
+          <p class="hint">These only change how this browser shows the office. Runs are not affected.</p>
+          <fieldset class="set-group">
+            <legend>Light</legend>
+            <div class="seg" role="radiogroup" aria-label="Time of day" id="set-light">
+              <button type="button" role="radio" data-light="auto">Clock</button>
+              <button type="button" role="radio" data-light="dawn">Dawn</button>
+              <button type="button" role="radio" data-light="day">Day</button>
+              <button type="button" role="radio" data-light="dusk">Dusk</button>
+              <button type="button" role="radio" data-light="night">Night</button>
+            </div>
+            <p class="hint" id="set-light-now"></p>
+          </fieldset>
+          <fieldset class="set-group">
+            <legend>On the floor</legend>
+            <label class="check"><input type="checkbox" id="set-names"> Name tags</label>
+            <label class="check"><input type="checkbox" id="set-bubbles"> Speech bubbles</label>
+            <label class="check"><input type="checkbox" id="set-idle"> Break-room life (coffee, chats, naps)</label>
+            <label class="check"><input type="checkbox" id="set-pet"> The office cat</label>
+          </fieldset>
+          <fieldset class="set-group">
+            <legend>Sound</legend>
+            <label class="check"><input type="checkbox" id="set-sounds"> Soft chimes for new memos, when the company needs you, and when a run ends</label>
+            <button class="pxbtn small" type="button" id="set-sound-test">Play a chime</button>
+          </fieldset>
+          <fieldset class="set-group">
+            <legend>Keyboard</legend>
+            <button class="pxbtn small" type="button" id="set-keys">Show shortcuts</button>
+          </fieldset>
+        </section>
         <section class="panel" id="panel-team" hidden aria-labelledby="drawer-title">
           <ol class="team-list" id="team-list"></ol>
         </section>
         <section class="panel panel-activity" id="panel-activity" hidden aria-labelledby="drawer-title">
           <ol class="feed" id="feed" aria-live="off"></ol>
         </section>
+        <section class="panel panel-tasks" id="panel-tasks" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-meeting" hidden aria-labelledby="drawer-title">
         <div id="meeting-body"></div>
         <form class="say" id="say-form" hidden>
@@ -299,6 +338,28 @@
           <button class="pxbtn danger" type="button" id="reject-btn">Reject</button>
           <button class="pxbtn" type="button" id="approval-later">Review later</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrim" id="keys" hidden>
+    <div class="dialog window keys-dialog" role="dialog" aria-modal="true" aria-labelledby="keys-h">
+      <h2 class="window-title" id="keys-h">Keyboard shortcuts</h2>
+      <div class="window-body">
+        <dl class="keys-list">
+          <div><dt><kbd>N</kbd></dt><dd>Write a new project goal</dd></div>
+          <div><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Select a person</dd></div>
+          <div><dt><kbd>F</kbd></dt><dd>Follow the selected person with the camera</dd></div>
+          <div><dt><kbd>T</kbd></dt><dd>Open the task board</dd></div>
+          <div><dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom in and out</dd></div>
+          <div><dt><kbd>0</kbd></dt><dd>Fit the whole office</dd></div>
+          <div><dt><kbd>L</kbd></dt><dd>Change the light (clock, dawn, day, dusk, night)</dd></div>
+          <div><dt><kbd>,</kbd></dt><dd>Open settings</dd></div>
+          <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Close, deselect, or close the panel</dd></div>
+        </dl>
+        <p class="hint">On the floor: drag to pan, scroll to zoom, double-click someone to follow them, and click the cat.</p>
+        <div class="row"><button class="pxbtn primary" type="button" id="keys-close">Got it</button></div>
       </div>
     </div>
   </div>

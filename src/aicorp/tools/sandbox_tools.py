@@ -10,11 +10,9 @@ Rules the handlers enforce:
 - `agent_id` empty = the caller. An agent may only touch ITS OWN sandbox; destroying someone
   else's is HR's job (deterministic policy code, see governance/policies.py) and the kill
   switch's, not a tool call.
-- Every call goes through the governance gate (the registry already does) and is charged:
-  sandbox runtime is billed to the agent like tokens (settings.sandbox_usd_per_second), and
-  a command's timeout is capped by what the agent and the company can still afford, so the
-  hard budget cap holds.
-- No secrets inside: the container environment is the allowlist in workspace/sandbox.py.
+- Every call goes through the governance gate (the registry already does).
+- Commands run on this computer in the project folder (workspace/sandbox.py); their
+  environment is an allowlist with no API keys or tokens.
 """
 
 from __future__ import annotations
@@ -92,10 +90,8 @@ def _sandbox_create(ctx: ToolContext, args: SandboxCreateArgs) -> str:
         raise ToolDenied(f"sandbox could not start: {exc}") from exc
     lim = mgr.effective_limits(requested)
     return redact(
-        f"sandbox {note}: kind={sb.kind}, cpus={lim['cpus']:g}, memory={lim['memory_mb']}MB, "
-        f"wall={lim['wall_s']}s per command, scratch={lim['disk_mb']}MB at /scratch, "
-        f"network={'allowlist only' if ctx.services.settings.sandbox_network_allow else 'none'}"
-        "; no secrets inside")
+        f"sandbox {note}: kind={sb.kind}, wall={lim['wall_s']}s per command, "
+        f"scratch={lim['disk_mb']}MB at /scratch; no secrets inside")
 
 
 def _sandbox_exec(ctx: ToolContext, args: SandboxExecArgs) -> str:

@@ -12,11 +12,12 @@ This guide walks through a session from the first run to the scale features. The
 
 ```bash
 uv sync                      # Python 3.13
-docker build -t aicorp-sandbox:py313 docker/   # optional but recommended: isolates agent code
 ```
 
-Without Docker, agent code runs on your machine and each run prints a warning saying so.
-That is fine with the scripted fake company. With real models, use Docker.
+Agent and tester commands run on this computer, inside each project's folder, with no API
+keys or tokens in their environment. They are not isolated: agent code can read your files
+and reach the network, and each run prints a warning saying so. Finished projects are meant
+to be cloned from GitHub and run on your own machine.
 
 ## 2. A first run, no API key needed
 
@@ -55,19 +56,12 @@ uv run aicorp serve --fake --demo shortener      # http://127.0.0.1:8765
   something mid-run (it reads your message on its next turn). The side menu holds **Runs**
   (every project: open or replay), **Connect** (Claude and ChatGPT, models per seat),
   **Library** (templates and the handbook) and **Metrics**, plus the project's own panels.
-- **The living office:** a pixel-art office, seen straight on from a little above and filling the screen, where the company moves. New hires
-  walk in through the door and find a desk; working agents type (their screen glows green);
-  a memo sends the sender over to the recipient's desk; meetings gather everyone at the
-  table with speech bubbles; idle agents drift to the break room; the tester walks out to
-  collect the work and shows a green check or a red cross with the verdict; retired agents
-  walk out; the kill switch turns the lights red and everyone freezes. A status icon over
-  each head (typing, warning, meeting, zZ) says the same thing without the animation.
-  Click someone to select them, click the memo board, the meeting room, the task board or
-  your own seat to open that panel. Drag to pan, scroll or use + / − to zoom, double-click
-  someone to follow them, **Fit** to see everything. **2D view** in the toolbar brings back
-  the flat floor (your choice is remembered); the page also falls back to it if the canvas
-  cannot start. With "reduce motion" set in your system, people appear where they are going
-  instead of walking.
+- **The office floor:** a pixel-art floor plan of the company: the CEO office with your
+  own seat, a desk per agent grouped by team, the meeting room, the break room, the task
+  board and memo board on the wall, and the independent tester. Each desk shows what its
+  agent is doing (working, blocked, in a meeting, idle),
+  with speech bubbles for recent memos. Click someone to select them, or a zone to open its
+  panel.
 - **Approval dialog:** seats, spec, criteria, test command and the cost forecast.
 - **Kill run:** stops every agent within one LLM call.
 - **Replay:** scrub through any finished run.
@@ -158,8 +152,6 @@ instructions.
 | Variable | Purpose |
 |---|---|
 | `AICORP_DATABASE_URL=postgresql://...` | Postgres for the store, checkpoints and job queue |
-| `AICORP_SANDBOX=docker` | require Docker (`auto` is the default) |
-| `AICORP_SANDBOX_SECCOMP`, `AICORP_SANDBOX_RUNTIME=runsc` | custom seccomp profile, gVisor |
 | `AICORP_OTEL_EXPORTER=console\|otlp` | OpenTelemetry traces |
 | `AICORP_LLM_CACHE=<dir>` | response cache for tests and evals only |
 
@@ -170,15 +162,13 @@ After a crash, `aicorp resume <run_id>` continues a run from its last checkpoint
 Both are off until you switch them on.
 
 ```bash
-export AICORP_SANDBOX=docker               # needs Docker and the image from step 1
-export AICORP_SANDBOX_PER_AGENT=1          # one container per agent, the tester always separate
+export AICORP_SANDBOX_PER_AGENT=1          # one sandbox per agent, the tester always separate
 export AICORP_SANDBOX_TOOLS=1              # builders and fixers get the sandbox_* tools
-export AICORP_SANDBOX_NETWORK_ALLOW=pypi.org,files.pythonhosted.org   # optional egress allowlist
 ```
 
-Sandbox time is billed to the agent that used it, so it counts toward the budget cap and
-the hiring freeze. A command that hits a limit (time, memory, disk) is killed and the agent
-is told which limit it hit.
+A sandbox here is a command runner in the project folder with its own scratch folder, not
+an isolated container. A command that hits a limit (time, or the project folder's size) is
+stopped and the agent is told which limit it hit.
 
 ```bash
 export AICORP_REPO_BACKEND=local           # bare repos under <home>/repos: try it offline
@@ -205,8 +195,8 @@ builders and fixers push branches and open pull requests, the tester gates merge
 `main`, the latest state is always on `aicorp/snapshot`, and `main` gets the final state at
 the end when nothing was merged. Each project also ships `VERIFIED_REPORT.md` (what the
 tester really ran) and is reviewed for a README with run steps. The kill switch stops every
-push. Without Docker, agent code runs on your computer and could read the stored sign-in:
-start Docker, or use a fine-grained token limited to a separate organisation instead.
+push. Agent code runs on your computer and could read the stored sign-in: to limit what it
+could reach, use a fine-grained token limited to a separate organisation instead.
 
 ## 10. The office menu
 
@@ -216,8 +206,8 @@ and, once the tester has spoken, Verdict. Badges show how many agents and memos 
 closes the panel. The address keeps your place (`...?run=<id>#costs`).
 
 Two more icons appear once a run uses the new modules. **Sandbox** lists every agent's
-sandbox with its limits, the time billed to it, any limit it hit and whether it is still
-running (a warning shows if agent code runs on your machine instead of Docker). **Repo**
+sandbox with its limits, any limit it hit and whether it is still running (with a
+reminder that agent code runs on your machine). **Repo**
 shows the project repository, its branches and pushes, each pull request with its tester
 status, anything that was refused and why, and whether access to the repository has been
 revoked.

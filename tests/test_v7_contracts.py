@@ -20,7 +20,7 @@ def test_v7_event_types_exist() -> None:
 def test_modules_are_off_by_default(tmp_path: Path) -> None:
     s = Settings(home=tmp_path)
     assert s.repo_backend == "off" and not s.sandbox_tools and not s.sandbox_per_agent
-    assert s.github_token is None and s.sandbox_network_allow == []
+    assert s.github_token is None
     for role in ROLE_TOOLS:
         assert extra_tools_for_role(role, s) == []
         assert allowed_tools(role, s) == ROLE_TOOLS[role]

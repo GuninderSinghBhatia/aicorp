@@ -4,7 +4,7 @@ Tasks live in evals/tasks/<name>.yaml at the repo root: prompt, budget_usd, hidd
 files (path -> content) and an optional `fake_script` for offline runs.
 
 V3 fix (verdict integrity): hidden eval suites run through the run's sandbox
-(services.sandboxes, i.e. Docker when the run used Docker), never directly on the host.
+(services.sandboxes), like every other command of the run.
 The hidden tests are written to a private host dir OUTSIDE the workspace, mounted
 read-only (ro_mount "eval_hidden") and run by path with tools/test_runner's isolated
 runner: `python -I` + bootstrap (a workspace pytest.py cannot replace pytest),

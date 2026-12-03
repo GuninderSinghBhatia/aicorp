@@ -30,13 +30,12 @@ hidden suites use. Team files must not be able to replace pytest or hook it:
 - A JUnit XML report is a second, independent signal (IsolatedTestRunResult.verdict_ok:
   exit 0 + pytest summary AND JUnit tests > 0, failures + errors == 0, not all skipped).
   Subprocess sandbox: the report goes to a private host temp dir, read after the run.
-  Any other sandbox (docker: the workspace may be mounted read-only, /tmp is a private
-  tmpfs): the report goes to /tmp/aicorp-junit-<nonce>.xml and a SEPARATE clean
+  Any other sandbox (a read-only workspace with a private /tmp): the report goes to /tmp/aicorp-junit-<nonce>.xml and a SEPARATE clean
   interpreter (python -I + the summariser from the tools dir) prints one line
   `AICORP-JUNIT <nonce> tests=.. failures=.. errors=.. skipped=..` after pytest exits.
   Residual risk: team code imported by the tests runs inside the pytest process and could
   still rewrite the report; the cross-check defeats faked exit codes and summary lines,
-  not a determined in-process attacker (full isolation = DockerSandbox + V5 hardening).
+  not a determined in-process attacker.
 """
 
 from __future__ import annotations
@@ -352,8 +351,7 @@ def sandbox_mount_path(sandbox: Any, name: str, host_dir: Path) -> str:
     """Where ro_mount `name` (host_dir) appears to the commands of `sandbox`.
 
     SubprocessSandbox only learns a mount when a command runs with it, so before that its
-    mount_path raises KeyError: a subprocess mount is the host directory itself, a docker
-    mount is /mnt/<name> (Sandbox.mount_path contract)."""
+    mount_path raises KeyError: a subprocess mount is the host directory itself (Sandbox.mount_path contract)."""
     try:
         return str(sandbox.mount_path(name))
     except KeyError:

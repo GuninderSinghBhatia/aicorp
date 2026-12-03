@@ -30,9 +30,9 @@ V3 fix phase (verdict integrity):
 - run_tester stops the run's sandbox (SandboxManager.close) before its checks, so team
   background processes cannot change the workspace while it is tested, and checks the
   kill switch before every command (Halted).
-- test.prepared and the test.verdict payload carry `hidden_isolated`: True only when the
-  hidden tests run in a DockerSandbox. In subprocess mode the hidden dir is a plain host
-  path that any team command could read.
+- test.prepared and the test.verdict payload carry `hidden_isolated`: always False (agent
+  commands run on this computer, so the hidden dir is a host path a team command could read;
+  the verified report says so).
 """
 
 from __future__ import annotations
@@ -196,12 +196,9 @@ def frozen_domain(services: Services, run_id: str) -> str:
 
 
 def _hidden_isolated(services: Services, run_id: str) -> bool:
-    """True only when this run's commands run in a DockerSandbox (the hidden dir is then
-    mounted into the tester's own container only). Never raises."""
-    try:
-        return getattr(sandbox_for(services, run_id, "tester"), "kind", "") == "docker"
-    except Exception:
-        return False
+    """Whether the hidden tests were out of the team's reach: always False, since every
+    command runs on this computer where team code could read the hidden test folder."""
+    return False
 
 
 def _files_digest(services: Services, run_id: str) -> str:
@@ -785,8 +782,7 @@ def run_tester(services: Services, run_id: str) -> Verdict:
         "attempt": attempt, "kind": "rubric" if rubric else "code",
         "test_command": None if rubric else proposal.test_command, "domain": domain})
 
-    # Quiescent workspace: stop the team's sandbox (docker: the run container and every
-    # background process in it) before reading or testing anything. The next command
+    # Quiescent workspace: stop the team's sandbox before reading or testing anything. The next command
     # gets a fresh sandbox lazily (SandboxManager.for_run).
     mgr = getattr(services, "sandboxes", None)
     if mgr is not None and callable(getattr(mgr, "close", None)):

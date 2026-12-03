@@ -210,21 +210,12 @@ def _backup_service(request: Request) -> Any:
     return svc
 
 
-def _agent_code_on_host(settings: Any) -> bool:
-    kind = settings.sandbox
-    if kind == "auto":
-        from aicorp.workspace import sandbox as _sb
-
-        return not _sb.docker_available()
-    return kind != "docker"
-
-
 def _github_status(request: Request) -> dict[str, Any]:
     from aicorp import github_account
 
     settings = _settings(request)
     out = github_account.status(settings.home)
-    out["agent_code_on_host"] = _agent_code_on_host(settings)
+    out["agent_code_on_host"] = True  # agent commands always run on this computer
     out["backup_all"] = dict(getattr(request.app.state, "backup_all", None) or {})
     return out
 

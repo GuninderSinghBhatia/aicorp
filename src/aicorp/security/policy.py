@@ -23,8 +23,8 @@ Rules, in order:
    comma separated, since Settings.from_env is frozen) contains "run_shell:<class>",
    "run_shell:*" or "*". Otherwise one tool.approval_requested event is emitted
    (payload: tool, agent_name, risk, reason, args preview redacted) and the use is denied.
-The classifier is a heuristic over the command text, not a sandbox: the docker sandbox
-(no network, only the workspace mounted, no host env) is the boundary. Its job is to stop
+The classifier is a heuristic over the command text, not a sandbox, and agent
+commands run on this computer without isolation. Its job is to stop
 an injected agent early, loudly, and with an audit trail.
 """
 

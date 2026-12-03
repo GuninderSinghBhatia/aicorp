@@ -43,7 +43,6 @@ aicorp = "aicorp.cli:main"
 testpaths = ["tests"]
 markers = [
     "real_llm: optional smoke tests that call a real model",
-    "docker: integration tests that need a running Docker daemon and the sandbox image",
 ]
 addopts = "-m 'not real_llm'"
 

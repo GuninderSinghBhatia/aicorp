@@ -10,7 +10,7 @@ text: the password of a URL (`scheme://user:PASSWORD@host`), quoted config value
 secret-named keys (`"api_key": "..."`), `NAME=value` for secret names, Bearer / Basic auth.
 
 Redaction is best effort; the real fix is never giving agent code the secrets in the first
-place (tools/shell.py runs with an allowlisted env, the docker sandbox gets no host env).
+place (tools/shell.py runs with an allowlisted env: no API keys or tokens).
 V5: find_secrets() reports (by kind, never by value) high-confidence secrets in a text, so
 security/policy.py can refuse tool calls whose arguments carry one.
 """

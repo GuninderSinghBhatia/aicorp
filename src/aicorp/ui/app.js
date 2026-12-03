@@ -15,8 +15,12 @@ import {
   OWNER, beanBagSvg, buildingSvg, ceoDeskSvg, clockSvg, kitchenSvg, lookFor, plantSvg,
   portraitSvg, rackSvg, roundRugSvg, shelfSvg, teamSwatch, windowSvg, workstationSvg,
 } from "./sprites.js";
+import { loadPrefs, savePrefs } from "./prefs.js";
+import { currentPhase, lightFor, msToNextCheck } from "./iso/ambience.js";
+import { chime } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
+let prefs = loadPrefs(); // display-only choices from the Settings panel (this browser)
 const route = parseRoute(location.search);
 
 let snap = initialState(); // raw reducer state; view(snap) is what we draw
@@ -686,7 +690,6 @@ function bindPromptBar() {
   const grow = () => {
     text.style.height = "auto";
     text.style.height = `${Math.min(text.scrollHeight, 160)}px`;
-    sizeIso();
   };
   text.addEventListener("input", grow);
   text.addEventListener("keydown", (e) => {
@@ -753,6 +756,9 @@ function renderAll() {
   renderStage(v, meeting, inMeeting);
   renderTeam(v, inMeeting);
   renderFeed(v);
+  renderTasks(v);
+  renderAgentCard(v);
+  chimeFor(v);
   renderMeeting(v);
   renderOrg(v);
   renderCosts(v);
@@ -992,15 +998,17 @@ async function mountScene() {
     scene = new OfficeScene($("iso"), {
       reducedMotion: reduced,
       onSelectAgent: (id) => selectAgent(id, { scroll: false }),
+      onHover: showHover,
       onHotspot: (kind) => {
         if (kind === "memo_board") selectTab("memos", true);
         else if (kind === "meeting") selectTab("meeting", true);
         else if (kind === "owner") openActionItem();
-        else if (kind === "kanban") selectTab("activity", true);
+        else if (kind === "kanban") selectTab("tasks", true);
       },
       onError: sceneFailed,
     });
     window.aicorpScene = scene; // for debugging from the browser console
+    applyPrefsToScene();
     sceneJump = true;
   } catch (err) {
     sceneFailed(err);
@@ -1020,27 +1028,7 @@ function sceneFailed(err) {
   scheduleRender();
 }
 
-/** Make the canvas end exactly at the bottom of the window (above the replay bar), so the
- *  whole office is on screen without scrolling the page. */
-function sizeIso() {
-  const iso = $("iso");
-  if (!iso || iso.hidden) return;
-  const top = iso.getBoundingClientRect().top + window.scrollY;
-  // only what sits under the canvas in its own column: the stage's bottom border, the
-  // office's bottom padding, and the body's bottom padding (it keeps the fixed replay bar
-  // clear). The side menu is not counted: it caps its own height.
-  const px = (el, prop) => parseFloat(getComputedStyle(el)[prop]) || 0;
-  const bar = $("prompt-bar");
-  const below = px($("stage"), "borderBottomWidth") + px($("stage"), "paddingBottom")
-    + px($("office"), "paddingBottom") + px(document.body, "paddingBottom") + px(document.body, "marginBottom")
-    + (bar && !bar.hidden ? bar.getBoundingClientRect().height + px(bar, "marginTop") : 0);
-  const h = Math.max(280, Math.floor(window.innerHeight - top - below));
-  if (iso.style.height !== `${h}px`) iso.style.height = `${h}px`; // the scene's ResizeObserver refits
-}
-window.addEventListener("resize", () => sizeIso());
-
 function renderScene(v) {
-  sizeIso(); // a banner above the floor may have appeared or gone
   const live = route.mode === "live";
   // live: the backlog arrives in a burst on load; walk only once the stream is quiet
   const jump = sceneJump || (live && !Number.isFinite(spokenAfter));
@@ -1324,11 +1312,15 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["runs", "connect", "library", "metrics", "team", "activity", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
-const COMPANY_TABS = ["runs", "connect", "library", "metrics"]; // work with or without a project open
-const TAB_LOADERS = { runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics() };
+const TABS = ["runs", "connect", "library", "metrics", "settings", "team", "activity", "tasks", "meeting", "org", "costs", "memos", "sandbox", "repo", "verdict"];
+const COMPANY_TABS = ["runs", "connect", "library", "metrics", "settings"]; // work with or without a project open
+const TAB_LOADERS = {
+  runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics(),
+  settings: () => renderSettings(),
+};
 const TAB_TITLE = {
-  runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", team: "Team", activity: "Activity", meeting: "Meeting", org: "Org chart", costs: "Costs",
+  runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", settings: "Settings",
+  team: "Team", activity: "Activity", tasks: "Task board", meeting: "Meeting", org: "Org chart", costs: "Costs",
   memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
@@ -1408,7 +1400,6 @@ function renderSandbox(v) {
     return;
   }
   const running = list.filter((e) => e.status === "running").length;
-  const billed = list.reduce((n, e) => n + e.usd, 0);
   const hits = list.reduce((n, e) => n + e.hits.length, 0);
   const host = list.some((e) => e.status === "running" && e.isolated === false);
   const rows = [...list].sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1)).map((e) => {
@@ -1424,15 +1415,14 @@ function renderSandbox(v) {
     return `<li class="sb-card" data-status="${esc(e.status)}">
       <div class="sb-top"><strong>${esc(ownerLabel(v, e.owner))}</strong>${stateChip}${isoChip}</div>
       ${lim ? `<p class="hint">${esc(lim)}</p>` : ""}
-      <p class="sb-meta">${e.usd > 0 || e.seconds > 0 ? `Billed <strong>${esc(usd(e.usd))}</strong> for ${esc(Math.round(e.seconds))}s of sandbox time` : "Nothing billed yet"}</p>
-      ${hitsHtml}
+            ${hitsHtml}
     </li>`;
   }).join("");
   el.innerHTML = `
-    <p class="sb-sum"><strong>${running}</strong> running · <strong>${esc(usd(billed))}</strong> billed${hits ? ` · <span class="warn-text">${hits} limit hit${hits === 1 ? "" : "s"}</span>` : ""}</p>
-    ${host ? `<p class="banner-line" data-kind="warn">Some agent code runs on this machine, not in a container. Use Docker for real-model runs.</p>` : ""}
+    <p class="sb-sum"><strong>${running}</strong> running${hits ? ` · <span class="warn-text">${hits} limit hit${hits === 1 ? "" : "s"}</span>` : ""}</p>
+    ${host ? `<p class="banner-line" data-kind="warn">Agent code runs on this computer, in the project folder: it can read your files and reach the network.</p>` : ""}
     <ul class="sb-list">${rows}</ul>
-    <p class="hint">Each agent has its own sandbox and the tester always has a separate one. Sandbox time is billed to the agent like tokens, so it counts toward its budget and the hiring freeze. A sandbox is destroyed when its agent retires, when the run ends, or on the kill switch.</p>`;
+    <p class="hint">Each agent has its own sandbox and the tester always has a separate one. Commands run in the project folder on this computer. A sandbox is destroyed when its agent retires, when the run ends, or on the kill switch.</p>`;
 }
 
 function renderRepo(v) {
@@ -1532,6 +1522,8 @@ function renderRail(v) {
   const pend = ownerPending(v);
   badge("meeting", pend && pend.kind === "meeting" ? "!" : "", "attention");
   badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
+  const k = kanban(v);
+  badge("tasks", k.doing.length + k.review.length ? String(k.doing.length + k.review.length) : "");
   const ratio = v.cap_usd > 0 ? v.spent_usd / v.cap_usd : 0;
   badge("costs", ratio >= 0.8 ? `${Math.min(999, Math.round(ratio * 100))}%` : "", ratio >= 1 ? "danger" : "warn");
   const sbs = Object.values(extras.sandbox || {});
@@ -1613,11 +1605,16 @@ function bindOfficeControls() {
         $("kill-confirm").hidden = true;
         return;
       }
+      if (!$("keys").hidden) {
+        closeKeys();
+        return;
+      }
       if (!selectedId && openTab) {
         closeDrawer();
         return;
       }
       if (selectedId) {
+        if (scene && scene.following === selectedId) scene.follow(null);
         selectedId = null;
         scheduleRender();
       }
@@ -1631,6 +1628,24 @@ function bindOfficeControls() {
       $("pb-text").focus();
       return;
     }
+    if (!$("keys").hidden) return;
+    const hotkeys = {
+      "?": () => openKeys(),
+      ",": () => selectTab("settings", true),
+      t: () => route.mode !== "lobby" && selectTab("tasks", true, { toggle: true }),
+      f: () => selectedId && toggleFollow(),
+      l: () => cycleLight(),
+      "+": () => scene && scene.zoomBy(1),
+      "=": () => scene && scene.zoomBy(1),
+      "-": () => scene && scene.zoomBy(-1),
+      0: () => scene && scene.fit(),
+    };
+    const hk = hotkeys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (hk) {
+      e.preventDefault();
+      hk();
+      return;
+    }
     if (/^[1-9]$/.test(e.key)) {
       const a = Object.values(snap.agents)[Number(e.key) - 1];
       if (a) {
@@ -1639,6 +1654,230 @@ function bindOfficeControls() {
       }
     }
   });
+}
+
+// ---------------------------------------------------------------- task board
+
+function renderTasks(v) {
+  const k = kanban(v);
+  const total = k.todo.length + k.doing.length + k.review.length + k.done.length;
+  const col = (key, title, hint) => `<section class="tk-col" data-col="${key}" aria-label="${title}: ${k[key].length}">
+      <h3 class="tk-head"><span>${title}</span><span class="num">${k[key].length}</span></h3>
+      ${k[key].length ? `<ul>${[...k[key]].reverse().map((c) => {
+        const who = v.agents[c.to_id];
+        const face = who ? `<span class="tk-face">${portraitSvg(who.id, swatchOf(who).shirt)}</span>` : "";
+        return `<li><button type="button" class="tk-card" ${who ? `data-agent="${esc(who.id)}"` : ""} title="${esc(c.title)}">
+          <span class="tk-title">${esc(c.title)}</span>
+          <span class="tk-who">${face}${esc(who ? who.name : nameOf(v, c.to_id))}</span>
+        </button></li>`;
+      }).join("")}</ul>` : `<p class="tk-empty">${hint}</p>`}
+    </section>`;
+  $("panel-tasks").innerHTML = total
+    ? `<div class="tk-board">
+        ${col("todo", "To do", "Nothing waiting.")}
+        ${col("doing", "Doing", "Nobody has picked up a task yet.")}
+        ${col("review", "Review", "Nothing handed back yet.")}
+        ${col("done", "Done", "Done when the tester passes the work.")}
+      </div>
+      <p class="hint">Built from task memos: a task is <em>doing</em> once its owner has read it, in <em>review</em> once they report back, and <em>done</em> when the tester passes the work. Click a card to find that person on the floor.</p>`
+    : `<p class="empty">No tasks yet. They appear here as the CEO and leads hand out work.</p>`;
+}
+
+// ---------------------------------------------------------------- the person card and hover card
+
+const PLACE_TEXT = { desk: "At their desk", meeting: "In the meeting room", break: "In the break room", gone: "Leaving the office" };
+
+function renderAgentCard(v) {
+  const card = $("agent-card");
+  const a = selectedId && v.agents[selectedId];
+  if (!a || !scene) {
+    card.hidden = true;
+    return;
+  }
+  const p = scene.places[a.id];
+  const sent = [...v.memos].reverse().find((m) => m.from_id === a.id);
+  const got = [...v.memos].reverse().find((m) => m.to_id === a.id);
+  const pct = a.budget_usd > 0 ? Math.min(100, Math.round((a.spent_usd / a.budget_usd) * 100)) : 0;
+  const following = scene.following === a.id;
+  const state = a.status === "retired" ? "retired" : a.activity;
+  card.hidden = false;
+  card.innerHTML = `
+    <div class="ac-top">
+      <span class="ac-face">${portraitSvg(a.id, swatchOf(a).shirt)}</span>
+      <div class="ac-id">
+        <p class="ac-name">${esc(a.name)}</p>
+        <p class="ac-role">${esc(words(a.role))} · ${esc(words(a.team))}${a.protected ? " · independent" : ""}</p>
+      </div>
+      <button class="pxbtn small ac-x" type="button" data-ac="close" aria-label="Deselect ${esc(a.name)}">×</button>
+    </div>
+    <p class="ac-state"><span class="chip" data-activity="${esc(state)}">${esc(ACTIVITY_LABEL[state] || state)}</span> ${p ? esc(PLACE_TEXT[p.where] || "") : ""}${extras.models[a.id] ? ` · <span class="hint">${esc(extras.models[a.id])}</span>` : ""}</p>
+    <dl class="ac-facts">
+      ${sent ? `<div><dt>Last sent</dt><dd>To ${esc(nameOf(v, sent.to_id))}: ${esc(sent.subject || sent.kind)}</dd></div>` : ""}
+      ${got ? `<div><dt>Last received</dt><dd>From ${esc(nameOf(v, got.from_id))}: ${esc(got.subject || got.kind)}</dd></div>` : ""}
+      <div><dt>Spend</dt><dd><span class="num">${esc(usd(a.spent_usd))}</span>${a.budget_usd > 0 ? ` of <span class="num">${esc(usd(a.budget_usd))}</span><span class="ac-meter" aria-hidden="true"><span style="width:${pct}%" data-over="${a.spent_usd > a.budget_usd}"></span></span>` : ""}</dd></div>
+    </dl>
+    <div class="row ac-actions">
+      <button class="pxbtn small" type="button" data-ac="follow" aria-pressed="${following}">${following ? "Stop following" : "Follow"}</button>
+      <button class="pxbtn small" type="button" data-ac="team">Details</button>
+      ${a.unread ? `<span class="chip chip-line">${a.unread} unread</span>` : ""}
+    </div>`;
+}
+
+function toggleFollow() {
+  if (!scene || !selectedId) return;
+  scene.follow(scene.following === selectedId ? null : selectedId);
+  scheduleRender();
+}
+
+function bindAgentCard() {
+  $("agent-card").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ac]");
+    if (!btn) return;
+    const what = btn.dataset.ac;
+    if (what === "close") {
+      if (scene && scene.following === selectedId) scene.follow(null);
+      selectedId = null;
+      scheduleRender();
+    } else if (what === "follow") {
+      toggleFollow();
+    } else if (what === "team") {
+      selectTab("team", false);
+      const card = document.querySelector(`.member[data-id="${CSS.escape(selectedId)}"]`);
+      if (card) card.scrollIntoView({ block: "nearest" });
+    }
+  });
+  $("panel-tasks").addEventListener("click", (e) => {
+    const c = e.target.closest(".tk-card[data-agent]");
+    if (!c) return;
+    selectedId = c.dataset.agent;
+    if (scene) scene.follow(selectedId);
+    scheduleRender();
+  });
+}
+
+/** The little card that follows the pointer over the floor. */
+function showHover(hit, at) {
+  const card = $("hover-card");
+  if (!hit || !at) {
+    card.hidden = true;
+    return;
+  }
+  let html;
+  if (hit.agent) {
+    const a = hit.agent.agent || {};
+    const p = hit.agent.place || {};
+    const state = a.status === "retired" ? "retired" : a.activity;
+    html = `<strong>${esc(hit.agent.name)}</strong> <span class="hint">${esc(words(hit.agent.role || ""))}</span>
+      <span class="hc-line"><span class="chip" data-activity="${esc(state || "idle")}">${esc(ACTIVITY_LABEL[state] || state || "")}</span> ${esc(PLACE_TEXT[p.where] || "")}</span>
+      ${selectedId === hit.agent.id ? "" : `<span class="hc-tip">Click to select · double-click to follow</span>`}`;
+  } else {
+    html = esc(hit.label || "");
+  }
+  card.innerHTML = html;
+  card.hidden = false;
+  const pad = 14;
+  const w = card.offsetWidth;
+  const h = card.offsetHeight;
+  const x = Math.min(at.x + pad, window.innerWidth - w - 8);
+  const y = at.y + pad + h > window.innerHeight - 8 ? at.y - h - pad : at.y + pad;
+  card.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+
+// ---------------------------------------------------------------- settings: light, floor, sound
+
+const LIGHT_ORDER = ["auto", "dawn", "day", "dusk", "night"];
+const LIGHT_NAME = { auto: "Clock", dawn: "Dawn", day: "Day", dusk: "Dusk", night: "Night" };
+let lightTimer = 0;
+
+function applyPrefsToScene() {
+  if (!scene) return;
+  scene.setLight(lightFor(currentPhase(prefs.light)));
+  scene.setDisplay({ names: prefs.names, bubbles: prefs.bubbles, pet: prefs.pet, idleLife: prefs.idleLife });
+  clearTimeout(lightTimer);
+  if (prefs.light === "auto") {
+    // follow the clock: look again at the next minute
+    lightTimer = setTimeout(() => {
+      applyPrefsToScene();
+      if (openTab === "settings") renderSettings();
+    }, msToNextCheck());
+  }
+}
+
+function setPref(key, value) {
+  prefs = { ...prefs, [key]: value };
+  savePrefs(prefs);
+  applyPrefsToScene();
+  renderSettings();
+}
+
+function cycleLight() {
+  const next = LIGHT_ORDER[(LIGHT_ORDER.indexOf(prefs.light) + 1) % LIGHT_ORDER.length];
+  setPref("light", next);
+  toast(next === "auto" ? `Light: follows your clock (${currentPhase("auto")} now)` : `Light: ${LIGHT_NAME[next].toLowerCase()}`);
+}
+
+function renderSettings() {
+  for (const b of $("set-light").querySelectorAll("[data-light]")) {
+    b.setAttribute("aria-checked", String(b.dataset.light === prefs.light));
+  }
+  $("set-light-now").textContent = prefs.light === "auto"
+    ? `Following your clock: it is ${currentPhase("auto")} in the office now.`
+    : "Fixed. Choose Clock to follow the time of day.";
+  $("set-names").checked = prefs.names;
+  $("set-bubbles").checked = prefs.bubbles;
+  $("set-idle").checked = prefs.idleLife;
+  $("set-pet").checked = prefs.pet;
+  $("set-sounds").checked = prefs.sounds;
+}
+
+function bindSettings() {
+  $("set-light").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-light]");
+    if (b) setPref("light", b.dataset.light);
+  });
+  const boxes = { "set-names": "names", "set-bubbles": "bubbles", "set-idle": "idleLife", "set-pet": "pet", "set-sounds": "sounds" };
+  for (const [id, key] of Object.entries(boxes)) {
+    $(id).addEventListener("change", (e) => setPref(key, e.target.checked));
+  }
+  $("set-sound-test").addEventListener("click", () => chime("attention"));
+  $("set-keys").addEventListener("click", openKeys);
+  $("keys-close").addEventListener("click", closeKeys);
+  $("keys").addEventListener("click", (e) => {
+    if (e.target === $("keys")) closeKeys();
+  });
+}
+
+let keysReturn = null;
+function openKeys() {
+  keysReturn = document.activeElement;
+  $("keys").hidden = false;
+  $("keys-close").focus({ preventScroll: true });
+}
+function closeKeys() {
+  $("keys").hidden = true;
+  if (keysReturn && keysReturn.focus) keysReturn.focus({ preventScroll: true });
+  keysReturn = null;
+}
+
+// Chimes: only for live news (never the backlog on load, never a replay).
+const heard = { memos: -1, pending: null, status: null };
+function chimeFor(v) {
+  if (route.mode !== "live" || !Number.isFinite(spokenAfter)) {
+    heard.memos = v.memos.length;
+    heard.pending = v.pending ? v.pending.seq ?? v.pending.kind : null;
+    heard.status = v.status;
+    return;
+  }
+  const pend = ownerPending(v);
+  const pendKey = pend ? pend.seq ?? pend.kind : null;
+  let tune = null;
+  if (isEnded(v.status) && heard.status && !isEnded(heard.status)) tune = v.status === "finished" ? "finished" : "failed";
+  else if (pendKey !== null && pendKey !== heard.pending) tune = "attention";
+  else if (heard.memos >= 0 && v.memos.length > heard.memos) tune = "memo";
+  heard.memos = v.memos.length;
+  heard.pending = pendKey;
+  heard.status = v.status;
+  if (tune && prefs.sounds) chime(tune);
 }
 
 // ---------------------------------------------------------------- voice (optional)
@@ -1877,6 +2116,9 @@ function boot() {
     $("office").dataset.lobby = "true";
   }
   bindOfficeControls();
+  bindAgentCard();
+  bindSettings();
+  renderSettings();
   loadAccount(); // connections decide whether the prompt bar can start a project
   loadLibrary(); // fills the prompt bar's template picker
   const hashTab = tabFromHash();

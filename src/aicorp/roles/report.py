@@ -44,17 +44,7 @@ def readme_status(root: Path) -> tuple[bool, str]:
 
 
 def _sandbox_note(settings: Any, events: list[Any]) -> str:
-    kind = getattr(settings, "sandbox", "")
-    if kind == "auto":
-        try:
-            from aicorp.workspace import sandbox as _sb
-
-            kind = "docker" if _sb.docker_available() else "subprocess"
-        except Exception:  # noqa: BLE001
-            kind = "subprocess"
-    if kind == "docker":
-        return "Checks ran in an isolated Docker sandbox."
-    return "Checks ran in a plain folder on this computer (no Docker isolation)."
+    return "Checks ran in the project folder on the computer running AI Corp."
 
 
 def render(services: Any, run_id: str, root: Path) -> str:

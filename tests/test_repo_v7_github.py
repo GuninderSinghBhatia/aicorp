@@ -155,8 +155,7 @@ def test_manager_over_the_github_backend_with_fakes(settings: Settings) -> None:
     from tests.test_repo_v7 import emit_verdict  # noqa: F401  (shared helper import check)
 
     s = settings.model_copy(update={"repo_backend": "github", "github_org": "acme",
-                                    "github_api_url": "https://api.test", "github_token": TOKEN,
-                                    "sandbox": "docker"})
+                                    "github_api_url": "https://api.test", "github_token": TOKEN})
     fake = FakeGitHub()
     backend = GitHubBackend(s, transport=fake.transport, git_runner=fake.git)
     store = InMemoryStore()

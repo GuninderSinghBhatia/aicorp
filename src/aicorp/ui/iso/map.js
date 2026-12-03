@@ -33,6 +33,7 @@ export function buildMap(agents) {
   const areas = [];
   const desks = {};
   const hotspots = [];
+  const rugs = []; // flat, never block: {x, y, w, h, color, round}
 
   const all = Object.values(agents);
   const ceo = all.find((a) => a.role === "ceo") || null;
@@ -42,6 +43,7 @@ export function buildMap(agents) {
 
   const area = (id, label, x, y, w, h, floor) => areas.push({ id, label, x, y, w, h, floor });
   const place = (kind, x, y, w = 1, h = 1, extra = {}) => furniture.push({ kind, x, y, w, h, ...extra });
+  const rug = (x, y, w, h, color, round = false) => rugs.push({ x, y, w, h, color, round });
 
   // ---- rooms along the back wall
   area("ceo", "CEO office", 0, 0, 9, BAND_H, "wood");
@@ -55,6 +57,10 @@ export function buildMap(agents) {
   hotspots.push({ kind: "owner", x: 6, y: 3, w: 1, h: 2 });
   place("plant", 8, 0);
   place("plant", 0, 6);
+  place("lamp", 0, 0);
+  place("filing", 7, 0);
+  place("bin", 7, 3);
+  rug(2, 2, 5, 3, "#a8584a");
 
   area("meeting", "Meeting room", 9, 0, 10, BAND_H, "carpet");
   place("meeting_table", 12, 2, 3, 2);
@@ -69,6 +75,7 @@ export function buildMap(agents) {
   ];
   place("plant", 9, 0);
   place("plant", 18, 6);
+  rug(11, 1, 5, 4, "#5a6aa8");
 
   area("break", "Break room", 19, 0, 9, BAND_H, "wood");
   place("sofa", 20, 1, 2, 1);
@@ -77,6 +84,12 @@ export function buildMap(agents) {
   place("vending", 25, 0);
   place("cooler", 26, 0);
   place("plant", 27, 6);
+  place("fridge", 27, 0);
+  place("arcade", 27, 3);
+  place("beanbag", 25, 5, 1, 1, { color: "#5f9a52" });
+  place("beanbag", 26, 5, 1, 1, { color: "#d9a03a" });
+  place("lamp", 19, 6);
+  rug(20, 2, 3, 3, "#d9a95a", true);
   const breakSpots = [
     { x: 20, y: 2, facing: "s" }, { x: 21, y: 2, facing: "s" },
     { x: 24, y: 1, facing: "n" }, { x: 22, y: 3, facing: "w" },
@@ -97,12 +110,14 @@ export function buildMap(agents) {
     desks[a.id] = { x: dx, y: dy + 1, facing: "n" };
   });
   place("shelf", 5, top, 2, 1);
+  place("lamp", 7, top);
 
   const srvY = top + indH + 1;
   area("server", "Sandbox servers", 0, srvY, 8, 5, "tile");
   place("rack", 2, srvY + 1, 1, 1, { id: "rack0" });
   place("rack", 4, srvY + 1, 1, 1, { id: "rack1" });
   place("plant", 7, srvY + 4);
+  place("printer", 6, srvY + 1);
 
   // ---- team areas: bands of two areas, four desks wide, growing towards the viewer
   let bandTop = top;
@@ -143,14 +158,14 @@ export function buildMap(agents) {
   }
 
   const walls = [];
-  for (let x = 0; x < COLS; x++) walls.push({ x, y: -1, side: "back", kind: x === 7 ? "clock" : x === 23 ? "picture" : x % 4 === 2 ? "window" : "plain" });
+  for (let x = 0; x < COLS; x++) walls.push({ x, y: -1, side: "back", kind: x === 7 ? "clock" : x === 23 ? "picture" : x === 13 ? "screen" : x === 21 ? "tv" : x % 4 === 2 ? "window" : "plain" });
   for (let y = 0; y < rows; y++) {
     walls.push({ x: -1, y, side: "left", kind: y === DOOR_Y ? "door" : y === 12 ? "picture" : y % 4 === 2 ? "window" : "plain" });
   }
 
   const entrance = { x: 0, y: DOOR_Y };
   return {
-    cols: COLS, rows, floor: floorKind, walls, furniture, blocked, areas, desks,
+    cols: COLS, rows, floor: floorKind, walls, furniture, rugs, blocked, areas, desks,
     meetingSeats, breakSpots, entrance, exit: { ...entrance }, ownerSeat, hotspots,
   };
 }
