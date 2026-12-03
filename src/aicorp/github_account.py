@@ -65,7 +65,7 @@ def token(home: Path) -> str | None:
     kr = credentials._keyring()
     if kr is not None:
         try:
-            if t := kr.get_password(credentials.KEYRING_SERVICE, KEYRING_USER):
+            if t := kr.get_password(credentials.keyring_service(), KEYRING_USER):
                 return t
         except Exception:  # noqa: BLE001
             _log.warning("could not read the keyring for the GitHub token")
@@ -79,7 +79,7 @@ def _method(home: Path) -> str:
     kr = credentials._keyring()
     if kr is not None:
         try:
-            if kr.get_password(credentials.KEYRING_SERVICE, KEYRING_USER):
+            if kr.get_password(credentials.keyring_service(), KEYRING_USER):
                 return "keyring"
         except Exception:  # noqa: BLE001
             pass
@@ -92,7 +92,7 @@ def save_token(home: Path, value: str) -> str:
     kr = credentials._keyring()
     if kr is not None:
         try:
-            kr.set_password(credentials.KEYRING_SERVICE, KEYRING_USER, value)
+            kr.set_password(credentials.keyring_service(), KEYRING_USER, value)
             _remove_file(home)
             return "keyring"
         except Exception:  # noqa: BLE001
@@ -121,8 +121,8 @@ def clear_token(home: Path) -> bool:
     kr = credentials._keyring()
     if kr is not None:
         try:
-            if kr.get_password(credentials.KEYRING_SERVICE, KEYRING_USER):
-                kr.delete_password(credentials.KEYRING_SERVICE, KEYRING_USER)
+            if kr.get_password(credentials.keyring_service(), KEYRING_USER):
+                kr.delete_password(credentials.keyring_service(), KEYRING_USER)
                 removed = True
         except Exception:  # noqa: BLE001
             pass

@@ -30,6 +30,7 @@ from aicorp.api.schemas import (
     SayRequest,
     StartRunRequest,
 )
+from aicorp.desktop import is_desktop
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import Event
 
@@ -222,7 +223,12 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "fake": fake, "demo": (demo or "todo") if fake else None}
+        return {
+            "ok": True,
+            "fake": fake,
+            "demo": (demo or "todo") if fake else None,
+            "desktop": is_desktop(),
+        }
 
     @app.get("/api/runs", response_model=list[RunSummary])
     def list_runs() -> list[RunSummary]:

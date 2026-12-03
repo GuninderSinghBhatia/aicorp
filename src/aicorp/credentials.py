@@ -26,9 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from aicorp.desktop import keyring_service
+
 _log = logging.getLogger(__name__)
 
-KEYRING_SERVICE = "aicorp"
 KEYRING_USER = "anthropic-api-key"
 ENV_VAR = "ANTHROPIC_API_KEY"
 # Console keys look like sk-ant-api03-<base64url>; admin keys (sk-ant-admin...) cannot
@@ -89,7 +90,7 @@ def _read_keyring() -> str | None:
     if kr is None:
         return None
     try:
-        return kr.get_password(KEYRING_SERVICE, KEYRING_USER) or None
+        return kr.get_password(keyring_service(), KEYRING_USER) or None
     except Exception:  # noqa: BLE001
         _log.warning("could not read the keyring (%s)", "error")
         return None
@@ -147,7 +148,7 @@ def save_key(home: Path, key: str) -> str:
     kr = _keyring()
     if kr is not None:
         try:
-            kr.set_password(KEYRING_SERVICE, KEYRING_USER, key)
+            kr.set_password(keyring_service(), KEYRING_USER, key)
             _remove_file(home)  # one place only
             return "keyring"
         except Exception:  # noqa: BLE001 - fall through to the file
@@ -178,8 +179,8 @@ def clear_key(home: Path) -> bool:
     kr = _keyring()
     if kr is not None:
         try:
-            if kr.get_password(KEYRING_SERVICE, KEYRING_USER):
-                kr.delete_password(KEYRING_SERVICE, KEYRING_USER)
+            if kr.get_password(keyring_service(), KEYRING_USER):
+                kr.delete_password(keyring_service(), KEYRING_USER)
                 removed = True
         except Exception:  # noqa: BLE001
             pass

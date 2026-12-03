@@ -85,7 +85,12 @@ def _sse(client: TestClient, url: str, headers: dict[str, str] | None = None
 
 def test_health(api: tuple[TestClient, ThreadRunController]) -> None:
     client, _ = api
-    assert client.get("/api/health").json() == {"ok": True, "fake": True, "demo": "todo"}
+    assert client.get("/api/health").json() == {
+        "ok": True,
+        "fake": True,
+        "demo": "todo",
+        "desktop": False,
+    }
 
 
 def test_unknown_run_is_404(api: tuple[TestClient, ThreadRunController]) -> None:
