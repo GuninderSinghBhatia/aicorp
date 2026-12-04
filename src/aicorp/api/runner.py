@@ -15,7 +15,13 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from aicorp.api.contracts import Busy, WrongState
-from aicorp.api.schemas import ApproveRequest, RunSummary, SayRequest, StartRunRequest
+from aicorp.api.schemas import (
+    ApproveRequest,
+    ReviewRequest,
+    RunSummary,
+    SayRequest,
+    StartRunRequest,
+)
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import EventType
 from aicorp.models.org import new_id
@@ -54,6 +60,17 @@ def meeting_seat_waiting(services: Services, run_id: str) -> bool:
     return last.type == EventType.HUMAN_INTERRUPT and last.payload.get("kind") == "meeting"
 
 
+def review_waiting(services: Services, run_id: str) -> str | None:
+    """"version_review" or "tasks_review" when the run's latest owner prompt is one of
+    those and is unanswered; else None."""
+    events = services.store.events.query(
+        run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
+    if not events or events[-1].type != EventType.HUMAN_INTERRUPT:
+        return None
+    kind = events[-1].payload.get("kind")
+    return kind if kind in ("version_review", "tasks_review") else None
+
+
 class ThreadRunController:
     def __init__(self, settings: Settings, *, fake: bool = False,
                  demo: str | None = None) -> None:
@@ -70,7 +87,8 @@ class ThreadRunController:
 
     # ---- helpers ------------------------------------------------------------------
 
-    def _company(self, *, skip_planning: bool) -> Company:
+    def _company(self, *, skip_planning: bool, mode: str = "project",
+                 style: str = "one_shot") -> Company:
         from aicorp.cli import services_for
         from aicorp.runtime.company import Company
 
@@ -78,8 +96,14 @@ class ThreadRunController:
         # action its own copy so concurrent runs never see each other's changes.
         settings = self.settings.model_copy(deep=True)
         services = services_for(settings, fake=self.fake, skip_planning=skip_planning,
-                                demo=self.demo)
+                                demo=self.demo, mode=mode, style=style)
         return Company(services)
+
+    def _mode_of(self, run_id: str) -> tuple[str, str]:
+        from aicorp.runtime import modes
+
+        wm = modes.work_mode(self.services, run_id)
+        return wm.mode, wm.style
 
     def _reserve(self, run_id: str) -> None:
         """Take the run's action slot (caller holds self._lock)."""
@@ -88,13 +112,15 @@ class ThreadRunController:
         self._active[run_id] = None  # reserved; the thread is set by _launch
 
     def _launch(self, run_id: str, action: str, body: Callable[[Company], Any], *,
-                skip_planning: bool) -> threading.Thread:
+                skip_planning: bool, mode: tuple[str, str] | None = None
+                ) -> threading.Thread:
         """Run body(company) in a background thread; the slot is already reserved."""
 
         def target() -> None:
             company: Company | None = None
             try:
-                company = self._company(skip_planning=skip_planning)
+                m, s = mode if mode is not None else self._mode_of(run_id)
+                company = self._company(skip_planning=skip_planning, mode=m, style=s)
                 with self._lock:
                     self._action_services[run_id] = company.services
                 body(company)
@@ -157,8 +183,8 @@ class ThreadRunController:
         thread = self._launch(
             run_id, "start",
             lambda c: c.start(req.goal, budget_usd=req.budget_usd, template=template,
-                              run_id=run_id),
-            skip_planning=False)
+                              run_id=run_id, mode=req.mode, style=req.style),
+            skip_planning=False, mode=(req.mode, req.style))
         deadline = time.monotonic() + START_WAIT_S
         while time.monotonic() < deadline:
             try:
@@ -236,6 +262,59 @@ class ThreadRunController:
                              subject="Message from the owner (your client)", body=text))
         _log.info("api message to the CEO of run %s", run_id, extra={"run_id": run_id})
 
+    def review(self, run_id: str, req: ReviewRequest) -> None:
+        """Answer the run's version_review or tasks_review checkpoint."""
+        with self._lock:
+            run = self.services.store.get_run(run_id)  # NotFound
+            self._reserve(run_id)
+            kind = review_waiting(self.services, run_id)
+            ok = {"version_review": ("continue", "stop"), "tasks_review": ("add", "finish")}
+            if run.status in TERMINAL_STATUSES or kind is None or req.action not in ok[kind]:
+                self._active.pop(run_id, None)
+                what = kind.replace("_", " ") if kind else "no review"
+                raise WrongState(f"run {run_id} is not waiting for that answer ({what})")
+            if req.action == "add" and not req.text.strip():
+                self._active.pop(run_id, None)
+                raise WrongState("give the new tasks to add")
+        answer: dict[str, Any] = {
+            "continue": {"continue": True, "note": req.note},
+            "stop": {"continue": False},
+            "add": {"add": req.text.strip()},
+            "finish": {"finish": True},
+        }[req.action]
+        _log.info("api review run %s: %s", run_id, req.action, extra={"run_id": run_id})
+        self._launch(run_id, "review", lambda c: c.respond(run_id, answer),
+                     skip_planning=True)
+
+    def add_tasks(self, run_id: str, text: str) -> None:
+        """Tasks mode: new tasks while the team works (a memo the CEO turns into tasks), or
+        at the tasks review (same as answering it with "add")."""
+        from aicorp.models.memos import Memo
+        from aicorp.models.org import OWNER
+        from aicorp.runtime.graph import new_tasks_body
+
+        store = self.services.store
+        run = store.get_run(run_id)  # NotFound
+        if self._mode_of(run_id)[0] != "tasks":
+            raise WrongState(f"run {run_id} is not a tasks run")
+        if review_waiting(self.services, run_id) == "tasks_review" and not self.busy(run_id):
+            self.review(run_id, ReviewRequest(action="add", text=text))
+            return
+        if run.status != "running" or run.killed:
+            raise WrongState(f"run {run_id} is not working (status: {run.status})")
+        ceo = next((a for a in store.list_agents(run_id)
+                    if a.role == "ceo" and a.status != "retired"), None)
+        if ceo is None:
+            raise WrongState(f"run {run_id} has no CEO")
+        store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                             subject="New tasks from the owner", body=new_tasks_body(text)))
+
+    def tasks(self, run_id: str) -> list[dict[str, Any]]:
+        from aicorp.runtime import tasks as tasks_mod
+
+        self.services.store.get_run(run_id)  # NotFound
+        return [t.model_dump() for t in tasks_mod.board(self.services, run_id)]
+
     def kill(self, run_id: str, reason: str) -> None:
         run = self.services.store.get_run(run_id)  # NotFound
         if run.status in TERMINAL_STATUSES:
@@ -293,6 +372,8 @@ class ThreadRunController:
             spent_usd=store.run_spent(run_id),
             created_at=started[0].ts if started else run.created_at,
             busy=self.busy(run_id),
+            mode=self._mode_of(run_id)[0],
+            style=self._mode_of(run_id)[1],
         )
 
     def summaries(self) -> list[RunSummary]:

@@ -27,8 +27,10 @@ from aicorp.api.schemas import (
     KillRequest,
     MessageRequest,
     RunSummary,
+    ReviewRequest,
     SayRequest,
     StartRunRequest,
+    TasksRequest,
 )
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import Event
@@ -297,6 +299,23 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     def message(run_id: str, req: MessageRequest) -> ActionAccepted:
         ctl.message(run_id, req.text)
         return ActionAccepted(run_id=run_id, action="message")
+
+    @app.post("/api/runs/{run_id}/review", status_code=202, response_model=ActionAccepted)
+    def review(run_id: str, req: ReviewRequest) -> ActionAccepted:
+        """Work modes: answer "version ready" (continue / stop) or "tasks done" (add /
+        finish)."""
+        ctl.review(run_id, req)
+        return ActionAccepted(run_id=run_id, action="review")
+
+    @app.post("/api/runs/{run_id}/tasks", status_code=202, response_model=ActionAccepted)
+    def add_tasks(run_id: str, req: TasksRequest) -> ActionAccepted:
+        ctl.add_tasks(run_id, req.text)
+        return ActionAccepted(run_id=run_id, action="tasks")
+
+    @app.get("/api/runs/{run_id}/tasks")
+    def get_tasks(run_id: str) -> list[dict[str, Any]]:
+        _known(run_id)
+        return ctl.tasks(run_id)
 
     @app.post("/api/runs/{run_id}/kill", status_code=200, response_model=ActionAccepted)
     def kill(run_id: str, req: KillRequest | None = None) -> ActionAccepted:

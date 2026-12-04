@@ -19,6 +19,31 @@ class StartRunRequest(BaseModel):
                                      allow_inf_nan=False)
     # None: "auto" for the content demo, else "code_company" (same defaults as the CLI).
     template: str | None = None
+    # Work modes (2026-12-04): build a project (one shot or in versions) or complete tasks.
+    mode: Literal["project", "tasks"] = "project"
+    style: Literal["one_shot", "versions"] = "one_shot"
+
+
+class ReviewRequest(BaseModel):
+    """Answer a version_review (continue / stop) or a tasks_review (add / finish)."""
+
+    action: Literal["continue", "stop", "add", "finish"]
+    note: str = Field(default="", max_length=2000)  # feedback for the next version
+    text: str = Field(default="", max_length=4000)  # new tasks (action "add")
+
+
+class TasksRequest(BaseModel):
+    """New tasks for a tasks-mode run (one per line is fine; the CEO turns them into tasks)."""
+
+    text: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("no tasks given")
+        return v
 
 
 class ApproveRequest(BaseModel):
@@ -55,7 +80,7 @@ class KillRequest(BaseModel):
 
 class ActionAccepted(BaseModel):
     run_id: str
-    action: Literal["start", "approve", "say", "kill", "message"]
+    action: Literal["start", "approve", "say", "kill", "message", "review", "tasks"]
 
 
 class RunSummary(BaseModel):
@@ -68,6 +93,8 @@ class RunSummary(BaseModel):
     spent_usd: float
     created_at: datetime | None = None  # ts of run.started
     busy: bool = False  # an API action (start/approve/say) is running for this run
+    mode: Literal["project", "tasks"] = "project"  # work modes (2026-12-04)
+    style: Literal["one_shot", "versions"] = "one_shot"
 
 
 class VoiceConfig(BaseModel):

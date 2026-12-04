@@ -19,9 +19,15 @@ Rules:
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
-from aicorp.api.schemas import ApproveRequest, RunSummary, SayRequest, StartRunRequest
+from aicorp.api.schemas import (
+    ApproveRequest,
+    ReviewRequest,
+    RunSummary,
+    SayRequest,
+    StartRunRequest,
+)
 from aicorp.errors import AicorpError
 
 
@@ -53,6 +59,18 @@ class RunController(Protocol):
     def message(self, run_id: str, text: str) -> None:
         """Put a memo from the owner in the CEO's inbox (the dispatcher gives the CEO a
         turn to read it). NotFound / WrongState (the run is not working, or has no CEO)."""
+        ...
+
+    def review(self, run_id: str, req: ReviewRequest) -> None:
+        """Work modes: answer a version_review / tasks_review. WrongState otherwise."""
+        ...
+
+    def add_tasks(self, run_id: str, text: str) -> None:
+        """Work modes: new tasks for a tasks run. WrongState for other runs."""
+        ...
+
+    def tasks(self, run_id: str) -> list[dict[str, Any]]:
+        """Work modes: the derived task board."""
         ...
 
     def kill(self, run_id: str, reason: str) -> None:

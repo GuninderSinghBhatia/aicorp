@@ -65,6 +65,21 @@ def build_parser() -> argparse.ArgumentParser:
                      help="skip your seat in milestone meetings (implied by --yes)")
     run.add_argument("--demo", choices=DEMOS, default="todo",
                      help="which scripted demo company --fake plays (default: todo)")
+    run.add_argument("--mode", choices=("project", "tasks"), default="project",
+                     help="build a project, or complete a list of tasks (one per line)")
+    run.add_argument("--versions", action="store_true",
+                     help="build the project in versions, basic first; you review each one")
+
+    rv = sub.add_parser("review", help="answer a 'version ready' or 'tasks done' checkpoint")
+    rv.add_argument("run_id")
+    rvg = rv.add_mutually_exclusive_group(required=True)
+    rvg.add_argument("--continue", dest="go", action="store_true",
+                     help="build the next version")
+    rvg.add_argument("--stop", action="store_true", help="stop after this version")
+    rvg.add_argument("--add", default=None, metavar="TASKS", help="add more tasks")
+    rvg.add_argument("--finish", action="store_true", help="finish the tasks run")
+    rv.add_argument("--note", default="", help="feedback for the next version")
+    rv.add_argument("--fake", action="store_true")
 
     ap = sub.add_parser("approve", help="approve (or reject) a proposed org chart")
     ap.add_argument("run_id")
@@ -243,6 +258,7 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "eval": _cmd_eval,
         "eval-results": _cmd_eval_results,
         "say": _cmd_say,
+        "review": _cmd_review,
         "serve": _cmd_serve,
         "replay": _cmd_replay,
         "audit": _cmd_audit,
@@ -389,11 +405,14 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     except credentials.CredentialError as exc:
         _err(str(exc))
         return EXIT_USAGE
+    style = "versions" if args.versions else "one_shot"
     company = Company(_services(settings, fake=args.fake, skip_planning=False,
-                                demo=args.demo))
+                                demo=args.demo, mode=args.mode, style=style))
     template = args.template or ("auto" if args.fake and args.demo == "content"
                                  else "code_company")
-    report = company.start(args.goal, budget_usd=args.budget, template=template)
+    mode_kw = ({} if (args.mode, style) == ("project", "one_shot")
+               else {"mode": args.mode, "style": style})
+    report = company.start(args.goal, budget_usd=args.budget, template=template, **mode_kw)
     _out(f"run_id: {report.run_id}")
     _out(f"Goal: {report.goal}")
     if not report.awaiting_approval:
@@ -434,7 +453,7 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
 def _cmd_approve(args: argparse.Namespace, settings: Settings) -> int:
     # Planning already happened in `aicorp run`, so the scripted CEO skips propose_org.
     company = Company(_services(settings, fake=args.fake, skip_planning=True,
-                                demo=args.demo))
+                                demo=args.demo, **_mode_kw(settings, args.run_id)))
     current = company.report(args.run_id)
     if not current.awaiting_approval:
         _err(f"run {args.run_id} is not awaiting approval (status: {current.status})")
@@ -520,7 +539,7 @@ def _cmd_replay(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _services(settings: Settings, *, fake: bool, skip_planning: bool = False,
-              demo: str = "todo") -> Services:
+              demo: str = "todo", mode: str = "project", style: str = "one_shot") -> Services:
     """Real components. fake=True swaps in the scripted demo LLM (`demo`: todo or
     shortener) and prices every role on the fake model, so the org chart and cost report
     do not claim a real model. `demo` is ignored without fake."""
@@ -530,6 +549,16 @@ def _services(settings: Settings, *, fake: bool, skip_planning: bool = False,
 
     for role in list(settings.role_models):
         settings.role_models[role] = FAKE_MODEL
+    # Work modes: the scripted companies for "complete tasks" and "in versions".
+    if mode == "tasks":
+        from aicorp.demo.tasks_script import build_tasks_demo_llm
+
+        return build_services(settings, llm=build_tasks_demo_llm(skip_planning=skip_planning))
+    if style == "versions":
+        from aicorp.demo.versions_script import build_versions_demo_llm
+
+        return build_services(settings,
+                              llm=build_versions_demo_llm(skip_planning=skip_planning))
     if demo == "content":
         return build_services(settings,
                               llm=build_content_demo_llm(skip_planning=skip_planning))
@@ -843,11 +872,62 @@ def _meeting_loop(company: Company, report: RunReport, *, skip: bool,
                 report = company.respond(report.run_id,
                                          {"say": text} if text else {"skip": True})
                 continue
-        _out("The meeting is waiting for you. Answer with:")
+        _out("The meeting is waiting for you. Answer with:")  # runs from before work modes
         _out(f'  aicorp say {report.run_id} "your words"{flags}')
         _out(f"  aicorp say {report.run_id} --skip{flags}")
         return report
+    _print_review(report, flags)
     return report
+
+
+def _print_review(report: RunReport, flags: str = "") -> None:
+    """Work modes: say how to answer a version / tasks checkpoint."""
+    p = report.pending or {}
+    if p.get("kind") == "version_review":
+        _out(f"Version {int(p.get('index', 0)) + 1} of {p.get('total')} ({p.get('name')}) is "
+             f"ready: {p.get('summary') or 'see the workspace'}")
+        _out(f"  aicorp review {report.run_id} --continue [--note \"feedback\"]{flags}"
+             f"   (build {p.get('next_name')})")
+        _out(f"  aicorp review {report.run_id} --stop{flags}")
+    elif p.get("kind") == "tasks_review":
+        _out(f"Tasks finished: {p.get('passed')} passed, {p.get('failed')} failed.")
+        for task in p.get("tasks") or []:
+            _out(f"  {task.get('id')}  {task.get('status'):7}  {task.get('title')}")
+        _out(f'  aicorp review {report.run_id} --add "more tasks"{flags}')
+        _out(f"  aicorp review {report.run_id} --finish{flags}")
+
+
+def _mode_kw(settings: Settings, run_id: str) -> dict[str, str]:
+    from aicorp.runtime import modes
+
+    try:
+        wm = modes.work_mode(_offline_services(settings), run_id)
+    except Exception:  # noqa: BLE001 - unknown run: the command reports it next
+        return {}
+    return {"mode": wm.mode, "style": wm.style}
+
+
+def _cmd_review(args: argparse.Namespace, settings: Settings) -> int:
+    company = Company(_services(settings, fake=args.fake, skip_planning=True,
+                                **_mode_kw(settings, args.run_id)))
+    current = company.report(args.run_id)
+    kind = (current.pending or {}).get("kind")
+    if args.go or args.stop:
+        if kind != "version_review":
+            _err(f"run {args.run_id} is not waiting for a version review")
+            return EXIT_USAGE
+        answer: dict[str, Any] = {"continue": bool(args.go), "note": args.note}
+    else:
+        if kind != "tasks_review":
+            _err(f"run {args.run_id} is not waiting for a tasks review")
+            return EXIT_USAGE
+        answer = {"add": args.add} if args.add else {"finish": True}
+    report = company.respond(args.run_id, answer)
+    if report.pending is not None:
+        _print_review(report, " --fake" if args.fake else "")
+        return EXIT_OK
+    _print_final(report)
+    return _exit_code(report)
 
 
 def _cmd_say(args: argparse.Namespace, settings: Settings) -> int:
