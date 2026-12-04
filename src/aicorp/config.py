@@ -14,6 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from aicorp import desktop
 from aicorp.models.org import Limits
 
 # Model id used by the fake LLM in tests. Priced so tests exercise real dollar math.
@@ -199,6 +200,11 @@ class Settings(BaseModel):
         from `aicorp routing apply`) applies below AICORP_MODEL_STRONG / _CHEAP."""
         home = Path(os.environ.get("AICORP_HOME", Path.cwd() / ".aicorp"))
         s = cls(home=home)
+        if desktop.is_desktop():
+            # The desktop app runs Claude on the owner's plan only (Connect offers no
+            # Console API models), so its default seats are the plan versions.
+            s.role_models = {role: m.replace("anthropic:", "claude-plan:", 1)
+                             for role, m in s.role_models.items()}
         if b := os.environ.get("AICORP_BUDGET_USD"):
             s.limits = s.limits.model_copy(update={"company_budget_usd": float(b)})
         # V6 S2: <home>/routing.json (`aicorp routing apply`) sets per-role models, below

@@ -80,3 +80,42 @@ def test_python_dash_m_aicorp_runs_the_cli() -> None:
     r = subprocess.run([sys.executable, "-m", "aicorp", "--help"], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     assert "serve" in r.stdout
+
+
+def test_desktop_seats_default_to_claude_plan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    # The Connect panel offers only Claude plan models, so a fresh desktop install must not
+    # quietly run its seats on Console API models (which need a funded API key).
+    for var in ("AICORP_MODEL_STRONG", "AICORP_MODEL_CHEAP"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AICORP_HOME", str(tmp_path))
+    monkeypatch.setenv("AICORP_DESKTOP", "1")
+    s = Settings.from_env()
+    assert s.role_models == {
+        "ceo": "claude-plan:claude-opus-5-5",
+        "tester": "claude-plan:claude-opus-5-5",
+        "default": "claude-plan:claude-haiku-5-5",
+    }
+
+
+def test_desktop_saved_model_choices_still_win(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from aicorp.config import save_model_choices
+
+    for var in ("AICORP_MODEL_STRONG", "AICORP_MODEL_CHEAP"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AICORP_HOME", str(tmp_path))
+    monkeypatch.setenv("AICORP_DESKTOP", "1")
+    save_model_choices(tmp_path, {"role_models": {"ceo": "chatgpt:gpt-5.5"}})
+    s = Settings.from_env()
+    assert s.role_models["ceo"] == "chatgpt:gpt-5.5"
+    assert s.role_models["default"] == "claude-plan:claude-haiku-5-5"
+
+
+def test_dev_seats_keep_api_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    for var in ("AICORP_MODEL_STRONG", "AICORP_MODEL_CHEAP", "AICORP_DESKTOP"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AICORP_HOME", str(tmp_path))
+    assert Settings.from_env().role_models["default"] == "anthropic:claude-haiku-5-5"
