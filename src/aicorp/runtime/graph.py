@@ -29,6 +29,7 @@ from aicorp.roles import ceo as ceo_role
 from aicorp.roles import hr as hr_role
 from aicorp.roles import templates_store
 from aicorp.roles import tester as tester_role
+from aicorp.runtime import modes
 from aicorp.runtime.agent_turn import run_agent_turn
 from aicorp.runtime.dispatcher import dispatch
 from aicorp.runtime.llm import governed_call
@@ -82,13 +83,17 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 run = store.set_run_template(run_id, name, actor_id=ceo.id, reason=why)
             template = templates_store.resolve_template(services, run.template)
             template = {**template, "handbook_lessons": _lessons(run)}  # V6 S3 hook
-            base: list[BaseMessage] = list(ceo_role.build_plan_messages(run.goal, template))
+            wm = modes.work_mode(services, run_id)
+            mode_kw = {} if wm == modes.WorkMode() else {"mode": wm.mode, "style": wm.style}
+            base: list[BaseMessage] = list(ceo_role.build_plan_messages(
+                run.goal, template, **mode_kw))
             tools = [ceo_role.propose_org_tool_schema()]
             messages = base
             for _attempt in range(2):  # one retry on an invalid proposal
                 resp = governed_call(services, ceo, messages, tools)
                 try:
                     proposal = ceo_role.parse_proposal(resp.message, template)
+                    ceo_role.check_mode_proposal(proposal, wm.mode, wm.style)
                     break
                 except ValueError as exc:
                     messages = [

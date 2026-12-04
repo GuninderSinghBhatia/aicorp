@@ -86,6 +86,15 @@ class EventType(StrEnum):
     # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
     BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
     BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
+    # Work modes (2026-12-04, docs/superpowers/specs/2026-12-04-work-modes-design.md)
+    RUN_MODE = "run.mode"  # payload: mode (project|tasks), style (one_shot|versions)
+    STAGE_STARTED = "stage.started"  # a version starts: index (0-based), name
+    STAGE_PASSED = "stage.passed"  # a version passed its tests: index, verdict_event_id
+    TASK_ADDED = "task.added"  # task_id, title, spec, acceptance_criteria, added_by
+    TASK_ASSIGNED = "task.assigned"  # task_id, agent_id, agent_name
+    TASK_DONE = "task.done"  # task_id, agent_id, summary, commit
+    TASK_VERDICT = "task.verdict"  # task_id, passed, failures, attempt, commit
+    TASK_FAILED = "task.failed"  # task_id, reason (out of attempts)
 
 
 class Event(BaseModel):

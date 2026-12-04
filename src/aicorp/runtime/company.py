@@ -17,6 +17,7 @@ from aicorp.models.events import EventType
 from aicorp.models.org import SYSTEM, OrgProposal
 from aicorp.models.run import Run, RunStatus, Verdict
 from aicorp.roles import ceo as ceo_role
+from aicorp.runtime import modes
 from aicorp.runtime.graph import build_graph, graph_config
 from aicorp.runtime.run_ops import end_run, latest_event, run_settings
 from aicorp.services import Services
@@ -58,7 +59,7 @@ class Company:
 
     def start(
         self, goal: str, *, budget_usd: float | None = None, template: str = "code_company",
-        run_id: str | None = None,
+        run_id: str | None = None, mode: str = "project", style: str = "one_shot",
     ) -> RunReport:
         """Create the run (store.create_run emits run.started), CEO agent and workspace,
         then run the graph until human_gate interrupts (awaiting_approval=True) or the run
@@ -70,7 +71,10 @@ class Company:
         if run_id is not None:
             fields["id"] = run_id
         run = s.store.create_run(Run(**fields))
+        wm = modes.WorkMode(mode=mode, style=style).normalised()  # ValueError on bad values
+        modes.record_mode(s, run.id, wm)
         ceo = ceo_role.ceo_agent_spec(run.id, run_settings(s.settings, run))
+        ceo = ceo.model_copy(update={"tools": modes.tools_for_mode(ceo.role, ceo.tools, wm)})
         s.store.add_agent(ceo, actor_id=SYSTEM)
         s.workspaces.create(run.id)
         initial: dict[str, Any] = {

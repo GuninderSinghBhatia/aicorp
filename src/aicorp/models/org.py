@@ -73,6 +73,23 @@ class RoleProposal(BaseModel):
     max_children: int = Field(default=0, ge=0)
 
 
+class VersionPlan(BaseModel):
+    """One version of a project built in versions (work modes, 2026-12-04)."""
+
+    name: str = Field(description="Short name, e.g. Basic, Standard, Advanced.")
+    goal: str = Field(description="One line: what this version adds.")
+    spec: str = Field(description="What this version must do, precise enough to test.")
+    acceptance_criteria: list[str]
+
+
+class TaskPlan(BaseModel):
+    """One task of a tasks-mode run (work modes, 2026-12-04)."""
+
+    title: str
+    spec: str = Field(description="What the task must do, precise enough to test.")
+    acceptance_criteria: list[str]
+
+
 class OrgProposal(BaseModel):
     """What ceo_plan produces and the owner approves at human_gate.
 
@@ -90,6 +107,10 @@ class OrgProposal(BaseModel):
     # V3: for non-code deliverables (content templates) the tester scores the output
     # against this rubric. Shown to the owner at approval time.
     rubric: list[str] = Field(default_factory=list)
+    # Work modes (2026-12-04): a roadmap for "in versions" projects (basic first, advanced
+    # last) or the task list for "complete tasks" runs. Empty for one-shot projects.
+    versions: list[VersionPlan] = Field(default_factory=list)
+    tasks: list[TaskPlan] = Field(default_factory=list)
 
 
 class HireRequest(BaseModel):
