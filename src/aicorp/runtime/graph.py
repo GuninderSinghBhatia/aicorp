@@ -275,32 +275,26 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
 
     # ---- meeting_node (V3) ----------------------------------------------------------
     def meeting_node(state: CompanyState) -> Command:
-        """One round per execution: participants speak, then ONE interrupt() for the
-        owner's seat. The node re-runs from the top on resume, so every meetings.* call is
-        idempotent. After max_rounds the CEO writes the decision; back to the dispatcher."""
+        """Work modes (2026-12-04): meetings are for the agents only. Every round runs and
+        the CEO writes the notes in one execution; the owner is never asked. Each
+        meetings.* call is idempotent, so a resume from checkpoint repeats nothing.
+        A run parked at an owner seat from before this change still has its interrupt in
+        the checkpoint; that older path is answered by the "say" action and lands here
+        again, where the meeting now simply finishes."""
         run_id = state["run_id"]
         m = dict(state.get("meeting") or {})
         try:
             info = meetings.open_meeting(services, run_id, m["trigger"])
-            rnd = int(m.get("round", 1))
-            meetings.run_round(services, run_id, info.id, rnd)
-            prompt = meetings.human_seat_prompt(services, run_id, info.id, rnd)
+            for rnd in range(1, info.max_rounds + 1):
+                meetings.run_round(services, run_id, info.id, rnd)
+                if store.is_killed(run_id):
+                    return _killed(run_id)
+            meetings.close_meeting(services, run_id, info.id)
         except (Halted, TurnAborted) as exc:
             return _halt(run_id, exc)
         except NotImplementedError:
-            return Command(goto="dispatcher", update={"meeting": None})
-        answer = interrupt(prompt)
-        if store.is_killed(run_id):
-            return _killed(run_id)
-        try:
-            meetings.record_human(services, run_id, info.id, rnd, answer)
-            if rnd >= info.max_rounds:
-                meetings.close_meeting(services, run_id, info.id)
-                return Command(goto="dispatcher", update={"meeting": None, "phase": "building"})
-        except (Halted, TurnAborted) as exc:
-            return _halt(run_id, exc)
-        return Command(goto="meeting_node",
-                       update={"meeting": {**m, "id": info.id, "round": rnd + 1}})
+            pass
+        return Command(goto="dispatcher", update={"meeting": None, "phase": "building"})
 
     def agent_turn(inp: AgentTurnInput) -> dict[str, Any]:
         line = run_agent_turn(services, inp["run_id"], inp["agent_id"], inp.get("superstep"))

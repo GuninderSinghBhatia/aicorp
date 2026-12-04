@@ -108,7 +108,7 @@ class Settings(BaseModel):
     # Strategy meetings (Part C 2.10). Empty list = no meetings.
     meeting_triggers: list[str] = Field(
         default_factory=lambda: ["after_planning", "first_build", "before_delivery"])
-    meeting_max_rounds: int = 2
+    meeting_max_rounds: int = 1  # work modes: one short round, agents only
     # Share of the tester's acceptance tests kept hidden from the team.
     hidden_test_fraction: float = 0.5
 

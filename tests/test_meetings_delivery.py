@@ -24,13 +24,7 @@ def _run(settings: Settings, llm: FakeLLM) -> tuple[Services, RunReport]:
     services = build_services(settings, llm=llm)
     company = Company(services)
     report = company.approve(company.start(DEMO_GOAL).run_id)
-    seats = 0
-    while report.pending is not None:
-        assert report.pending["kind"] == "meeting"
-        assert report.pending["trigger"] == "before_delivery"
-        seats += 1
-        report = company.respond(report.run_id, {"skip": True})
-    assert seats == 2  # one meeting, two rounds
+    assert report.pending is None  # agents-only meeting: the owner is never asked
     return services, report
 
 

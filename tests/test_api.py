@@ -23,8 +23,6 @@ WAIT_S = 60.0
 
 @pytest.fixture
 def api(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, ThreadRunController]]:
-    monkeypatch.setenv("AICORP_SANDBOX", "subprocess")
-    settings.sandbox = "subprocess"
     ctl = ThreadRunController(settings, fake=True, demo="todo")
     app = create_app(settings, fake=True, demo="todo", controller=ctl, poll_interval_s=0.02)
     with TestClient(app, base_url="http://127.0.0.1") as client:
@@ -240,20 +238,6 @@ def test_kill_halts_the_run(api: tuple[TestClient, ThreadRunController]) -> None
     assert msgs[-1] == {"event": "end", "data": {"status": "halted"}}
 
 
-def test_kill_at_a_meeting_seat_halts_the_run(
-        settings: Settings, api: tuple[TestClient, ThreadRunController]) -> None:
-    """A run waiting on the owner's meeting seat makes no LLM call, so no gate check would
-    ever stop it: kill must end it as halted itself (found in the V4 browser demo)."""
-    client, ctl = api
-    settings.meeting_triggers = ["after_planning"]
-    run_id = _start(client, ctl)
-    _approve(client, ctl, run_id)
-    assert _status(client, run_id) == "running"
-    assert client.post(f"/api/runs/{run_id}/kill", json={}).status_code == 200
-    assert _status(client, run_id) == "halted"
-    assert client.post(f"/api/runs/{run_id}/say", json={"skip": True}).status_code == 409
-
-
 def test_kill_while_an_action_runs(api: tuple[TestClient, ThreadRunController]) -> None:
     """kill never waits for the action lock: the running approve stops at its next gate."""
     client, ctl = api
@@ -270,36 +254,20 @@ def test_kill_while_an_action_runs(api: tuple[TestClient, ThreadRunController]) 
         assert "killswitch.engaged" in _types(client, run_id)
 
 
-def test_meeting_say_then_skip_meetings(settings: Settings,
-                                        api: tuple[TestClient, ThreadRunController]) -> None:
+def test_meetings_never_wait_for_the_owner(settings: Settings,
+                                           api: tuple[TestClient, ThreadRunController]) -> None:
+    """Work modes (2026-12-04): meetings are agents only. Approve runs straight to the end;
+    there is never a meeting seat to answer."""
     client, ctl = api
     settings.meeting_triggers = ["after_planning", "before_delivery"]
     run_id = _start(client, ctl)
     _approve(client, ctl, run_id)
-    # approve stops at the first meeting seat (like `aicorp approve` without a TTY).
-    assert _status(client, run_id) == "running"
-    interrupts = [e for e in client.get(f"/api/runs/{run_id}/events").json()
-                  if e["type"] == "human.interrupt"]
-    assert interrupts[-1]["payload"]["kind"] == "meeting"
-    # Approving now is the wrong state.
-    assert client.post(f"/api/runs/{run_id}/approve", json={"approved": True}).status_code == 409
-
-    r = client.post(f"/api/runs/{run_id}/say",
-                    json={"text": "Keep it to one file please", "source": "voice"})
-    assert r.status_code == 202 and r.json() == {"run_id": run_id, "action": "say"}
-    assert ctl.wait_idle(run_id, WAIT_S)
-    owner_lines = [e for e in client.get(f"/api/runs/{run_id}/events").json()
-                   if e["type"] == "meeting.message" and e["actor_id"] == "owner"]
-    assert [e["payload"]["text"] for e in owner_lines] == ["Keep it to one file please"]
-
-    if _status(client, run_id) != "finished":
-        r = client.post(f"/api/runs/{run_id}/say", json={"skip": True, "skip_meetings": True})
-        assert r.status_code == 202
-        assert ctl.wait_idle(run_id, WAIT_S)
     assert _status(client, run_id) == "finished"
-    types = _types(client, run_id)
-    assert "test.verdict" in types and types.count("meeting.decision") >= 1
-    # No seat left.
+    events = client.get(f"/api/runs/{run_id}/events").json()
+    kinds = [e["payload"]["kind"] for e in events if e["type"] == "human.interrupt"]
+    assert kinds == ["org_approval"]
+    decisions = [e for e in events if e["type"] == "meeting.decision"]
+    assert len(decisions) == 2 and all(d["payload"]["notes"]["decided"] for d in decisions)
     assert client.post(f"/api/runs/{run_id}/say", json={"skip": True}).status_code == 409
 
 

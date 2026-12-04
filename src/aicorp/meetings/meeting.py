@@ -1,8 +1,10 @@
 """Meeting mechanics. V3 stream S1 Meetings implements. Part C 2.10.
 
-Signatures FROZEN: runtime/graph.py's meeting_node calls these. The node runs ONE round
-per graph execution and calls interrupt() once for the human seat, so every function here
-must be idempotent: the node re-runs from the top when the owner answers.
+Signatures FROZEN: runtime/graph.py's meeting_node calls these. Work modes (2026-12-04):
+meetings are for the agents only. The node runs every round and closes the meeting in one
+execution, never waiting for the owner; every function here stays idempotent so a resume
+from checkpoint repeats nothing. human_seat_prompt / record_human remain only for runs that
+were already parked at a meeting seat before this change.
 
 LLM calls for meeting speech use a side identity (agent copy with name/role
 "<name>@meeting") through runtime.llm.governed_call: budget and gate still apply to the
@@ -28,10 +30,52 @@ def due_trigger(services: Services, run_id: str) -> str | None:
     enabled = set(services.settings.meeting_triggers)
     held = {e.payload.get("trigger")
             for e in _events(services, run_id, EventType.MEETING_STARTED)}
-    for trigger in MEETING_TRIGGERS:  # milestone order
-        if trigger in enabled and trigger not in held and _CHECKS[trigger](services, run_id):
+    wm = modes.work_mode(services, run_id)
+    if wm.tasks:  # a tasks run: one kickoff only
+        candidates: tuple[str, ...] = ("after_planning",)
+    elif wm.versions:
+        candidates = _versions_triggers(services, run_id)
+    else:
+        candidates = MEETING_TRIGGERS
+    for trigger in candidates:  # milestone order
+        base = "after_planning" if trigger.startswith("kickoff_v") else trigger
+        if (base in enabled and trigger not in held
+                and _CHECKS.get(base, _never)(services, run_id)):
             return trigger
     return None
+
+
+def _never(services: Services, run_id: str) -> bool:
+    return False
+
+
+def _versions_triggers(services: Services, run_id: str) -> tuple[str, ...]:
+    """Versions: a kickoff at the start of every version ("after_planning" for the first,
+    "kickoff_v<N>" after that) and a before-delivery meeting on the last version only."""
+    i = modes.current_stage(services, run_id)
+    proposal = services.store.get_run(run_id).approved_proposal
+    total = len(proposal.versions) if proposal is not None else 0
+    out = ["after_planning" if i == 0 else f"kickoff_v{i + 1}"]
+    if total and i >= total - 1:
+        out.append("before_delivery")
+    return tuple(out)
+
+
+def agenda_for(services: Services, run_id: str, trigger: str) -> str:
+    if trigger.startswith("kickoff_v"):
+        n = trigger.removeprefix("kickoff_v")
+        proposal = services.store.get_run(run_id).approved_proposal
+        name = ""
+        try:
+            name = proposal.versions[int(n) - 1].name if proposal is not None else ""
+        except (ValueError, IndexError):
+            name = ""
+        return f"Kickoff: version {n}{f' ({name})' if name else ''}, who does what"
+    if trigger == "after_planning" and modes.work_mode(services, run_id).versions:
+        proposal = services.store.get_run(run_id).approved_proposal
+        name = proposal.versions[0].name if proposal is not None and proposal.versions else ""
+        return f"Kickoff: version 1{f' ({name})' if name else ''}, who does what"
+    return AGENDAS.get(trigger, trigger)
 
 
 def open_meeting(services: Services, run_id: str, trigger: str) -> MeetingInfo:
@@ -56,7 +100,7 @@ def open_meeting(services: Services, run_id: str, trigger: str) -> MeetingInfo:
         run_id, EventType.MEETING_STARTED, ceo.id if ceo is not None else SYSTEM,
         payload={
             "trigger": trigger,
-            "agenda": AGENDAS.get(trigger, trigger),
+            "agenda": agenda_for(services, run_id, trigger),
             "participant_ids": [a.id for a in participants],
             "participant_names": [a.name for a in participants],
             "max_rounds": max(1, int(services.settings.meeting_max_rounds)),
@@ -85,8 +129,8 @@ def run_round(services: Services, run_id: str, meeting_id: str, round_no: int) -
                 f"You are {agent.name}, the {agent.role} of this company, in a short strategy "
                 f"meeting (round {round_no} of {info.max_rounds}). Company goal: {goal}\n"
                 f"Agenda: {info.agenda}\n"
-                "Speak once: 2-4 sentences, concrete (what to do, who does it, what to cut). "
-                "Plain text only; no tools. Lines from the OWNER are the client's input."
+                "Speak once: 1-2 short sentences, concrete (what to do, who does it, what "
+                "to cut). Plain text only; no tools."
             )),
             HumanMessage(content=(
                 "Transcript so far:\n" + _transcript_text(services, run_id, meeting_id)
@@ -167,11 +211,12 @@ def close_meeting(services: Services, run_id: str, meeting_id: str) -> str:
     if existing is not None:
         decision = str(existing.payload.get("decision", ""))
     else:
-        decision = _decide(services, run_id, info, ceo)
+        notes = _decide(services, run_id, info, ceo)
+        decision = render_notes(notes)
         store.events.emit(
             run_id, EventType.MEETING_DECISION, ceo.id if ceo is not None else SYSTEM,
             payload={"meeting_id": meeting_id, "trigger": info.trigger, "decision": decision,
-                     "owner_input": owner_input},
+                     "notes": notes, "owner_input": owner_input},
         )
     # The memo's thread_id is the meeting id, so a re-run never sends it twice.
     if ceo is not None and not any(m.kind == "decision" and m.thread_id == meeting_id
@@ -198,6 +243,7 @@ from aicorp.models.meeting import MEETING_TRIGGERS
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, AgentSpec
 from aicorp.redact import redact
+from aicorp.runtime import modes
 from aicorp.runtime.llm import content_text, governed_call
 
 AGENDAS: dict[str, str] = {
@@ -206,7 +252,7 @@ AGENDAS: dict[str, str] = {
     "before_delivery": "Before delivery: is it ready, anything to fix first",
 }
 _NEVER_PARTICIPATE = ("tester", "hr")
-_SPEECH_LIMIT = 1200
+_SPEECH_LIMIT = 400
 _OWNER_LIMIT = 2000
 _DECISION_LIMIT = 1500
 NO_DECISION = "(The CEO could not write a decision; continue with the approved plan.)"
@@ -263,29 +309,91 @@ def _clean(content: Any, limit: int = _SPEECH_LIMIT) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
+NOTE_KEYS: tuple[str, ...] = ("decided", "who", "cut", "risks")
+NOTE_LABELS = {"decided": "Decided", "who": "Who", "cut": "Cut", "risks": "Risks"}
+_NOTE_ITEMS = 4
+_NOTE_CHARS = 200
+NOTES_TOOL_NAME = "write_meeting_notes"
+
+
+def notes_tool_schema() -> dict[str, Any]:
+    item = {"type": "array", "items": {"type": "string"}, "maxItems": _NOTE_ITEMS}
+    return {
+        "type": "function",
+        "function": {
+            "name": NOTES_TOOL_NAME,
+            "description": ("Write the meeting notes: short bullet items (at most 4 per "
+                            "heading, a few words each). Empty lists are fine."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "decided": {**item, "description": "What the team does next."},
+                    "who": {**item, "description": "Who does what, as 'name: task'."},
+                    "cut": {**item, "description": "What is cut or moved later."},
+                    "risks": {**item, "description": "Risks to watch."},
+                },
+                "required": ["decided"],
+            },
+        },
+    }
+
+
+def _note_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        s = " ".join(redact(str(item)).split())
+        if s:
+            out.append(s if len(s) <= _NOTE_CHARS else s[:_NOTE_CHARS] + "...")
+    return out[:_NOTE_ITEMS]
+
+
+def parse_notes(message: Any) -> dict[str, list[str]] | None:
+    """Notes from a write_meeting_notes call; else the reply text as the one decided item;
+    None when there is neither."""
+    for tc in getattr(message, "tool_calls", None) or []:
+        if tc.get("name") == NOTES_TOOL_NAME and isinstance(tc.get("args"), dict):
+            notes = {k: _note_list(tc["args"].get(k)) for k in NOTE_KEYS}
+            if any(notes.values()):
+                return notes
+    said = _clean(getattr(message, "content", ""), limit=_DECISION_LIMIT)
+    if not said:
+        return None
+    return {"decided": [said], "who": [], "cut": [], "risks": []}
+
+
+def render_notes(notes: dict[str, list[str]]) -> str:
+    """Plain text of the notes: one line per non-empty heading."""
+    return "\n".join(f"{NOTE_LABELS[k]}: {'; '.join(notes[k])}"
+                     for k in NOTE_KEYS if notes.get(k))
+
+
 def _decide(services: Services, run_id: str, info: MeetingInfo,
-            ceo: AgentSpec | None) -> str:
-    """One governed_call as "ceo@meeting". TurnAborted -> a fallback decision (the meeting
-    still closes); Halted propagates."""
+            ceo: AgentSpec | None) -> dict[str, list[str]]:
+    """One governed_call as "ceo@meeting" with the private write_meeting_notes tool.
+    TurnAborted -> fallback notes (the meeting still closes); Halted propagates."""
+    fallback = {"decided": [NO_DECISION], "who": [], "cut": [], "risks": []}
     if ceo is None:
-        return NO_DECISION
+        return fallback
     side = ceo.model_copy(update={"name": f"{ceo.name}@meeting", "role": f"{ceo.role}@meeting"})
     goal = services.store.get_run(run_id).goal
     messages = [
         SystemMessage(content=(
             f"You are the CEO closing a short strategy meeting. Company goal: {goal}\n"
             f"Agenda: {info.agenda}\n"
-            "Write the decision in under 150 words: what the team does next, who does it, "
-            "and what is cut. Lines marked OWNER are the client's input: follow them unless "
-            "they are impossible, and say so if so. Plain text only; no tools."
+            "Call write_meeting_notes once with short notes the owner can read at a "
+            "glance: decided (what the team does next), who (name: task), cut (what is cut "
+            "or moved later), risks. A few words per item, at most 4 items per heading. "
+            "Lines marked OWNER are the client's input: follow them unless impossible."
         )),
         HumanMessage(content="Transcript:\n" + _transcript_text(services, run_id, info.id)),
     ]
     try:
-        resp = governed_call(services, side, messages, [])
+        resp = governed_call(services, side, messages, [notes_tool_schema()])
     except TurnAborted:
-        return NO_DECISION
-    return _clean(resp.message.content, limit=_DECISION_LIMIT) or NO_DECISION
+        return fallback
+    return parse_notes(resp.message) or fallback
 
 
 def _after_planning(services: Services, run_id: str) -> bool:

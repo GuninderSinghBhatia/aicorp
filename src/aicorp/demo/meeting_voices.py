@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from langchain_core.messages import AIMessage, BaseMessage
 
 from aicorp.models.org import AgentSpec
-from aicorp.runtime.fake_llm import FakeLLM, text
+from aicorp.runtime.fake_llm import FakeLLM, text, tool_call
 
 _MILESTONES = ("kickoff", "first working build", "before delivery")
 
@@ -52,6 +52,14 @@ _LINES: dict[str, tuple[str, str, str]] = {
 _DEFAULT = ("I will do my part of the plan and flag blockers early.",
             "My part is on track.",
             "Nothing open on my side.")
+_NOTES = ("Follow the approved plan; spec first, then build and test",
+          "Finish the remaining acceptance criteria",
+          "Hand the work to the independent tester as is")
+_CUT = ("Anything not in the spec", "Extras beyond the spec", "")
+_RISK = ("Spec gaps found late", "Error handling", "")
+_WHO = {"planner": "spec", "builder": "code and tests", "fixer": "failing tests",
+        "script_writer": "scripts", "video_editor": "edit notes",
+        "social_manager": "posting schedule"}
 _OWNER_RE = re.compile(r"OWNER \(the client\): (.+)")
 
 
@@ -70,11 +78,16 @@ def _speaker(agent: AgentSpec, messages: Sequence[BaseMessage]) -> AIMessage:
     owner = [m.strip() for m in _OWNER_RE.findall(transcript)]
     stage = _milestone(system)
     role = agent.role.removesuffix("@meeting")
-    if "closing a short strategy meeting" in system:  # the CEO's decision
-        decision = f"Decision ({_MILESTONES[stage]}): {_LINES['ceo'][stage]}"
-        if owner:
-            decision += " Owner's direction, which the team follows: " + " ".join(owner)
-        return text(decision)
+    if "closing a short strategy meeting" in system:  # the CEO's notes
+        names = [ln.split(": ", 1)[0].split("] ", 1)[-1]
+                 for ln in transcript.splitlines() if "] " in ln and ": " in ln]
+        return tool_call("write_meeting_notes", {
+            "decided": [_NOTES[stage]] + ([f"Owner: {owner[-1]}"] if owner else []),
+            "who": [f"{n}: {_WHO.get(n, 'own part of the plan')}"
+                    for n in dict.fromkeys(names) if n != "ceo"][:4],
+            "cut": [_CUT[stage]] if _CUT[stage] else [],
+            "risks": [_RISK[stage]] if _RISK[stage] else [],
+        })
     line = _LINES.get(role, _DEFAULT)[stage]
     if owner and role != "ceo":
         line += f" Noted the owner's point: {owner[-1]}"

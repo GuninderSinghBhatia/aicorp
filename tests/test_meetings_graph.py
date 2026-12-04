@@ -1,6 +1,6 @@
 """Meetings (V3 S1) through the REAL graph: SQLite store, governance, LangGraph runtime and
-checkpointer, with the scripted V1 todo demo company. The owner's seat is an interrupt
-that Company.respond answers; meeting_node re-runs from the top on every resume.
+checkpointer, with the scripted V1 todo demo company. Work modes (2026-12-04): meetings are
+agents only, one round, and never wait for the owner.
 """
 
 from __future__ import annotations
@@ -8,12 +8,10 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 
-import pytest
 from langchain_core.messages import AIMessage, BaseMessage
 
 from aicorp.config import Settings
 from aicorp.demo import DEMO_GOAL, build_demo_llm
-from aicorp.errors import AicorpError
 from aicorp.models.budget import Usage
 from aicorp.models.events import Event, EventType
 from aicorp.models.org import AgentSpec
@@ -75,80 +73,46 @@ def _assert_no_duplicates(s: Services, run_id: str) -> None:
     assert all(n == 1 for n in decided.values()), decided
 
 
-def _to_meeting(company: Company) -> RunReport:
+def _approve(company: Company) -> RunReport:
     started = company.start(DEMO_GOAL)
-    report = company.approve(started.run_id)
-    assert report.pending is not None and report.pending["kind"] == "meeting", report
-    return report
+    return company.approve(started.run_id)
 
 
-def test_owner_speaks_rounds_advance_decision_reaches_ceo(settings: Settings) -> None:
+def test_kickoff_runs_before_work_and_decision_reaches_ceo(settings: Settings) -> None:
     services, company, llm = _boot(settings, ["after_planning"])
-    r1 = _to_meeting(company)
-    run_id = r1.run_id
-    p1 = r1.pending
-    assert p1 is not None
-    assert (p1["trigger"], p1["round"], p1["max_rounds"]) == ("after_planning", 1, 2)
-    assert p1["agenda"] == "Kickoff: confirm plan, risks, who does what"
-    assert [t["speaker"] for t in p1["transcript"]] == ["ceo", "planner", "builder", "fixer"]
-    assert r1.status == "running"
-    # Nobody did any work yet: the meeting comes before the first superstep.
-    assert not _team_artifacts(services, run_id)
-
-    # Answer from a brand-new Company (as `aicorp say` in another process would).
-    company2 = Company(build_services(settings, llm=llm))
-    r2 = company2.respond(run_id, {"say": OWNER_LINE})
-    p2 = r2.pending
-    assert p2 is not None and p2["round"] == 2 and p2["meeting_id"] == p1["meeting_id"]
-    lines = [(t["speaker"], t["round"], t["text"]) for t in p2["transcript"]]
-    assert ("owner", 1, OWNER_LINE) in lines
-    assert len(lines) == 4 + 1 + 4
-    # Round-2 speakers saw the owner's words.
-    round2 = [c for c in llm.calls if c[0].endswith("@meeting")][4:]
-    assert all(OWNER_LINE in "\n".join(str(m.content) for m in msgs) for _, msgs, _ in round2)
-
-    r3 = company2.respond(run_id, {"skip": True})
-    assert r3.status == "finished", r3.failure_reason
-    assert r3.pending is None and r3.verdict is not None and r3.verdict.passed
-
+    report = _approve(company)
+    run_id = report.run_id
+    assert report.status == "finished", report.failure_reason
+    assert report.pending is None and report.verdict is not None and report.verdict.passed
+    [started] = _events(services, run_id, EventType.MEETING_STARTED)
+    assert started.payload["max_rounds"] == 1
+    assert started.payload["agenda"] == "Kickoff: confirm plan, risks, who does what"
+    speakers = [e.payload["speaker"] for e in _events(services, run_id, EventType.MEETING_MESSAGE)]
+    assert speakers == ["ceo", "planner", "builder", "fixer"]
     [decision] = _events(services, run_id, EventType.MEETING_DECISION)
     assert decision.payload["trigger"] == "after_planning"
-    assert OWNER_LINE in decision.payload["decision"]
-    assert decision.payload["owner_input"] == [OWNER_LINE]
+    assert decision.payload["notes"]["decided"]
     ceo = next(a for a in services.store.list_agents(run_id) if a.role == "ceo")
     [memo] = [m for m in services.store.list_memos(run_id) if m.kind == "decision"]
-    assert memo.from_id == "system" and memo.to_id == ceo.id and OWNER_LINE in memo.body
+    assert memo.from_id == "system" and memo.to_id == ceo.id
     assert memo.read_at is not None  # the CEO read it on its next turn
-    first_ceo_turn = next(msgs for name, msgs, _ in llm.calls
-                          if name == "ceo" and any("Meeting decision" in str(m.content)
-                                                   for m in msgs))
-    assert first_ceo_turn
-    # Event order: decision before any team work, which comes before the verdict.
-    [decision] = _events(services, run_id, EventType.MEETING_DECISION)
+    # Decision before any team work; the owner was asked only to approve the org.
     assert decision.seq < _team_artifacts(services, run_id)[0].seq
-    assert len(_events(services, run_id, EventType.HUMAN_INTERRUPT)) == 3  # org + 2 seats
+    assert len(_events(services, run_id, EventType.HUMAN_INTERRUPT)) == 1
     _assert_no_duplicates(services, run_id)
 
 
-def test_all_triggers_skipped_run_finishes(settings: Settings) -> None:
+def test_all_triggers_run_finishes(settings: Settings) -> None:
     services, company, _ = _boot(settings, ["after_planning", "first_build", "before_delivery"])
-    report = _to_meeting(company)
-    seats = []
-    while report.pending is not None:
-        seats.append((report.pending["trigger"], report.pending["round"]))
-        report = company.respond(report.run_id, {"skip": True})
+    report = _approve(company)
     assert report.status == "finished", report.failure_reason
     assert report.verdict is not None and report.verdict.passed
-    assert seats == [(t, r) for t in ("after_planning", "first_build", "before_delivery")
-                     for r in (1, 2)]
     run_id = report.run_id
     evs = _events(services, run_id)
     types = [e.type for e in evs]
     decisions = [e for e in evs if e.type == EventType.MEETING_DECISION]
     assert [d.payload["trigger"] for d in decisions] == [
         "after_planning", "first_build", "before_delivery"]
-    # first_build after the builder's passing run_tests; before_delivery between the CEO's
-    # declare_done and the tester.
     first_ok = next(i for i, e in enumerate(evs) if e.type == EventType.TOOL_CALL
                     and e.payload.get("tool") == "run_tests")
     starts = {e.payload["trigger"]: i for i, e in enumerate(evs)
@@ -156,28 +120,29 @@ def test_all_triggers_skipped_run_finishes(settings: Settings) -> None:
     assert starts["first_build"] > first_ok
     assert types.index(EventType.RUN_DONE_DECLARED) < starts["before_delivery"]
     assert starts["before_delivery"] < types.index(EventType.TEST_STARTED)
-    assert all(e.payload["skipped"] for e in evs if e.type == EventType.HUMAN_REPLY
-               and e.payload.get("kind") == "meeting")
-    assert not [e for e in evs if e.type == EventType.MEETING_MESSAGE and e.actor_id == "owner"]
+    assert not [e for e in evs if e.type == EventType.HUMAN_REPLY
+                and e.payload.get("kind") == "meeting"]
     assert sum(m.kind == "decision" for m in services.store.list_memos(run_id)) == 3
     _assert_no_duplicates(services, run_id)
 
 
-def test_kill_during_meeting_wait_halts_on_resume(settings: Settings) -> None:
-    services, company, llm = _boot(settings, ["after_planning"])
-    report = _to_meeting(company)
-    run_id = report.run_id
-    services.killswitch.engage(run_id, reason="owner pressed kill")
-    calls = len(llm.calls)
-    after = company.respond(run_id, {"say": "too late"})
-    assert after.status == "halted" and after.failure_reason == "killswitch"
-    assert after.pending is None
-    assert len(llm.calls) == calls  # no LLM call after the kill
-    assert not _events(services, run_id, EventType.MEETING_DECISION)
-    assert not _team_artifacts(services, run_id)
-    with pytest.raises(AicorpError):
-        company.respond(run_id, {"skip": True})
-    _assert_no_duplicates(services, run_id)
+def test_kill_during_meeting_halts(settings: Settings) -> None:
+    holder: dict[str, Services] = {}
+
+    def kill_then_speak(agent: AgentSpec, messages: Sequence[BaseMessage]) -> AIMessage:
+        s = holder["s"]
+        run_id = s.store.list_runs()[0].id
+        s.killswitch.engage(run_id, reason="owner pressed kill")
+        return text("Plan is fine.")
+
+    llm = _llm()
+    llm.scripts["ceo@meeting"] = [kill_then_speak]
+    services, company, llm = _boot(settings, ["after_planning"], llm=llm)
+    holder["s"] = services
+    report = _approve(company)
+    assert report.status == "halted" and report.failure_reason == "killswitch"
+    assert not _events(services, report.run_id, EventType.MEETING_DECISION)
+    assert not _team_artifacts(services, report.run_id)
 
 
 class _BigBill(FakeLLM):
@@ -198,34 +163,41 @@ class _BigBill(FakeLLM):
 
 
 def test_company_budget_exhausted_mid_meeting_ends_run(settings: Settings) -> None:
-    llm = _BigBill(_llm(), "planner@meeting", nth=2)  # round 2, second speaker
+    llm = _BigBill(_llm(), "planner@meeting", nth=1)  # round 1, second speaker
     services, company, _ = _boot(settings, ["after_planning"], llm=llm)
-    report = _to_meeting(company)
-    after = company.respond(report.run_id, {"skip": True})
+    after = _approve(company)
     assert after.status in ("failed", "halted")
     assert after.failure_reason == "company_budget_exceeded"
     assert after.pending is None
-    run_id = report.run_id
-    round2 = [e for e in _events(services, run_id, EventType.MEETING_MESSAGE)
-              if e.payload["round"] == 2]
-    assert [e.payload["speaker"] for e in round2] == ["ceo", "planner"]  # builder never spoke
+    run_id = after.run_id
+    spoke = [e.payload["speaker"] for e in _events(services, run_id, EventType.MEETING_MESSAGE)]
+    assert spoke == ["ceo", "planner"]  # builder never spoke
     assert not _events(services, run_id, EventType.MEETING_DECISION)
     assert services.ledger.company_spent(run_id) >= after.cap_usd
 
 
 def test_agent_without_budget_is_noted_and_meeting_goes_on(settings: Settings) -> None:
-    services, company, _ = _boot(settings, ["after_planning"])
-    report = _to_meeting(company)
-    run_id = report.run_id
-    planner = services.store.get_agent_by_name(run_id, "planner")
-    assert planner is not None
-    services.store.set_agent_budget(planner.id, 0.0, actor_id="system", reason="test")
-    nxt = company.respond(run_id, {"skip": True})
-    assert nxt.pending is not None and nxt.pending["round"] == 2
-    said = {(t["speaker"], t["round"]): t["text"] for t in nxt.pending["transcript"]}
-    assert said[("planner", 2)] == "(no budget to speak)"
-    assert said[("builder", 2)] != "(no budget to speak)"
-    _assert_no_duplicates(services, run_id)
+    holder: dict[str, Services] = {}
+
+    def broke_planner(agent: AgentSpec, messages: Sequence[BaseMessage]) -> AIMessage:
+        s = holder["s"]
+        run_id = s.store.list_runs()[0].id
+        planner = s.store.get_agent_by_name(run_id, "planner")
+        assert planner is not None
+        s.store.set_agent_budget(planner.id, 0.0, actor_id="system", reason="test")
+        return text("Plan is fine.")
+
+    llm = _llm()
+    llm.scripts["ceo@meeting"] = [broke_planner, *llm.scripts["ceo@meeting"]]
+    services, company, _ = _boot(settings, ["after_planning"], llm=llm)
+    holder["s"] = services
+    report = _approve(company)
+    said = {e.payload["speaker"]: e.payload["text"]
+            for e in _events(services, report.run_id, EventType.MEETING_MESSAGE)}
+    assert said["planner"] == "(no budget to speak)"
+    assert said["builder"] != "(no budget to speak)"
+    assert _events(services, report.run_id, EventType.MEETING_DECISION)
+    _assert_no_duplicates(services, report.run_id)
 
 
 def test_meetings_off_means_no_meeting_events(settings: Settings) -> None:

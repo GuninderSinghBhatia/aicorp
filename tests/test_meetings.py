@@ -191,7 +191,7 @@ def test_run_round_round_robin_side_identity_and_idempotent(h: H) -> None:
     assert all(tools == [] for _, _, tools in h.llm.calls)
     # The builder saw the agenda and what the others said; spend is on the real ids.
     prompt = "\n".join(str(m.content) for m in h.llm.calls[2][1])
-    assert info.agenda in prompt and "Spec first." in prompt and "2-4 sentences" in prompt
+    assert info.agenda in prompt and "Spec first." in prompt and "1-2 short sentences" in prompt
     assert set(h.store.spend_by_agent(h.run_id)) == {h.ceo.id, h.planner.id, h.builder.id}
     n, calls = h.count(), len(h.llm.calls)
     mt.run_round(h.s, h.run_id, info.id, 1)  # re-run after resume: nothing new
@@ -292,13 +292,15 @@ def test_close_meeting_decision_event_memo_and_owner_input(h: H) -> None:
     mt.run_round(h.s, h.run_id, info.id, 1)
     mt.record_human(h.s, h.run_id, info.id, 1, {"say": "Keep it to one file please"})
     decision = mt.close_meeting(h.s, h.run_id, info.id)
-    assert decision == "One file, todo.py. Builder starts now."
+    assert decision == "Decided: One file, todo.py. Builder starts now."
     assert "OWNER (the client): Keep it to one file please" in seen[0]
-    assert "150 words" in seen[0]
+    assert "write_meeting_notes" in seen[0]
     [evt] = h.events(EventType.MEETING_DECISION)
     assert evt.actor_id == h.ceo.id
     assert evt.payload == {"meeting_id": info.id, "trigger": "after_planning",
-                           "decision": decision, "owner_input": ["Keep it to one file please"]}
+                           "decision": decision, "owner_input": ["Keep it to one file please"],
+                           "notes": {"decided": ["One file, todo.py. Builder starts now."],
+                                     "who": [], "cut": [], "risks": []}}
     [memo] = [m for m in h.store.list_memos(h.run_id) if m.kind == "decision"]
     assert memo.from_id == "system" and memo.to_id == h.ceo.id
     assert decision in memo.body and "Keep it to one file please" in memo.body
@@ -327,7 +329,7 @@ def test_close_meeting_ceo_without_budget_still_closes(h: H) -> None:
     h.approve()
     info = mt.open_meeting(h.s, h.run_id, "after_planning")
     h.store.set_agent_budget(h.ceo.id, 0.0, actor_id="system", reason="test")
-    assert mt.close_meeting(h.s, h.run_id, info.id) == mt.NO_DECISION
+    assert mt.close_meeting(h.s, h.run_id, info.id) == f"Decided: {mt.NO_DECISION}"
     assert len(h.events(EventType.MEETING_DECISION)) == 1
     assert any(m.kind == "decision" for m in h.store.list_memos(h.run_id))
 
