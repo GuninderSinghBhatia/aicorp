@@ -194,7 +194,7 @@ def test_missing_cli_says_how_to_install(settings: Settings, monkeypatch: pytest
         llm.call(_agent(), [HumanMessage("x")], [])
 
 
-def test_budgets_charge_the_api_price_of_the_same_model(settings: Settings) -> None:
+def test_plan_models_show_the_api_price_of_the_same_model(settings: Settings) -> None:
     assert settings.price_for("claude-plan:claude-opus-5-5") == settings.price_for(
         "anthropic:claude-opus-5-5")
     assert settings.price_for("claude-plan:claude-unknown").input_per_mtok >= 15.0

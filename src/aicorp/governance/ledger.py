@@ -12,7 +12,7 @@ from __future__ import annotations
 import threading
 
 from aicorp.bus.contracts import Store
-from aicorp.config import Settings
+from aicorp.config import Settings, is_plan_billed
 from aicorp.errors import Halted, TurnAborted
 from aicorp.governance.contracts import Reservation
 from aicorp.models.budget import LedgerEntry, Usage
@@ -34,6 +34,11 @@ class BudgetLedger:
         self._run_exhausted: set[str] = set()  # run ids refused by the company cap
 
     def cost_of(self, model: str, usage: Usage) -> float:
+        if is_plan_billed(model):
+            # Owner's decision (2026-12-04): a budget exists only where an API bills per
+            # token. Calls on the owner's Claude or ChatGPT plan cost nothing here, so plan
+            # seats are never capped; API seats in the same run still are.
+            return 0.0
         p = self.settings.price_for(model)
         return (usage.tokens_in * p.input_per_mtok + usage.tokens_out * p.output_per_mtok) / 1e6
 

@@ -300,3 +300,34 @@ def test_reserve_then_settle_never_exceeds_any_cap(
     assert ledger.company_spent(run.id) <= cap + 1e-12
     for spec in agents:
         assert store.agent_spent(spec.id) <= spec.budget_usd + 1e-12
+
+
+# ---- Plan seats (owner's decision 2026-12-04): a budget exists only where an API bills
+# per token. Calls on the owner's Claude or ChatGPT plan cost nothing and are never capped.
+
+@pytest.mark.parametrize("model", ["claude-plan:claude-opus-5-5", "chatgpt:gpt-5.5"])
+def test_plan_seats_have_no_budget(tmp_path: Any, model: str) -> None:
+    settings = Settings(home=tmp_path)
+    w = World(settings, MaxUsageLLM(settings), cap=0.01)
+    agent = w.store.add_agent(
+        _spec(w.run.id, "ceo", 0.0001).model_copy(update={"model": model}), actor_id="system")
+    for _ in range(5):  # each would cost far more than the agent budget and the cap at API prices
+        governed_call(w.services, agent, MSGS, [])
+    assert w.llm.calls == 5
+    assert w.ledger.company_spent(w.run.id) == 0.0
+    assert not list(w.store.events.query(w.run.id, types=[EventType.BUDGET_EXCEEDED]))
+
+
+def test_api_seats_in_the_same_run_are_still_capped(tmp_path: Any) -> None:
+    settings = Settings(home=tmp_path)
+    settings.prices[FAKE_MODEL] = settings.price_for("anthropic:claude-opus-5-5")
+    w = World(settings, MaxUsageLLM(settings), cap=10.0)
+    agent = w.hire("builder", budget=0.0001)
+    with pytest.raises(TurnAborted):
+        for _ in range(5):
+            governed_call(w.services, agent, MSGS, [])
+
+
+def test_plan_test_still_reports_the_api_equivalent_price(tmp_path: Any) -> None:
+    s = Settings(home=tmp_path)
+    assert s.price_for("claude-plan:claude-opus-5-5") == s.price_for("anthropic:claude-opus-5-5")

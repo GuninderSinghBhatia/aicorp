@@ -52,6 +52,13 @@ DEFAULT_PRICE = ModelPrice(input_per_mtok=15.0, output_per_mtok=75.0)
 # still need a number so they keep capping work: this notional price is charged instead.
 CHATGPT_NOTIONAL_PRICE = ModelPrice(input_per_mtok=1.0, output_per_mtok=4.0)
 
+# Models the owner's own subscription pays for: no per-token bill, so no budget applies.
+PLAN_BILLED_PREFIXES = ("claude-plan:", "chatgpt:")
+
+
+def is_plan_billed(model: str) -> bool:
+    return model.startswith(PLAN_BILLED_PREFIXES)
+
 
 class Settings(BaseModel):
     """Runtime settings. Build with `Settings.from_env()` or directly in tests."""
@@ -187,8 +194,8 @@ class Settings(BaseModel):
         if model.startswith("chatgpt:"):
             return CHATGPT_NOTIONAL_PRICE
         if model.startswith("claude-plan:"):
-            # Plan usage has no per-token price: charge what the same model costs on the API,
-            # so budgets still cap the work (and an unknown model stays expensive).
+            # Plan usage has no per-token price. This API-equivalent price is shown to the
+            # owner (plan test, forecast); the ledger charges plan calls nothing.
             return self.prices.get("anthropic:" + model[len("claude-plan:"):], DEFAULT_PRICE)
         return DEFAULT_PRICE
 

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+- **No budget on a plan** (owner's decision 2026-12-04): calls on a Claude plan or ChatGPT plan seat cost $0 in the ledger, so those seats are never stopped by a seat budget or the company cap. API seats keep both. The desktop app's default seats are on the Claude plan.
+
+### Fixed
+- Claude plan seats: Claude Code refused every CEO turn ("can't resolve reference #/$defs/RoleProposal"); tool schemas' `$defs` now sit at the root of the reply schema.
+
 ### Removed
 - **The living office** (the animated pixel canvas, `ui/iso/`, owner's decision 2026-12-03): the flat office floor is the only view; the 2D/living-office toggle and the zoom controls are gone.
 - **Docker sandbox** (owner's decision, 2026-12-03): projects are cloned from GitHub and run on the owner's own machine, so AI Corp no longer isolates agent code in containers. Gone: `DockerSandbox`, the egress allowlist proxy (`workspace/egress.py`), container-time billing (`MeteredSandbox`, `ledger.charge_sandbox`), orphan-container clean-up, the `docker/` image, the CI image build, and the settings `AICORP_SANDBOX`, `AICORP_SANDBOX_NETWORK_ALLOW`, `sandbox_image`, `sandbox_cpus`, `sandbox_memory`, `sandbox_usd_per_second`, `sandbox_network_name`. Agent and tester commands always run in the project folder on this computer with an allowlisted environment (no keys or tokens); per-agent sandboxes keep their own scratch folders and the time and workspace-size limits. The tester still runs every check, and `hidden_isolated` is now always false (the verified report says so). The GitHub repo tools no longer require Docker.
