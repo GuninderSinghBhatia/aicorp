@@ -8,6 +8,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from ulid import ULID
 
+from aicorp.models.persona import Persona
+
 
 def new_id() -> str:
     """All ids are ULID strings (sortable by creation time)."""
@@ -57,6 +59,8 @@ class AgentSpec(BaseModel):
     last_active_at: datetime = Field(default_factory=utcnow)
     # V2: superstep of the agent's last turn (HR idle detection). 0 = never ran.
     last_active_superstep: int = 0
+    # How the agent sounds (style only; models/persona.py). HR sets it at hiring.
+    persona: Persona | None = None
 
 
 class RoleProposal(BaseModel):
@@ -71,6 +75,10 @@ class RoleProposal(BaseModel):
     # V2: may this seat hire sub-agents (within limits) and how many.
     can_hire: bool = False
     max_children: int = Field(default=0, ge=0)
+    persona: Persona | None = Field(default=None, description=(
+        "How this seat sounds to colleagues: style only, never the work. Give every seat "
+        "a different name and voice; HR fills in or replaces any that are missing or too "
+        "alike."))
 
 
 class OrgProposal(BaseModel):
@@ -107,3 +115,5 @@ class HireRequest(BaseModel):
     model: str = Field(default="", description="Empty = the default model for the role.")
     task_subject: str = Field(description="Subject of the first task memo to the new agent.")
     task_body: str = Field(description="Body of the first task memo (under 200 words).")
+    persona: Persona | None = Field(default=None, description=(
+        "Optional. Empty = HR gives the hire a toned-down version of your own style."))

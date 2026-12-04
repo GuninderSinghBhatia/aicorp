@@ -38,6 +38,7 @@ from aicorp.errors import HireDenied, NotFound, ToolDenied
 from aicorp.governance.contracts import Ledger
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec, HireRequest
+from aicorp.roles import personas
 from aicorp.tools.base import CEO_ONLY_TOOLS
 
 RESERVED_NAMES: frozenset[str] = frozenset({"ceo", "tester", "hr", "owner", "system"})
@@ -158,9 +159,10 @@ class HiringManager:
                 model=req.model or self.settings.model_for_role(role),
                 budget_usd=req.budget_usd, can_hire=req.can_hire,
                 max_children=req.max_children, depth=self.effective_depth(caller) + 1,
+                persona=req.persona,
             )
             try:
-                child = self.store.add_agent(child, actor_id=caller.id)
+                child = personas.hire(self.store, child, actor_id=caller.id, parent=caller)
             except Exception:
                 self.store.set_agent_budget(caller.id, caller.budget_usd, actor_id=caller.id,
                                             reason=f"hire {name} failed: refund")

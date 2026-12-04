@@ -242,8 +242,10 @@
           </fieldset>
           <fieldset class="set-group">
             <legend>Sound</legend>
-            <label class="check"><input type="checkbox" id="set-sounds"> Soft chimes for new memos, when the company needs you, and when a run ends</label>
+            <label class="check"><input type="checkbox" id="set-sounds"> Soft chimes only when the company needs your decision, on a budget block or hiring freeze, and when a run ends</label>
             <button class="pxbtn small" type="button" id="set-sound-test">Play a chime</button>
+            <label class="check"><input type="checkbox" id="set-voice"> Read a meeting aloud while I have its room open</label>
+            <p class="hint">Agents' chatter is never pushed to you. Open a room in the Meeting panel to listen in; closing it stops the stream.</p>
           </fieldset>
           <fieldset class="set-group">
             <legend>Keyboard</legend>
@@ -258,6 +260,7 @@
         </section>
         <section class="panel panel-tasks" id="panel-tasks" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-meeting" hidden aria-labelledby="drawer-title">
+        <div class="room-picker" id="room-picker" role="tablist" aria-label="Rooms"></div>
         <div id="meeting-body"></div>
         <form class="say" id="say-form" hidden>
           <label for="say-text">Your turn in the meeting</label>
@@ -270,7 +273,7 @@
           <label class="check"><input type="checkbox" id="skip-later"> Also skip my seat in later meetings</label>
           <p class="hint" id="voice-hint"></p>
         </form>
-        <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Mute agents' voices</label>
+        <label class="check mute" id="mute-wrap" hidden><input type="checkbox" id="mute"> Read this room aloud</label>
       </section>
         <section class="panel" id="panel-org" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-memos" hidden aria-labelledby="drawer-title"></section>
@@ -328,6 +331,27 @@
         <div class="row"><button class="pxbtn primary" type="button" id="keys-close">Got it</button></div>
       </div>
     </div>
+  </div>
+
+  <div class="scrim" id="persona-dlg" hidden>
+    <form class="dialog window persona-dialog" role="dialog" aria-modal="true" aria-labelledby="persona-h" id="persona-form">
+      <h2 class="window-title" id="persona-h">Persona</h2>
+      <div class="window-body">
+        <p class="hint">Style only: how this agent sounds in memos' chat lines and in meetings. It never changes their work, files or the tester's verdict.</p>
+        <label class="field">Name <input id="pf-name" maxlength="24" required></label>
+        <label class="field">Voice <input id="pf-voice" maxlength="80" placeholder="calm, dry humor, thinks out loud"></label>
+        <label class="field">Quirk <input id="pf-q1" maxlength="80" placeholder="says 'okay so' before a plan"></label>
+        <label class="field">Second quirk <input id="pf-q2" maxlength="80"></label>
+        <label class="field">With colleagues <input id="pf-peers" maxlength="80"></label>
+        <label class="field">With you <input id="pf-human" maxlength="80"></label>
+        <label class="field">A catchphrase at most once every <input id="pf-limit" type="number" min="1" max="200" class="num"> lines</label>
+        <p class="hint" id="pf-note"></p>
+        <div class="row">
+          <button class="pxbtn primary" type="submit" id="pf-save">Save</button>
+          <button class="pxbtn" type="button" id="pf-cancel">Cancel</button>
+        </div>
+      </div>
+    </form>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

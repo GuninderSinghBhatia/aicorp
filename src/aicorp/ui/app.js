@@ -7,7 +7,7 @@ import { initialState, reduce, view } from "./state.js";
 import { api, errorText } from "./api.js";
 import { openStream } from "./live.js";
 import {
-  buildOrgTree, clampFrame, esc, focusMeeting, isEnded, linesToSpeak, nameOf,
+  buildOrgTree, clampFrame, esc, focusMeeting, isEnded, nameOf,
   parseRoute, recentBubbles, seatingPlan, statusLabel, usd, words,
 } from "./office.js";
 import { ago, feedLevel, feedText, initialExtras, kanban, reduceExtras } from "./feed.js";
@@ -18,6 +18,7 @@ import {
 import { loadPrefs, savePrefs } from "./prefs.js";
 import { currentPhase, lightFor, msToNextCheck } from "./iso/ambience.js";
 import { chime } from "./sound.js";
+import { TEAM_ROOM, createRoomListener, defaultRoom, shouldSpeak, speakerLabel } from "./rooms.js";
 
 const $ = (id) => document.getElementById(id);
 let prefs = loadPrefs(); // display-only choices from the Settings panel (this browser)
@@ -831,6 +832,7 @@ function loungeHtml(v, meeting) {
     const p = people[i];
     bags += `<span class="seat" style="--x:${x};--y:${y}"${p ? ` title="${esc(p.name)}"` : ""}>${beanBagSvg(colors[i % colors.length], p || null)}</span>`;
   }
+  // The words stay out of the office: only who is talking, until the owner listens in.
   const last = open && meeting.transcript.length ? meeting.transcript[meeting.transcript.length - 1] : null;
   const round = meeting && meeting.transcript.length ? meeting.transcript[meeting.transcript.length - 1].round : 0;
   const status = !meeting
@@ -839,14 +841,14 @@ function loungeHtml(v, meeting) {
       ? `In session: ${meeting.agenda || words(meeting.trigger)}, round ${round || 1} of ${meeting.max_rounds || "?"}`
       : `Last meeting closed${meeting.decision ? `: ${meeting.decision}` : ""}`;
   return `<div class="zone lounge" data-open="${Boolean(open)}">
-      <h3 class="sign">Meeting room</h3>
+      <h3 class="sign">Meeting room${open ? ` <span class="live-dot" title="Meeting in progress"></span>` : ""}</h3>
       <div class="lounge-floor">
         <span class="rug-round-wrap">${roundRugSvg(96, 48, "#8fbf8a", "#5e9a62")}</span>
         ${bags}
-        ${last ? `<span class="bubble lounge-bubble"><span class="bubble-to">${esc(last.speaker === "owner" ? "You" : last.speaker)}</span>${esc(last.text)}</span>` : ""}
+        ${last ? `<span class="bubble lounge-bubble"><span class="bubble-to">${esc(last.speaker === "owner" ? "You" : last.speaker)}</span>${last.text ? esc(last.text) : "…"}</span>` : ""}
       </div>
       <p class="zone-note">${esc(status)}</p>
-      <button type="button" class="pxbtn small" id="lounge-open">${ownerPending(v) && v.pending.kind === "meeting" ? "Take your turn" : "Open transcript"}</button>
+      <button type="button" class="pxbtn small" id="lounge-open">${ownerPending(v) && v.pending.kind === "meeting" ? "Take your turn" : open ? "Listen in" : "Transcripts"}</button>
     </div>`;
 }
 
@@ -1021,39 +1023,117 @@ function renderFeed() {
 }
 
 let lastMeetingKey = "";
+// ---------------------------------------------------------------- rooms (listening in)
+// The office stream carries no chatter. The Meeting panel lists the run's rooms (meetings
+// and the team chat); the one the owner opens streams on its own connection, and only
+// while the panel is open (docs/agent-voice-and-meetings.md).
+
+let meetingCfg = { voice_playback: "opt_in", notify_human_only_on: ["decision_needed", "budget_block", "task_done"] };
+let meetingReady = Promise.resolve(); // meeting settings load once at boot
+let roomList = [];
+let roomListKey = "";
+let roomPick = null; // the room the owner chose in the picker (null = the default one)
+let roomView = { runId: null, roomId: null, lines: [], loading: false, closed: false, error: null };
+const roomListener = createRoomListener({
+  onChange(state) {
+    roomView = state;
+    lastMeetingKey = "";
+    scheduleRender();
+  },
+  onLine(line) {
+    if (!shouldSpeak(line, { voicePref: prefs.voice, playback: meetingCfg.voice_playback, live: true })) return;
+    if (voiceCfg && line.voice) voiceCfg.voices = { ...(voiceCfg.voices || {}), [line.speaker]: line.voice };
+    safeVoice(() => voice.speak(line.speaker, line.text));
+  },
+});
+
+async function loadMeetingSettings() {
+  try {
+    meetingCfg = { ...meetingCfg, ...(await api.meetingSettings()) };
+  } catch {
+    /* an older server: keep the defaults (nothing streams unless a room is open) */
+  }
+}
+
+/** Refresh the room list when the run's meetings change (counts only, never words). */
+async function refreshRooms(v) {
+  if (!route.runId) return;
+  const key = `${route.runId}:${v.meetings.length}:${v.meetings.filter((m) => m.open).length}:${v.status}`;
+  if (key === roomListKey) return;
+  roomListKey = key;
+  try {
+    roomList = await api.rooms(route.runId);
+  } catch {
+    roomList = [];
+  }
+  lastMeetingKey = "";
+  scheduleRender();
+}
+
+function currentRoomId(v) {
+  if (roomPick && roomList.some((r) => r.id === roomPick)) return roomPick;
+  return defaultRoom(roomList, ownerPending(v) ? v.pending : null);
+}
+
+/** Listen to the chosen room only while the Meeting panel is open; otherwise hang up. */
+function syncRoom(v = view(snap)) {
+  if (openTab !== "meeting" || !route.runId || !roomList.length) {
+    roomListener.stop();
+    return;
+  }
+  const id = currentRoomId(v);
+  const room = roomList.find((r) => r.id === id);
+  roomListener.listen(route.runId, id, { live: route.mode === "live" && Boolean(room && room.live) });
+}
+
 function renderMeeting(v) {
-  const m = focusMeeting(v);
+  refreshRooms(v);
   const pend = v.pending;
   const seatOpen = route.mode === "live" && pend && pend.kind === "meeting" && !isEnded(v.status);
-  const key = m ? `${m.id}:${m.transcript.length}:${m.open}:${seatOpen}` : `none:${seatOpen}`;
+  const roomId = currentRoomId(v);
+  const room = roomList.find((r) => r.id === roomId) || null;
+  const meeting = room && room.kind === "meeting" ? v.meetings.find((x) => x.id === room.id) || null : null;
+  const key = `${roomList.map((r) => `${r.id}${r.live ? "*" : ""}`).join(",")}|${roomId}|${roomView.roomId}:${roomView.lines.length}:${roomView.loading}:${roomView.closed}|${meeting ? `${meeting.open}:${meeting.decision}` : ""}|${seatOpen}`;
   if (key !== lastMeetingKey) {
     lastMeetingKey = key;
+    $("room-picker").innerHTML = roomList.map((r) => `<button type="button" class="pxbtn small room-tab" role="tab" data-room="${esc(r.id)}" aria-selected="${r.id === roomId}">${r.live ? `<span class="live-dot" title="${r.kind === "meeting" ? "Meeting in progress" : "Team at work"}"></span>` : ""}${esc(r.kind === "team" ? "Team chat" : r.title)}<span class="chip">${r.lines}</span></button>`).join("");
     const body = $("meeting-body");
-    if (!m) {
+    if (!room) {
       body.innerHTML = `<p class="empty">No meeting yet. The CEO calls meetings after planning, at the first working build and before delivery; you get a seat in each.</p>`;
     } else {
-      const round = m.transcript.length ? m.transcript[m.transcript.length - 1].round : 0;
       const byName = new Map(Object.values(v.agents).map((a) => [a.name, a]));
-      const lines = m.transcript.map((l) => {
+      const showing = roomView.roomId === room.id ? roomView.lines : [];
+      const lines = showing.map((l) => {
         const me = l.speaker === "owner";
         const a = byName.get(l.speaker);
-        return `<li class="line ${me ? "me" : ""}"><span class="line-face">${portraitSvg(me ? "owner" : a ? a.id : l.speaker, me ? OWNER.shirt : swatchOf(a).shirt)}</span><span class="line-main"><span class="who">${me ? "You" : esc(l.speaker)}</span><p>${esc(l.text)}</p></span></li>`;
+        const to = l.to && l.to.length ? ` <span class="hint">to ${esc(l.to.join(", "))}</span>` : "";
+        return `<li class="line ${me ? "me" : ""}"><span class="line-face">${portraitSvg(me ? "owner" : a ? a.id : l.speaker, me ? OWNER.shirt : swatchOf(a).shirt)}</span><span class="line-main"><span class="who">${esc(speakerLabel(l))}${to}</span><p>${esc(l.text)}</p></span></li>`;
       }).join("");
-      const decision = m.decision ? `<div class="decision"><h4>Decision</h4><p>${esc(m.decision)}</p></div>` : "";
-      body.innerHTML = `<header class="meeting-head">
-          <h3>${esc(m.agenda || words(m.trigger))}</h3>
-          <p class="meta">${esc(words(m.trigger))}, ${m.open ? `round ${round || 1} of ${m.max_rounds || "?"}` : "closed"}. With ${esc(m.participant_names.join(", "))} and you.</p>
-        </header>
-        <ol class="transcript">${lines || `<li class="empty">Waiting for the first speaker.</li>`}</ol>${decision}`;
+      let head;
+      if (meeting) {
+        const round = meeting.transcript.length ? meeting.transcript[meeting.transcript.length - 1].round : 0;
+        head = `<h3>${esc(meeting.agenda || words(meeting.trigger))}</h3>
+          <p class="meta">${esc(words(meeting.trigger))}, ${meeting.open ? `round ${round || 1} of ${meeting.max_rounds || "?"}` : "closed"}. With ${esc(meeting.participant_names.join(", "))} and you.</p>`;
+      } else {
+        head = `<h3>Team chat</h3><p class="meta">The short lines agents say to each other with their memos. The memos themselves are in the Memos panel.</p>`;
+      }
+      const status = roomView.roomId !== room.id || roomView.loading ? "Opening the room…"
+        : roomView.error ? `Could not open the room: ${roomView.error}`
+          : room.live && route.mode === "live" && !roomView.closed ? "Listening. Close this panel to stop." : "Replay of the transcript.";
+      const decision = meeting && meeting.decision ? `<div class="decision"><h4>Decision</h4><p>${esc(meeting.decision)}</p></div>` : "";
+      body.innerHTML = `<header class="meeting-head">${head}<p class="hint">${esc(status)}</p></header>
+        <ol class="transcript">${lines || `<li class="empty">${room.kind === "team" ? "Nobody has said anything yet." : "Waiting for the first speaker."}</li>`}</ol>${decision}`;
       const list = body.querySelector(".transcript");
       list.scrollTop = list.scrollHeight;
     }
-    $("say-form").hidden = !seatOpen;
+    $("say-form").hidden = !(seatOpen && pend.payload && room && pend.payload.meeting_id === room.id);
   }
   if (seatOpen && renderMeeting.lastSeat !== pend.seq) {
     renderMeeting.lastSeat = pend.seq;
+    roomPick = null; // a decision is needed: show that meeting
     selectTab("meeting");
   }
+  syncRoom(v);
 }
 
 function treeHtml(nodes, v) {
@@ -1173,6 +1253,12 @@ function selectTab(name, focus = false, { toggle = false } = {}) {
   $("drawer").querySelector(".drawer-body").scrollTop = 0;
   if (TAB_LOADERS[name]) TAB_LOADERS[name]();
   rememberTab(name);
+  if (name === "meeting") {
+    lastMeetingKey = "";
+    scheduleRender();
+  } else {
+    roomListener.stop();
+  }
   if (focus) $("drawer-close").focus({ preventScroll: true });
 }
 
@@ -1193,6 +1279,7 @@ function tabFromHash() {
 function closeDrawer() {
   const was = openTab;
   openTab = null;
+  roomListener.stop(); // closing the room stops the stream
   $("drawer").hidden = true;
   $("office").dataset.drawer = "closed";
   for (const t of TABS) $(`rail-${t}`).setAttribute("aria-pressed", "false");
@@ -1419,7 +1506,14 @@ function bindOfficeControls() {
     if (desk) return selectAgent(desk.dataset.id, { scroll: !e.target.closest(".member") });
     if (e.target.closest("#owner-desk")) return openActionItem();
     if (e.target.closest("#cork")) return selectTab("memos", true);
+    const tab = e.target.closest(".room-tab[data-room]");
+    if (tab) {
+      roomPick = tab.dataset.room;
+      lastMeetingKey = "";
+      return scheduleRender();
+    }
     if (e.target.closest("#lounge-open")) {
+      roomPick = null;
       selectTab("meeting", true);
       if (seatOpenNow()) $("say-text").focus();
     }
@@ -1537,6 +1631,7 @@ function renderAgentCard(v) {
       <button class="pxbtn small ac-x" type="button" data-ac="close" aria-label="Deselect ${esc(a.name)}">×</button>
     </div>
     <p class="ac-state"><span class="chip" data-activity="${esc(state)}">${esc(ACTIVITY_LABEL[state] || state)}</span> ${p ? esc(PLACE_TEXT[p.where] || "") : ""}${extras.models[a.id] ? ` · <span class="hint">${esc(extras.models[a.id])}</span>` : ""}</p>
+    ${personaHtml(a)}
     <dl class="ac-facts">
       ${sent ? `<div><dt>Last sent</dt><dd>To ${esc(nameOf(v, sent.to_id))}: ${esc(sent.subject || sent.kind)}</dd></div>` : ""}
       ${got ? `<div><dt>Last received</dt><dd>From ${esc(nameOf(v, got.from_id))}: ${esc(got.subject || got.kind)}</dd></div>` : ""}
@@ -1544,8 +1639,79 @@ function renderAgentCard(v) {
     <div class="row ac-actions">
       <button class="pxbtn small" type="button" data-ac="follow" aria-pressed="${following}">${following ? "Stop following" : "Follow"}</button>
       <button class="pxbtn small" type="button" data-ac="team">Details</button>
+      ${route.runId ? `<button class="pxbtn small" type="button" data-ac="persona">Persona</button>` : ""}
       ${a.unread ? `<span class="chip chip-line">${a.unread} unread</span>` : ""}
     </div>`;
+}
+
+// ---------------------------------------------------------------- personas (style only)
+
+function personaHtml(a) {
+  const p = a.persona;
+  if (!p) return "";
+  const quirks = Array.isArray(p.quirks) && p.quirks.length ? ` · ${p.quirks.join("; ")}` : "";
+  const from = p.inherited_from ? ` · after ${p.inherited_from}` : "";
+  return `<p class="ac-persona"><strong>${esc(p.name)}</strong> <span class="hint">${esc(p.voice || "")}${esc(quirks)}${esc(from)}</span></p>`;
+}
+
+let personaFor = null;
+function openPersona(agentId) {
+  const a = view(snap).agents[agentId];
+  if (!a || !route.runId) return;
+  personaFor = agentId;
+  const p = a.persona || {};
+  const q = Array.isArray(p.quirks) ? p.quirks : [];
+  $("persona-h").textContent = `Persona · ${a.name}`;
+  $("pf-name").value = p.name || "";
+  $("pf-voice").value = p.voice || "";
+  $("pf-q1").value = q[0] || "";
+  $("pf-q2").value = q[1] || "";
+  $("pf-peers").value = p.tone_with_peers || "casual, direct";
+  $("pf-human").value = p.tone_with_human || "friendly, brief, no jargon";
+  $("pf-limit").value = String(p.catchphrase_limit || 20);
+  $("pf-note").textContent = "";
+  $("persona-dlg").hidden = false;
+  $("pf-name").focus({ preventScroll: true });
+}
+
+function closePersona() {
+  $("persona-dlg").hidden = true;
+  personaFor = null;
+}
+
+function bindPersonaDialog() {
+  $("pf-cancel").addEventListener("click", closePersona);
+  $("persona-dlg").addEventListener("click", (e) => {
+    if (e.target === $("persona-dlg")) closePersona();
+  });
+  $("persona-dlg").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      closePersona();
+    }
+  });
+  $("persona-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const a = personaFor && view(snap).agents[personaFor];
+    if (!a) return closePersona();
+    const old = a.persona || {};
+    const body = {
+      ...old,
+      name: $("pf-name").value.trim(),
+      voice: $("pf-voice").value.trim(),
+      quirks: [$("pf-q1").value.trim(), $("pf-q2").value.trim()].filter(Boolean),
+      tone_with_peers: $("pf-peers").value.trim() || "casual, direct",
+      tone_with_human: $("pf-human").value.trim() || "friendly, brief, no jargon",
+      catchphrase_limit: Math.min(200, Math.max(1, Number($("pf-limit").value) || 20)),
+    };
+    try {
+      const res = await api.savePersona(route.runId, a.id, body);
+      closePersona();
+      toast(res.warning ? `Saved. ${res.persona.name} ${res.warning}.` : `Saved: ${a.name} now goes by ${res.persona.name}.`);
+    } catch (err) {
+      $("pf-note").textContent = errorText(err);
+    }
+  });
 }
 
 function toggleFollow() {
@@ -1565,6 +1731,8 @@ function bindAgentCard() {
       scheduleRender();
     } else if (what === "follow") {
       toggleFollow();
+    } else if (what === "persona") {
+      openPersona(selectedId);
     } else if (what === "team") {
       selectTab("team", false);
       const card = document.querySelector(`.member[data-id="${CSS.escape(selectedId)}"]`);
@@ -1633,6 +1801,10 @@ function setPref(key, value) {
   savePrefs(prefs);
   applyPrefsToScene();
   renderSettings();
+  if (key === "voice") {
+    $("mute").checked = Boolean(value);
+    safeVoice(() => voice.setMuted(!value)); // off also stops a line being read
+  }
 }
 
 function cycleLight() {
@@ -1653,6 +1825,8 @@ function renderSettings() {
   $("set-idle").checked = prefs.idleLife;
   $("set-pet").checked = prefs.pet;
   $("set-sounds").checked = prefs.sounds;
+  $("set-voice").checked = prefs.voice;
+  $("set-voice").disabled = meetingCfg.voice_playback === "off";
 }
 
 function bindSettings() {
@@ -1660,7 +1834,7 @@ function bindSettings() {
     const b = e.target.closest("[data-light]");
     if (b) setPref("light", b.dataset.light);
   });
-  const boxes = { "set-names": "names", "set-bubbles": "bubbles", "set-idle": "idleLife", "set-pet": "pet", "set-sounds": "sounds" };
+  const boxes = { "set-names": "names", "set-bubbles": "bubbles", "set-idle": "idleLife", "set-pet": "pet", "set-sounds": "sounds", "set-voice": "voice" };
   for (const [id, key] of Object.entries(boxes)) {
     $(id).addEventListener("change", (e) => setPref(key, e.target.checked));
   }
@@ -1685,32 +1859,37 @@ function closeKeys() {
 }
 
 // Chimes: only for live news (never the backlog on load, never a replay).
-const heard = { memos: -1, pending: null, status: null };
+// Only three things alert the owner (meetings.notify_human_only_on): a decision they must
+// make, a budget block (hiring freeze), and the task being done. Memos and chatter never do.
+const heard = { pending: null, status: null, frozen: false };
 function chimeFor(v) {
   if (route.mode !== "live" || !Number.isFinite(spokenAfter)) {
-    heard.memos = v.memos.length;
     heard.pending = v.pending ? v.pending.seq ?? v.pending.kind : null;
     heard.status = v.status;
+    heard.frozen = Boolean(v.hiring_frozen);
     return;
   }
+  const on = new Set(meetingCfg.notify_human_only_on || []);
   const pend = ownerPending(v);
   const pendKey = pend ? pend.seq ?? pend.kind : null;
   let tune = null;
-  if (isEnded(v.status) && heard.status && !isEnded(heard.status)) tune = v.status === "finished" ? "finished" : "failed";
-  else if (pendKey !== null && pendKey !== heard.pending) tune = "attention";
-  else if (heard.memos >= 0 && v.memos.length > heard.memos) tune = "memo";
-  heard.memos = v.memos.length;
+  if (on.has("task_done") && isEnded(v.status) && heard.status && !isEnded(heard.status)) tune = v.status === "finished" ? "finished" : "failed";
+  else if (on.has("decision_needed") && pendKey !== null && pendKey !== heard.pending) tune = "attention";
+  else if (on.has("budget_block") && v.hiring_frozen && !heard.frozen) tune = "attention";
   heard.pending = pendKey;
   heard.status = v.status;
+  heard.frozen = Boolean(v.hiring_frozen);
   if (tune && prefs.sounds) chime(tune);
 }
 
 // ---------------------------------------------------------------- voice (optional)
 
 let voice = null;
-let spokenAfter = Infinity; // speak meeting lines with seq > this (set once the backlog is in)
+let voiceCfg = null; // the voice config; room lines add each persona's pitch and rate
+let spokenAfter = Infinity; // last seq of the backlog; later events are news (chimes)
 
 async function initVoice() {
+  await meetingReady;
   try {
     const cfg = await api.voiceConfig();
     const mod = await import("./voice/voice.js");
@@ -1721,6 +1900,7 @@ async function initVoice() {
       $("voice-hint").textContent = "Voice is off for this browser; type your line instead.";
       return;
     }
+    voiceCfg = cfg;
     voice = mod.createVoice(cfg, {
       // Only while a meeting seat waits for the owner (no stray recordings, no 409s).
       canListen: () => seatOpenNow(),
@@ -1743,9 +1923,12 @@ async function initVoice() {
       $("voice-hint").textContent = `Hold the button, or hold ${cfg.push_to_talk_key || "Space"} outside the text box, and speak.`;
       voice.bindPushToTalk($("ptt-btn"), document);
     }
-    if (wantTts) {
+    if (wantTts && meetingCfg.voice_playback !== "off") {
+      // Off until the owner turns it on; it reads only the room they have open.
       $("mute-wrap").hidden = false;
-      $("mute").addEventListener("change", (e) => safeVoice(() => voice.setMuted(e.target.checked)));
+      $("mute").checked = prefs.voice;
+      safeVoice(() => voice.setMuted(!prefs.voice));
+      $("mute").addEventListener("change", (e) => setPref("voice", e.target.checked));
     }
   } catch (err) {
     voice = null;
@@ -1765,12 +1948,6 @@ function safeVoice(fn) {
   }
 }
 
-function speakNew() {
-  if (!voice || !Number.isFinite(spokenAfter)) return;
-  const lines = linesToSpeak(snap, spokenAfter);
-  for (const l of lines) safeVoice(() => voice.speak(l.speaker, l.text));
-  if (lines.length) spokenAfter = lines[lines.length - 1].seq;
-}
 
 // ---------------------------------------------------------------- live mode
 
@@ -1789,8 +1966,8 @@ async function sendSay(body) {
 }
 
 function initLive() {
-  // Backlog arrives in a burst; once the stream is quiet for a moment, later meeting lines
-  // are new and get spoken.
+  // Backlog arrives in a burst; once the stream is quiet for a moment, later events are
+  // news (chimes ring only for news).
   let quiet = null;
   const markQuiet = () => {
     clearTimeout(quiet);
@@ -1802,7 +1979,6 @@ function initLive() {
     onEvent(ev) {
       snap = reduce(snap, ev);
       extras = reduceExtras(extras, ev);
-      speakNew();
       markQuiet();
       scheduleRender();
     },
@@ -1943,6 +2119,8 @@ function boot() {
   bindOfficeControls();
   bindAgentCard();
   bindSettings();
+  bindPersonaDialog();
+  meetingReady = loadMeetingSettings().then(renderSettings);
   renderSettings();
   loadAccount(); // connections decide whether the prompt bar can start a project
   loadLibrary(); // fills the prompt bar's template picker

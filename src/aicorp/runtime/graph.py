@@ -26,6 +26,7 @@ from aicorp.models.org import OWNER, SYSTEM, OrgProposal
 from aicorp.governance import policies
 from aicorp.meetings import meeting as meetings
 from aicorp.roles import ceo as ceo_role
+from aicorp.roles import personas
 from aicorp.roles import hr as hr_role
 from aicorp.roles import templates_store
 from aicorp.roles import tester as tester_role
@@ -196,13 +197,13 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         run = store.approve_org(run_id, proposal, actor_id=OWNER)
         rs = run_settings(settings, run)
         for spec in ceo_role.team_agent_specs(run_id, proposal, ceo, rs):
-            store.add_agent(spec, actor_id=ceo.id)
+            personas.hire(store, spec, actor_id=ceo.id)
         # The tester sits outside the CEO subtree whatever the factory returns.
         template = templates_store.resolve_template(services, run.template)
         tester = ceo_role.tester_agent_spec(run_id, rs, template).model_copy(
             update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
         )
-        store.add_agent(tester, actor_id=SYSTEM)
+        personas.hire(store, tester, actor_id=SYSTEM)
         # V2: one HR agent per company, protected and outside the CEO subtree.
         # The CEO cannot name a seat "hr" (reserved), but if the name is taken anyway the run
         # goes on without an HR agent rather than crashing on the duplicate.
@@ -214,7 +215,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 _log.warning("HR agent not added for run %s: name %r is taken", run_id,
                              hr.name, extra={"run_id": run_id})
             else:
-                store.add_agent(hr, actor_id=SYSTEM)
+                personas.hire(store, hr, actor_id=SYSTEM)
         except NotImplementedError:  # Phase 0 stub until V2 S2 HR merges
             pass
         except ValueError:  # duplicate name raced in: same outcome as above

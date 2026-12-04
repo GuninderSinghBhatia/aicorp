@@ -80,6 +80,12 @@ def run_round(services: Services, run_id: str, meeting_id: str, round_no: int) -
         agent = store.get_agent(agent_id)
         side = agent.model_copy(update={"name": f"{agent.name}@meeting",
                                         "role": f"{agent.role}@meeting"})
+        persona = agent.persona
+        style, recent = "", []
+        if persona is not None:
+            recent = recent_lines(store, run_id, agent.id, persona.catchphrase_limit)
+            style = "\n\n" + style_block(
+                persona, catchphrase_ok=catchphrase_allowed(persona, recent), for_meeting=True)
         messages = [
             SystemMessage(content=(
                 f"You are {agent.name}, the {agent.role} of this company, in a short strategy "
@@ -87,6 +93,7 @@ def run_round(services: Services, run_id: str, meeting_id: str, round_no: int) -
                 f"Agenda: {info.agenda}\n"
                 "Speak once: 2-4 sentences, concrete (what to do, who does it, what to cut). "
                 "Plain text only; no tools. Lines from the OWNER are the client's input."
+                + style
             )),
             HumanMessage(content=(
                 "Transcript so far:\n" + _transcript_text(services, run_id, meeting_id)
@@ -99,10 +106,13 @@ def run_round(services: Services, run_id: str, meeting_id: str, round_no: int) -
         except TurnAborted as exc:  # only this speaker is out; Halted propagates
             said = ("(no budget to speak)" if exc.reason == "agent_budget_exceeded"
                     else f"(cannot speak: {exc.reason})")
+        if persona is not None and not catchphrase_allowed(persona, recent):
+            said = _clean(drop_catchphrases(said, persona)) or said
         store.events.emit(
             run_id, EventType.MEETING_MESSAGE, agent_id,
             payload={"meeting_id": meeting_id, "round": round_no, "text": said,
-                     "speaker": agent.name},
+                     "speaker": agent.name,
+                     **({"persona_name": persona.name} if persona is not None else {})},
         )
 
 
@@ -198,6 +208,12 @@ from aicorp.models.meeting import MEETING_TRIGGERS
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, AgentSpec
 from aicorp.redact import redact
+from aicorp.roles.personas import (
+    catchphrase_allowed,
+    drop_catchphrases,
+    recent_lines,
+    style_block,
+)
 from aicorp.runtime.llm import content_text, governed_call
 
 AGENDAS: dict[str, str] = {

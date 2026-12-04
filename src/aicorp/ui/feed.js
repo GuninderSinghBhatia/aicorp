@@ -5,7 +5,8 @@
 export const FEED_MAX = 80;
 
 // Events too frequent or too internal for the feed.
-const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "freeze.off"]);
+// agent.said is chatter: it reaches the owner only in an open room, never in the feed.
+const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "agent.said", "freeze.off"]);
 
 export function initialExtras() {
   return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "", sandbox: {}, repo: null };
@@ -194,6 +195,7 @@ export function feedText(item, name) {
     case "agent.idle": return `${tg} went idle`;
     case "agent.reactivated": return `${tg} is back at work`;
     case "agent.reparented": return `${tg} now reports elsewhere`;
+    case "persona.updated": return item.actor === "owner" ? `You changed ${tg}'s persona` : `HR gave ${tg} a different persona`;
     case "memo.sent": return `${a} to ${tg}: ${p.subject || p.kind || "memo"}`;
     case "tool.call": return `${a} used ${p.tool || "a tool"}`;
     case "tool.denied": return `${a} was denied ${p.tool || "a tool"}`;

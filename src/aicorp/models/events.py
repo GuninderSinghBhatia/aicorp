@@ -86,6 +86,9 @@ class EventType(StrEnum):
     # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
     BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
     BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
+    # Agent voice (2026-12-04, docs/agent-voice-and-meetings.md)
+    PERSONA_UPDATED = "persona.updated"  # payload: name, persona, reason (HR or the owner)
+    AGENT_SAID = "agent.said"  # a memo's short human-voice line: room, speaker, text, memo_ids
 
 
 class Event(BaseModel):

@@ -53,6 +53,11 @@ export const api = {
   say: (id, body) => call("POST", `${run(id)}/say`, body),
   kill: (id, reason) => call("POST", `${run(id)}/kill`, { reason }),
   voiceConfig: () => call("GET", "/api/voice/config"),
+  // Listening in and personas (docs/agent-voice-and-meetings.md).
+  meetingSettings: () => call("GET", "/api/meetings/settings"),
+  rooms: (id) => call("GET", `${run(id)}/rooms`),
+  savePersona: (id, agentId, persona) =>
+    call("PUT", `${run(id)}/agents/${encodeURIComponent(agentId)}/persona`, persona),
   // Connections: Claude plan, ChatGPT and the model for each seat.
   account: () => call("GET", "/api/account"),
   chatgptStart: () => call("POST", "/api/account/chatgpt/start", {}),

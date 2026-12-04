@@ -15,11 +15,12 @@ from aicorp.models.evals import EvalResult
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal
+from aicorp.models.persona import Persona
 from aicorp.models.run import Artifact, Run, RunStatus
 
 _TERMINAL: tuple[str, ...] = ("finished", "failed", "halted")
 _HIRED_FIELDS = {"name", "role", "team", "parent_id", "reports_to", "tools", "model",
-                 "budget_usd", "depth", "protected"}
+                 "budget_usd", "depth", "protected", "persona"}
 
 
 
@@ -72,7 +73,28 @@ def _agent_from_row(row: sqlite3.Row) -> AgentSpec:
         "created_at": row["created_at"],
         "last_active_at": row["last_active_at"],
         "last_active_superstep": row["last_active_superstep"],
+        "persona": _persona(row),
     })
+
+
+def hired_payload(spec: AgentSpec) -> dict[str, Any]:
+    """agent.hired payload; `persona` only when the agent has one (older payloads stay)."""
+    payload = spec.model_dump(include=_HIRED_FIELDS, mode="json")
+    if payload.get("persona") is None:
+        payload.pop("persona", None)
+    return payload
+
+
+def _persona(row: Any) -> dict[str, Any] | None:
+    """The stored persona, or None (a row written before personas, or no persona)."""
+    raw = row["persona_json"] if "persona_json" in row.keys() else None
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _memo_from_row(row: sqlite3.Row) -> Memo:
@@ -221,18 +243,20 @@ class SqliteStore:
             conn.execute(
                 "INSERT INTO agents (id, run_id, name, role, team, parent_id, reports_to, "
                 "system_prompt, tools_json, model, budget_usd, can_hire, max_children, depth, "
-                "protected, status, created_at, last_active_at, last_active_superstep) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "protected, status, created_at, last_active_at, last_active_superstep, "
+                "persona_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     spec.id, spec.run_id, spec.name, spec.role, spec.team, spec.parent_id,
                     spec.reports_to, spec.system_prompt, to_json(spec.tools), spec.model,
                     spec.budget_usd, int(spec.can_hire), spec.max_children, spec.depth,
                     int(spec.protected), spec.status, to_iso(spec.created_at),
                     to_iso(spec.last_active_at), spec.last_active_superstep,
+                    spec.persona.model_dump_json() if spec.persona else None,
                 ),
             )
             self.events.emit(spec.run_id, EventType.AGENT_HIRED, actor_id, target_id=spec.id,
-                             payload=spec.model_dump(include=_HIRED_FIELDS, mode="json"))
+                             payload=hired_payload(spec))
         return self.get_agent(spec.id)
 
     def get_agent(self, agent_id: str) -> AgentSpec:
@@ -299,6 +323,20 @@ class SqliteStore:
                              target_id=agent_id,
                              payload={"name": agent.name, "old": agent.budget_usd,
                                       "new": budget_usd, "reason": reason})
+        return self.get_agent(agent_id)
+
+    def set_agent_persona(
+        self, agent_id: str, persona: Persona, *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        with self.db.transaction() as conn:
+            agent = self.get_agent(agent_id)
+            conn.execute("UPDATE agents SET persona_json = ? WHERE id = ?",
+                         (persona.model_dump_json(), agent_id))
+            self.events.emit(agent.run_id, EventType.PERSONA_UPDATED, actor_id,
+                             target_id=agent_id,
+                             payload={"name": agent.name,
+                                      "persona": persona.model_dump(mode="json"),
+                                      "reason": reason})
         return self.get_agent(agent_id)
 
     def set_agent_parent(

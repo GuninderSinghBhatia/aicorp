@@ -67,6 +67,12 @@ class SendMemoArgs(BaseModel):
         description="Reply inside an existing thread (the thread id shown in your inbox). "
         "Empty starts a new thread.",
     )
+    say: str = Field(
+        default="",
+        description="Optional: one short spoken line to colleagues in your persona's voice "
+        "(under 25 words). Style only, never new facts; the memo body carries the work. "
+        "The owner hears it only if they listen in.",
+    )
 
 
 def _recipients(ctx: ToolContext, me: AgentSpec, to: str) -> list[AgentSpec]:
@@ -196,6 +202,30 @@ def _release(me: AgentSpec, keys: set[str]) -> None:
         _claimed.get((me.id, me.last_active_at.isoformat()), set()).difference_update(keys)
 
 
+TEAM_ROOM = "team"
+
+
+def _say(ctx: ToolContext, me: AgentSpec, recipients: list[AgentSpec], memo_ids: list[str],
+         raw: str) -> None:
+    """The memo's human-voice line goes to the team chat room as agent.said, apart from the
+    memo itself (the payload), which it never changes. Capped, catchphrase-limited."""
+    from aicorp.models.events import EventType
+    from aicorp.roles.personas import clean_say, recent_lines
+
+    persona = me.persona
+    recent = recent_lines(ctx.services.store, ctx.run_id, me.id,
+                          persona.catchphrase_limit if persona else 0)
+    text = clean_say(raw, persona, recent)
+    if not text:
+        return
+    ctx.services.store.events.emit(
+        ctx.run_id, EventType.AGENT_SAID, me.id,
+        target_id=recipients[0].id if len(recipients) == 1 else None,
+        payload={"room": TEAM_ROOM, "speaker": me.name,
+                 "persona_name": persona.name if persona else me.name,
+                 "to": [t.name for t in recipients], "memo_ids": memo_ids, "text": text})
+
+
 def _send_memo(ctx: ToolContext, args: SendMemoArgs) -> str:
     store = ctx.services.store
     me = store.get_agent(ctx.agent.id)
@@ -231,6 +261,8 @@ def _send_memo(ctx: ToolContext, args: SendMemoArgs) -> str:
             requires_response=args.requires_response, thread_id=thread_id,
         ))
         ids.append(memo.id)
+    if new and args.say.strip():
+        _say(ctx, me, recipients, ids, args.say)
     names = ", ".join(t.name for t in recipients)
     refs_txt = f"; refs: {', '.join(refs)}" if refs else ""
     if len(ids) == 1:

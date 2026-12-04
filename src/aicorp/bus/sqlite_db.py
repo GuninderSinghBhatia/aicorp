@@ -67,6 +67,7 @@ class SqliteDb:
         ("runs", "superstep", "INTEGER NOT NULL DEFAULT 0"),
         ("runs", "hiring_frozen", "INTEGER NOT NULL DEFAULT 0"),
         ("agents", "last_active_superstep", "INTEGER NOT NULL DEFAULT 0"),
+        ("agents", "persona_json", "TEXT"),  # 2026-12-04 agent personas
         ("templates", "source_run_id", "TEXT"),
         # V5 hash-chained audit log (bus/hashchain.py); NULL on rows written before V5.
         ("events", "prev_hash", "TEXT"),

@@ -19,6 +19,7 @@ from aicorp.models.evals import EvalResult
 from aicorp.models.events import Event, EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal
+from aicorp.models.persona import Persona
 from aicorp.models.run import Artifact, Run, RunStatus
 
 
@@ -159,6 +160,13 @@ class Store(Protocol):
     ) -> AgentSpec:
         """Change an agent's allocation (hire carve-out from the parent, refund on
         retirement). Emits budget.allocated (target agent, payload: name, old, new, reason)."""
+        ...
+
+    def set_agent_persona(
+        self, agent_id: str, persona: Persona, *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        """Replace an agent's persona (HR fixing a near-duplicate, or the owner editing it).
+        Emits persona.updated (target agent, payload: name, persona, reason)."""
         ...
 
     def set_agent_parent(

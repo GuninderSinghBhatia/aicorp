@@ -18,6 +18,14 @@ All routes are under /api; the UI is served at / (src/aicorp/ui, static files).
 | POST | /api/runs/{run_id}/say | SayRequest | 202 ActionAccepted | 409 if no meeting seat waits |
 | POST | /api/runs/{run_id}/kill | KillRequest | 200 ActionAccepted | works while an action runs |
 | GET  | /api/voice/config | - | VoiceConfig | stream S3 (api/voice.py router) |
+| GET  | /api/meetings/settings | - | listening settings | docs/agent-voice-and-meetings.md |
+| GET  | /api/runs/{run_id}/rooms | - | rooms (no words) | meetings + team chat |
+| GET  | /api/runs/{run_id}/rooms/{room}/transcript | - | lines | replay a room |
+| GET  | /api/runs/{run_id}/rooms/{room}/stream | after_seq=0 | text/event-stream | only while a room is open |
+| GET/PUT | /api/runs/{run_id}/agents/{agent_id}/persona | Persona | persona (+ warning) | style only |
+
+Chatter (meeting.message, agent.said) goes out on /events, /stream and /snapshot without
+its text unless settings.meetings_listen_default is set; the rooms routes carry the words.
 
 Errors: 404 {"detail": ...} unknown run, 409 wrong state or an action already running for
 that run, 422 validation. The kill route never waits for the run's action lock.

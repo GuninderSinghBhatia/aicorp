@@ -43,6 +43,8 @@ export function initialState() {
 // Wrong type = missing (docs/event-stream.md "Edge cases"; same rules as bus/replay.py).
 const str = (v, d = "") => (typeof v === "string" ? v : d);
 const opt = (v) => (typeof v === "string" ? v : null); // nullable string fields
+// A persona (style only) is kept as sent; anything that is not a plain object is null.
+const persona = (v) => (v && typeof v === "object" && !Array.isArray(v) ? JSON.parse(JSON.stringify(v)) : null);
 const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0.0);
 const int = (v) => (Number.isInteger(v) ? v : 0);
@@ -150,6 +152,7 @@ export function reduce(state, event) {
           last_active_seq: 0,
           blocked_seq: 0,
           activity: "idle",
+          persona: persona(p.persona),
         },
       };
       break;
@@ -174,6 +177,9 @@ export function reduce(state, event) {
     }
     case "budget.allocated":
       if (hasAgent(s, event.target_id)) setAgent(s, event.target_id, { budget_usd: num(p.new) });
+      break;
+    case "persona.updated":
+      if (hasAgent(s, event.target_id) && persona(p.persona)) setAgent(s, event.target_id, { persona: persona(p.persona) });
       break;
     case "agent.reparented":
       if (hasAgent(s, event.target_id)) {

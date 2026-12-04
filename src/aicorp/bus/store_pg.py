@@ -37,9 +37,9 @@ from aicorp.bus.hashchain import GENESIS, chain_hash
 from aicorp.bus.migrations import apply_migrations
 from aicorp.bus.sqlite_db import to_iso, to_json
 from aicorp.bus.store import (
-    _HIRED_FIELDS,
     _TERMINAL,
     _agent_from_row,
+    hired_payload,
     _memo_from_row,
     _run_from_row,
     _status_event,
@@ -50,6 +50,7 @@ from aicorp.models.evals import EvalResult
 from aicorp.models.events import Event, EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal
+from aicorp.models.persona import Persona
 from aicorp.models.run import Artifact, Run, RunStatus
 
 PgConn = psycopg.Connection[DictRow]
@@ -405,19 +406,21 @@ class PostgresStore:
                     "INSERT INTO agents (id, run_id, name, role, team, parent_id, reports_to, "
                     "system_prompt, tools_json, model, budget_usd, can_hire, max_children, "
                     "depth, protected, status, created_at, last_active_at, "
-                    "last_active_superstep) VALUES "
-                    "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "last_active_superstep, persona_json) VALUES "
+                    "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                    "%s)",
                     (
                         spec.id, spec.run_id, spec.name, spec.role, spec.team, spec.parent_id,
                         spec.reports_to, spec.system_prompt, to_json(spec.tools), spec.model,
                         spec.budget_usd, spec.can_hire, spec.max_children, spec.depth,
                         spec.protected, spec.status, _utc(spec.created_at),
                         _utc(spec.last_active_at), spec.last_active_superstep,
+                        spec.persona.model_dump_json() if spec.persona else None,
                     ),
                 )
                 self.events.emit(spec.run_id, EventType.AGENT_HIRED, actor_id,
                                  target_id=spec.id,
-                                 payload=spec.model_dump(include=_HIRED_FIELDS, mode="json"))
+                                 payload=hired_payload(spec))
         except psycopg.errors.UniqueViolation as exc:
             # Lost a race with a concurrent hire of the same name (or a duplicate id).
             if "name" in str(exc.diag.constraint_name or ""):
@@ -483,6 +486,20 @@ class PostgresStore:
         if not include_retired:
             sql += " AND status != 'retired'"
         return [_agent_from_row(r) for r in self.db.fetchall(sql + " ORDER BY ord", (agent_id,))]
+
+    def set_agent_persona(
+        self, agent_id: str, persona: Persona, *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        with self.db.transaction() as conn:
+            agent = self._lock_agent(conn, agent_id)
+            conn.execute("UPDATE agents SET persona_json = %s WHERE id = %s",
+                         (persona.model_dump_json(), agent_id))
+            self.events.emit(agent.run_id, EventType.PERSONA_UPDATED, actor_id,
+                             target_id=agent_id,
+                             payload={"name": agent.name,
+                                      "persona": persona.model_dump(mode="json"),
+                                      "reason": reason})
+        return self.get_agent(agent_id)
 
     def set_agent_budget(
         self, agent_id: str, budget_usd: float, *, actor_id: str, reason: str

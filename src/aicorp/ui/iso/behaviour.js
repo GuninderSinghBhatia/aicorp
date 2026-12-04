@@ -133,7 +133,8 @@ export function bubblesOf(v) {
     const round = open.transcript[open.transcript.length - 1].round;
     for (const line of open.transcript) {
       if (line.round !== round) continue;
-      for (const a of Object.values(v.agents)) if (a.name === line.speaker) out[a.id] = clip(line.text);
+      // Words arrive only while the owner listens in; otherwise a speaker just shows "…".
+      for (const a of Object.values(v.agents)) if (a.name === line.speaker) out[a.id] = line.text ? clip(line.text) : "…";
     }
     return out;
   }
