@@ -129,3 +129,26 @@ def tools_for_mode(role: str, tools: list[str], wm: WorkMode) -> list[str]:
     out = [t for t in tools if t not in dropped]
     out += [t for t in MODE_TOOLS.get(wm.mode, {}).get(role, []) if t not in out]
     return out
+
+
+def review_payload(services: Services, run_id: str, proposal: OrgProposal,
+                   index: int) -> dict[str, object]:
+    """The version_review interrupt: what was built, how it tested, what comes next."""
+    store = services.store
+    done = store.events.query(run_id, types=[EventType.RUN_DONE_DECLARED])
+    verdicts = store.events.query(run_id, types=[EventType.TEST_VERDICT])
+    v = verdicts[-1].payload if verdicts else {}
+    checks = v.get("checks") or {}
+    nxt = proposal.versions[index + 1] if index + 1 < len(proposal.versions) else None
+    return {
+        "kind": "version_review",
+        "index": index,
+        "total": len(proposal.versions),
+        "name": proposal.versions[index].name,
+        "goal": proposal.versions[index].goal,
+        "next_name": nxt.name if nxt else None,
+        "next_goal": nxt.goal if nxt else None,
+        "summary": str(done[-1].payload.get("summary", "")) if done else "",
+        "checks": {str(k): int(c) for k, c in checks.items()},
+        "attempt": v.get("attempt"),
+    }

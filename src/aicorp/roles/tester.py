@@ -52,6 +52,7 @@ from pydantic import BaseModel, Field, ValidationError
 from aicorp.errors import Halted, NotFound, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
+from aicorp.runtime import modes
 from aicorp.models.org import SYSTEM, AgentSpec, OrgProposal
 from aicorp.models.run import Artifact, Verdict
 from aicorp.redact import redact
@@ -162,10 +163,11 @@ def _tester_and_proposal(services: Services, run_id: str) -> tuple[AgentSpec, Or
     tester = _find_role(services, run_id, "tester")
     if tester is None:
         raise NotFound(f"no tester agent in run {run_id}")
-    proposal = services.store.get_run(run_id).approved_proposal
-    if proposal is None:
+    if services.store.get_run(run_id).approved_proposal is None:
         raise ValueError(f"run {run_id} has no approved proposal to test against")
-    return tester, proposal
+    # Work modes: in a versions run this is the current version's spec, with the
+    # acceptance criteria of every version so far.
+    return tester, modes.stage_proposal(services, run_id)
 
 
 def run_domain(services: Services, run_id: str) -> str:
@@ -263,6 +265,20 @@ def hidden_dir(settings: Any, run_id: str) -> Path:
     return Path(settings.tester_dir) / run_id / HIDDEN_MOUNT
 
 
+def _stage_key(services: Services, run_id: str) -> int | None:
+    """Work modes: the version being tested in a versions run (0-based); None otherwise."""
+    return modes.current_stage(services, run_id) if modes.work_mode(services, run_id).versions         else None
+
+
+def _stage_dirs(services: Services, run_id: str, stage: int | None) -> tuple[Path, str]:
+    """(hidden dir, visible workspace dir) for this stage's acceptance tests. Versions keep
+    each version's tests in v<N>/ so earlier versions' tests keep running."""
+    root = hidden_dir(services.settings, run_id)
+    if stage is None:
+        return root, ACCEPTANCE_DIR
+    return root / f"v{stage + 1}", f"{ACCEPTANCE_DIR}/v{stage + 1}"
+
+
 def normalize_test_name(path: str) -> str | None:
     """A safe flat file name for an LLM-proposed test path, or None if it is rejected.
     Accepts "test_x.py" or "acceptance_tests/test_x.py"; no traversal, no other dirs.
@@ -290,8 +306,35 @@ def split_hidden(run_id: str, names: list[str], fraction: float) -> tuple[list[s
 
 
 def _prepared_payload(services: Services, run_id: str) -> dict[str, Any] | None:
-    events = services.store.events.query(run_id, types=[EventType.TEST_PREPARED])
+    """The test.prepared payload of the current stage (the run's only one outside versions)."""
+    stage = _stage_key(services, run_id)
+    events = [e for e in services.store.events.query(run_id, types=[EventType.TEST_PREPARED])
+              if e.payload.get("stage") == stage]
     return dict(events[-1].payload or {}) if events else None
+
+
+def _all_prepared(services: Services, run_id: str) -> dict[str, Any] | None:
+    """Versions: every stage's acceptance suite merged (earlier versions are regression
+    tests); errors come from the current stage. Otherwise the run's one payload."""
+    current = _prepared_payload(services, run_id)
+    if _stage_key(services, run_id) is None:
+        return current
+    latest: dict[Any, dict[str, Any]] = {}
+    for e in services.store.events.query(run_id, types=[EventType.TEST_PREPARED]):
+        if e.payload.get("task_id"):
+            continue
+        latest[e.payload.get("stage")] = dict(e.payload or {})
+    if not latest:
+        return None
+    merged: dict[str, Any] = {**(current or {}), "visible": [], "visible_sha256": {},
+                              "hidden_count": 0}
+    for payload in latest.values():
+        merged["visible"] += list(payload.get("visible") or [])
+        merged["visible_sha256"].update(payload.get("visible_sha256") or {})
+        merged["hidden_count"] += int(payload.get("hidden_count") or 0)
+    if current is None:
+        merged["error"] = "no test.prepared event for this version"
+    return merged
 
 
 def _prepare_messages(tester: AgentSpec, proposal: OrgProposal) -> list[Any]:
@@ -338,6 +381,9 @@ def prepare_tests(services: Services, run_id: str) -> None:
     # Frozen here, right after org.approved and before any agent turn; run_tester reads it.
     domain = run_domain(services, run_id)
     frozen: dict[str, Any] = {"domain": domain, "template": store.get_run(run_id).template}
+    stage = _stage_key(services, run_id)
+    if stage is not None:
+        frozen["stage"] = stage
     if domain == "content":
         store.events.emit(run_id, EventType.TEST_PREPARED, tester.id, payload={
             "kind": "rubric", "visible": [], "hidden_count": 0,
@@ -377,7 +423,7 @@ def prepare_tests(services: Services, run_id: str) -> None:
             files[name] = content
 
     hidden, visible = split_hidden(run_id, sorted(files), settings.hidden_test_fraction)
-    hdir = hidden_dir(settings, run_id)
+    hdir, vdir = _stage_dirs(services, run_id, stage)
     if hdir.exists():
         shutil.rmtree(hdir)
     hdir.mkdir(parents=True)
@@ -388,7 +434,7 @@ def prepare_tests(services: Services, run_id: str) -> None:
     visible_paths: list[str] = []
     shas: dict[str, str] = {}
     for name in visible:
-        rel = f"{ACCEPTANCE_DIR}/{name}"
+        rel = f"{vdir}/{name}"
         sha = ws.write_text(rel, files[name])
         store.record_artifact(Artifact(run_id=run_id, path=rel, sha256=sha, author_id=tester.id))
         visible_paths.append(rel)
@@ -419,7 +465,8 @@ def record_prepare_failure(services: Services, run_id: str, reason: str) -> None
                 "kind": "rubric" if domain == "content" else "code", "visible": [],
                 "hidden_count": 0, "rejected": 0, "visible_sha256": {}, "error": reason,
                 "domain": domain, "template": services.store.get_run(run_id).template,
-                "hidden_isolated": False})
+                "hidden_isolated": False,
+                **({} if (stage := _stage_key(services, run_id)) is None else {"stage": stage})})
     except Exception:
         logging.getLogger(__name__).warning(
             "could not record the test.prepared failure for run %s", run_id, exc_info=True)
@@ -493,7 +540,7 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
     ws = services.workspaces.get(run_id)
     # Read the files before team code runs, so the review sees what the team delivered.
     files_digest = _files_digest(services, run_id)
-    prepared = _prepared_payload(services, run_id) or {}
+    prepared = _all_prepared(services, run_id) or {}
     sandbox = sandbox_for(services, run_id, "tester")  # V7: always its own sandbox
 
     def stop() -> bool:

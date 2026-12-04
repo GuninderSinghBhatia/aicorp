@@ -225,6 +225,21 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         except ValueError:  # duplicate name raced in: same outcome as above
             _log.warning("HR agent not added for run %s: duplicate name", run_id,
                          extra={"run_id": run_id})
+        wm = modes.work_mode(services, run_id)
+        if wm.versions and proposal.versions:
+            modes.start_stage(services, run_id, 0, proposal.versions[0].name)
+            subject, body = modes.version_brief(proposal, 0)
+            store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                                 subject=subject, body=f"Goal: {run.goal}\n\n{body}"))
+            return Command(goto="tester_prepare", update={"phase": "building"})
+        if wm.tasks:
+            from aicorp.runtime import tasks as tasks_mod
+
+            tasks_mod.add_proposal_tasks(services, run_id, proposal, actor_id=ceo.id)
+            store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                                 subject=f"Complete {len(proposal.tasks)} tasks",
+                                 body=tasks_mod.tasks_brief(services, run_id, run.goal)))
+            return Command(goto="dispatcher", update={"phase": "building"})
         criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
         store.send_memo(
             Memo(
@@ -335,15 +350,82 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         evt = latest_event(services, run_id, EventType.TEST_VERDICT)
         update: dict[str, Any] = {"last_verdict_id": evt.id if evt else None}
         if verdict.passed:
+            if _more_versions(run_id):
+                i = modes.current_stage(services, run_id)
+                if not any(int(e.payload.get("index", -1)) == i for e in
+                           store.events.query(run_id, types=[EventType.STAGE_PASSED])):
+                    store.events.emit(run_id, EventType.STAGE_PASSED, SYSTEM, payload={
+                        "index": i, "verdict_event_id": evt.id if evt else None})
+                return Command(goto="version_review", update={**update, "phase": "testing"})
             end_run(services, run_id, "finished", None)
             return Command(goto="finish", update={**update, "phase": "done"})
-        # One attempt plus up to max_tester_retries retries.
-        if store.get_run(run_id).tester_attempts > settings.limits.max_tester_retries:
+        # One attempt plus up to max_tester_retries retries (per version in a versions run).
+        if _attempts(run_id) > settings.limits.max_tester_retries:
             end_run(services, run_id, "failed", "tester_retries_exhausted")
             return Command(goto="finish", update={**update, "phase": "done"})
         # The tester already memoed the CEO with the failures; back to work.
         store.clear_done(run_id)
         return Command(goto="dispatcher", update={**update, "phase": "building"})
+
+    def _more_versions(run_id: str) -> bool:
+        if not modes.work_mode(services, run_id).versions:
+            return False
+        proposal = store.get_run(run_id).approved_proposal
+        total = len(proposal.versions) if proposal is not None else 0
+        return modes.current_stage(services, run_id) < total - 1
+
+    def _attempts(run_id: str) -> int:
+        run = store.get_run(run_id)
+        if not modes.work_mode(services, run_id).versions:
+            return run.tester_attempts
+        started = store.events.query(run_id, types=[EventType.STAGE_STARTED])
+        after = (started[-1].seq or 0) if started else 0
+        return len(store.events.query(run_id, types=[EventType.TEST_VERDICT], after_seq=after))
+
+    # ---- version_review (work modes) ------------------------------------------------
+    def version_review(state: CompanyState) -> Command:
+        """A version passed and more remain: show it to the owner and wait for the
+        go-ahead. Answer {"continue": true, "note": "..."} builds the next version with the
+        same team and workspace; {"continue": false} ends the run as finished. Idempotent:
+        the node re-runs from the top on resume."""
+        run_id = state["run_id"]
+        proposal = store.get_run(run_id).approved_proposal
+        i = modes.current_stage(services, run_id)
+        passed = [e for e in store.events.query(run_id, types=[EventType.STAGE_PASSED])
+                  if int(e.payload.get("index", -1)) == i]
+        if proposal is None or not passed:
+            return _fail(run_id, "no_version_to_review")
+        payload = modes.review_payload(services, run_id, proposal, i)
+        asked = [e for e in store.events.query(run_id, types=[EventType.HUMAN_INTERRUPT],
+                                               after_seq=passed[-1].seq or 0)
+                 if e.payload.get("kind") == "version_review"]
+        if not asked:
+            store.events.emit(run_id, EventType.HUMAN_INTERRUPT, SYSTEM, target_id=OWNER,
+                              payload=payload)
+            asked = store.events.query(run_id, types=[EventType.HUMAN_INTERRUPT],
+                                       after_seq=passed[-1].seq or 0)
+        answer = interrupt(payload)
+        go = bool(answer.get("continue")) if isinstance(answer, dict) else bool(answer)
+        note = str(answer.get("note", "") or "")[:2000] if isinstance(answer, dict) else ""
+        if not store.events.query(run_id, types=[EventType.HUMAN_REPLY],
+                                  after_seq=asked[-1].seq or 0):
+            store.events.emit(run_id, EventType.HUMAN_REPLY, OWNER, payload={
+                "kind": "version_review", "index": i, "continue": go, "note": note})
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        if not go:
+            end_run(services, run_id, "finished", f"stopped_after_version_{i + 1}",
+                    actor_id=OWNER)
+            return Command(goto="finish", update={"phase": "done"})
+        nxt = i + 1
+        store.clear_done(run_id)
+        modes.start_stage(services, run_id, nxt, proposal.versions[nxt].name)
+        ceo = agent_by_role(services, run_id, "ceo")
+        subject, body = modes.version_brief(proposal, nxt, note)
+        if ceo is not None and not any(m.subject == subject for m in store.list_memos(run_id)):
+            store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                                 subject=subject, body=body))
+        return Command(goto="tester_prepare", update={"phase": "building"})
 
     # ---- finish -------------------------------------------------------------------
     def finish(state: CompanyState) -> dict[str, Any]:
@@ -390,7 +472,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                destinations=("agent_turn", "tester_branch", "meeting_node", "finish"))
     g.add_node("meeting_node", meeting_node, destinations=("meeting_node", "dispatcher", "finish"))
     g.add_node("agent_turn", agent_turn)
-    g.add_node("tester_branch", tester_branch, destinations=("dispatcher", "finish"))
+    g.add_node("tester_branch", tester_branch,
+               destinations=("dispatcher", "finish", "version_review"))
+    g.add_node("version_review", version_review, destinations=("tester_prepare", "finish"))
     g.add_node("finish", finish)
     g.add_edge(START, "ceo_plan")
     g.add_node("hr_check", hr_check)
