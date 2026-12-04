@@ -74,7 +74,7 @@ looked at by the tester, so the window's look is still for a person to check.
 | 3 | pass (process side) | Second launch exited with code 0; one launcher, one server. Whether the window came to the front was not seen. |
 | 4 | pass | Close during a busy run showed the prompt with the exact text; Yes closed the app; no python/git/claude left. That run had reached a meeting seat, so it reopened as waiting (not Interrupted) and finished. |
 | 5 | pass | Hard kill mid-build: nothing orphaned. Reopened: `interrupted=true`; Resume accepted, a second Resume got 409; the run finished with a passing verdict. |
-| 6 | not run | Uses the owner's Claude plan: waiting for their go-ahead. |
+| 6 | pass (0.1.4) | Real runs on the owner's Claude plan seats, $0.00 in the ledger: the todo CLI demo and a static habit tracker both finished with the tester's verdict PASSED (17 tests, rerun by hand). A third run (Pomodoro) ended `runtime_error:ClaudePlanUsageLimit` when the plan's 5-hour limit ran out; the run failed cleanly with a report. The run found three bugs, fixed in 2d09b71, 6e49054 and db8dfa6. |
 | 7 | not run | Needs a person to press Connect ChatGPT and see the browser open. The URL-first code path and the launcher's hand-off to the browser are covered by unit tests only. |
 | 8 | pass | Through the agents' `shell_env` with the bundled Python: `pip install requests` exits 3 ("Could not find an activated virtualenv (required)"); in a project `.venv` it installs and imports. |
 | 9 | pass | 0.1.1 installed over 0.1.0 (app closed first): VERSION and Apps list show 0.1.1; 4 runs and 4 workspaces still there. |
