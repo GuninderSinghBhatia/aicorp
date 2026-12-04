@@ -42,6 +42,10 @@ TOOL_NAMES: tuple[str, ...] = (
     "repo_commit_push",
     "repo_open_pr",
     "repo_merge",  # CEO only, and only after a passing tester verdict for the PR head
+    # Work modes (2026-12-04): only granted in a tasks run (runtime/modes.tools_for_mode)
+    "assign_task",  # CEO: hand a task to a builder
+    "add_tasks",  # CEO: put new tasks on the board
+    "task_done",  # builder/fixer: my task is ready for the tester
 )
 
 # FROZEN tool argument names (args_model fields). Scripts for the fake LLM rely on these.
@@ -115,12 +119,18 @@ def extra_tools_for_role(role: str, settings: Any) -> list[str]:
 
 def allowed_tools(role: str, settings: Any = None) -> list[str]:
     """ROLE_TOOLS[role] plus the V7 extras that are switched on."""
-    return [*ROLE_TOOLS.get(role, []), *extra_tools_for_role(role, settings)]
+    return [*ROLE_TOOLS.get(role, []), *extra_tools_for_role(role, settings),
+            *TASK_ROLE_TOOLS.get(role, [])]
+
+
+# Work modes: the ceiling for the task tools (agents hold them only in a tasks run).
+TASK_ROLE_TOOLS: dict[str, list[str]] = {
+    "ceo": ["assign_task", "add_tasks"], "builder": ["task_done"], "fixer": ["task_done"]}
 
 
 # Hired sub-agents (any role not listed above) may get any subset of their parent's tools
 # except declare_done (CEO only). V2 builder's call.
-CEO_ONLY_TOOLS: frozenset[str] = frozenset({"declare_done"})
+CEO_ONLY_TOOLS: frozenset[str] = frozenset({"declare_done", "assign_task", "add_tasks"})
 
 
 @dataclass(frozen=True)
