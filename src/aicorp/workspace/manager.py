@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import zipfile
 import tempfile
 import threading
 import time
@@ -205,6 +206,28 @@ class Workspace:
             "commit", "-q", "-m", message,
         )
         return _git(self.root, self.git_dir, "rev-parse", "HEAD").strip()
+
+    def export(self, sha: str | None, dest: Path) -> None:
+        """Work modes: a copy of the tree at commit `sha` in `dest` (a fresh directory),
+        so the tester can test one task's commit while builders keep writing. sha None:
+        a copy of the current files (no .git)."""
+        dest.mkdir(parents=True, exist_ok=True)
+        if not sha:
+            shutil.copytree(self.root, dest, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns(".git"))
+            return
+        archive = dest.parent / f"{dest.name}.zip"
+        with _commit_lock(self.root):
+            _git(self.root, self.git_dir, "archive", "--format=zip", "-o", str(archive), sha)
+        try:
+            with zipfile.ZipFile(archive) as zf:
+                for info in zf.infolist():
+                    target = (dest / info.filename).resolve()
+                    if not target.is_relative_to(dest.resolve()):
+                        raise RuntimeError(f"unsafe path in archive: {info.filename}")
+                zf.extractall(dest)
+        finally:
+            archive.unlink(missing_ok=True)
 
     # -- V7 repo helpers (additive): branch and sha plumbing for the repo tools --
 

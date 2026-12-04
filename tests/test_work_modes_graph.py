@@ -89,3 +89,83 @@ def test_versions_kill_at_review(settings: Settings) -> None:
     final = company.respond(report.run_id, {"continue": True})
     assert final.status == "halted"
     assert len(_types(services, report.run_id, EventType.STAGE_STARTED)) == 1
+
+
+# ---- tasks mode -------------------------------------------------------------------------------
+
+from aicorp.demo.tasks_script import TASKS_DEMO_GOAL, build_tasks_demo_llm  # noqa: E402
+from aicorp.runtime import tasks as tasks_mod  # noqa: E402
+
+
+def _tasks_company(settings: Settings, *, skip_planning: bool = False
+                   ) -> tuple[Services, Company]:
+    services = build_services(settings, llm=build_tasks_demo_llm(skip_planning=skip_planning))
+    return services, Company(services)
+
+
+def _to_tasks_review(settings: Settings) -> tuple[Services, Company, RunReport]:
+    services, company = _tasks_company(settings)
+    started = company.start(TASKS_DEMO_GOAL, mode="tasks")
+    assert started.awaiting_approval, started.failure_reason
+    assert started.proposal is not None and len(started.proposal.tasks) == 3
+    return services, company, company.approve(started.run_id)
+
+
+def test_tasks_all_finish_then_review(settings: Settings) -> None:
+    services, _, report = _to_tasks_review(settings)
+    run_id = report.run_id
+    assert report.status == "running", report.failure_reason
+    assert report.pending is not None and report.pending["kind"] == "tasks_review"
+    assert (report.pending["passed"], report.pending["failed"]) == (3, 0)
+    board = {t.id: t for t in tasks_mod.board(services, run_id)}
+    assert {t.status for t in board.values()} == {"passed"}
+    assert {t.assignee_name for t in board.values()} == {"builder-1", "builder-2"}
+    # Each task was prepared and tested on its own.
+    prepared = {e.payload["task_id"] for e in _types(services, run_id, EventType.TEST_PREPARED)}
+    assert prepared == {"T1", "T2", "T3"}
+    # The CEO never had declare_done; builders had task_done.
+    ceo = next(a for a in services.store.list_agents(run_id) if a.role == "ceo")
+    assert "declare_done" not in ceo.tools and "assign_task" in ceo.tools
+
+
+def test_tasks_failure_goes_back_and_passes(settings: Settings) -> None:
+    services, _, report = _to_tasks_review(settings)
+    verdicts = [e.payload for e in _types(services, report.run_id, EventType.TASK_VERDICT)
+                if e.payload["task_id"] == "T3"]
+    assert [v["passed"] for v in verdicts] == [False, True]
+    fix = [m for m in services.store.list_memos(report.run_id)
+           if m.subject.startswith("Task T3 failed its test")]
+    assert len(fix) == 1
+
+
+def test_tasks_tested_in_parallel_with_building(settings: Settings) -> None:
+    """A task is tested while other agents still work: some task.verdict comes before the
+    last task.done."""
+    services, _, report = _to_tasks_review(settings)
+    evs = _types(services, report.run_id, EventType.TASK_DONE, EventType.TASK_VERDICT)
+    first_verdict = next(i for i, e in enumerate(evs) if e.type == EventType.TASK_VERDICT)
+    last_done = max(i for i, e in enumerate(evs) if e.type == EventType.TASK_DONE)
+    assert first_verdict < last_done
+
+
+def test_tasks_add_more_at_review_then_finish(settings: Settings) -> None:
+    services, _, report = _to_tasks_review(settings)
+    run_id = report.run_id
+    _, company2 = _tasks_company(settings, skip_planning=True)
+    again = company2.respond(run_id, {"add": "Write a greeting module"})
+    assert again.pending is not None and again.pending["kind"] == "tasks_review", again
+    assert (again.pending["passed"], again.pending["failed"]) == (4, 0)
+    assert [t.title for t in tasks_mod.board(services, run_id)][-1] == "Write a greeting module"
+    _, company3 = _tasks_company(settings, skip_planning=True)
+    final = company3.respond(run_id, {"finish": True})
+    assert final.status == "finished" and final.pending is None
+
+
+def test_task_failed_after_a_pass_is_ignored(settings: Settings) -> None:
+    services, company, report = _to_tasks_review(settings)
+    # A late task.failed cannot undo a pass: the board stays passed and the run finishes.
+    for t in tasks_mod.board(services, report.run_id):
+        services.store.events.emit(report.run_id, EventType.TASK_FAILED, "system",
+                                   payload={"task_id": t.id, "reason": "test"})
+    final = company.respond(report.run_id, {"finish": True})
+    assert final.status == "finished"

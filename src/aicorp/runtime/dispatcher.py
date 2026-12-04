@@ -31,6 +31,8 @@ from aicorp.errors import Halted, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM
+from aicorp.runtime import modes
+from aicorp.runtime import tasks as tasks_mod
 from aicorp.runtime.run_ops import agent_by_role, end_run, phase_for, stop_reason
 from aicorp.runtime.state import AgentTurnInput, CompanyState
 from aicorp.services import Services
@@ -66,6 +68,9 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         end_run(services, run_id, "failed", "max_supersteps_exceeded")
         return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
 
+    if modes.work_mode(services, run_id).tasks:
+        return _dispatch_tasks(services, state, run_id, superstep)
+
     if store.get_run(run_id).done_declared:
         step = _before_delivery_step(services, run_id)
         if step is None:
@@ -91,6 +96,51 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         ready = [ceo.id]
 
     return _fan_out(run_id, ready, superstep, nudges)
+
+
+TASKS_NUDGE_SUBJECT = "Status check: tasks are waiting"
+TASKS_NUDGE_BODY = (
+    "Nobody is working, but the task board still has open tasks. Assign every task that is "
+    "'todo' with assign_task, or re-assign a task whose builder is stuck."
+)
+
+
+def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
+                    superstep: int) -> Command:
+    """Tasks mode: in one superstep, the tester prepares tests for new tasks and tests
+    every task whose builder called task_done, while every agent with memos works. When the
+    whole board is finished and nobody has work, the owner reviews it (tasks_review)."""
+    from aicorp.roles import tester as tester_role
+
+    board = tasks_mod.board(services, run_id)
+    prepare = [t.id for t in board if t.status not in ("passed", "failed")
+               and not tester_role.task_tests_prepared(services, run_id, t.id)]
+    test = [t.id for t in board if t.status == "testing" and t.id not in prepare]
+    ready = _ready_agents(services, run_id)
+    nudges = state.get("idle_nudges", 0)
+    sends = [Send("task_prepare", {"run_id": run_id, "task_id": tid, "superstep": superstep})
+             for tid in prepare]
+    sends += [Send("task_test", {"run_id": run_id, "task_id": tid, "superstep": superstep})
+              for tid in test]
+    if not sends and not ready:
+        if tasks_mod.board_complete(board):
+            return Command(goto="tasks_review", update={"superstep": superstep,
+                                                        "idle_nudges": 0, "phase": "testing"})
+        ceo = agent_by_role(services, run_id, "ceo")
+        if ceo is None or nudges >= services.settings.max_idle_nudges:
+            end_run(services, run_id, "failed", "stalled")
+            return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
+        nudges += 1
+        services.store.send_memo(Memo(run_id=run_id, kind="status", from_id=SYSTEM,
+                                      to_id=ceo.id, subject=TASKS_NUDGE_SUBJECT,
+                                      body=TASKS_NUDGE_BODY))
+        ready = [ceo.id]
+    else:
+        nudges = 0
+    sends += [Send("agent_turn", AgentTurnInput(run_id=run_id, agent_id=a, superstep=superstep))
+              for a in ready]
+    return Command(goto=sends, update={"superstep": superstep, "idle_nudges": nudges,
+                                       "pending_agent_ids": ready, "phase": "building"})
 
 
 def _before_delivery_step(services: Services, run_id: str) -> str | None:

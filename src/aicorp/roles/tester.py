@@ -43,6 +43,7 @@ import logging
 import math
 import re
 import shutil
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -64,7 +65,7 @@ from aicorp.tools.test_runner import (
     _quote,
     run_tests,
 )
-from aicorp.workspace.sandbox import Sandbox, sandbox_for
+from aicorp.workspace.sandbox import Sandbox, SubprocessSandbox, sandbox_for
 
 if TYPE_CHECKING:
     from aicorp.services import Services
@@ -203,8 +204,8 @@ def _hidden_isolated(services: Services, run_id: str) -> bool:
     return False
 
 
-def _files_digest(services: Services, run_id: str) -> str:
-    ws = services.workspaces.get(run_id)
+def _files_digest(services: Services, run_id: str, ws: Any = None) -> str:
+    ws = ws if ws is not None else services.workspaces.get(run_id)
     parts: list[str] = []
     used = 0
     for path in ws.list_files():
@@ -309,7 +310,7 @@ def _prepared_payload(services: Services, run_id: str) -> dict[str, Any] | None:
     """The test.prepared payload of the current stage (the run's only one outside versions)."""
     stage = _stage_key(services, run_id)
     events = [e for e in services.store.events.query(run_id, types=[EventType.TEST_PREPARED])
-              if e.payload.get("stage") == stage]
+              if e.payload.get("stage") == stage and not e.payload.get("task_id")]
     return dict(events[-1].payload or {}) if events else None
 
 
@@ -372,7 +373,7 @@ def prepare_tests(services: Services, run_id: str) -> None:
     Payload: kind, visible, hidden_count, rejected, visible_sha256 (tamper check), and
     rubric_size for the content domain. Halted propagates; a TurnAborted (tester budget)
     emits test.prepared with zero files and payload skipped=<reason>."""
-    store, settings = services.store, services.settings
+    store = services.store
     tester, proposal = _tester_and_proposal(services, run_id)
     if _prepared_payload(services, run_id) is not None:
         return
@@ -391,6 +392,16 @@ def prepare_tests(services: Services, run_id: str) -> None:
         return
     frozen["hidden_isolated"] = _hidden_isolated(services, run_id)
 
+    hdir, vdir = _stage_dirs(services, run_id, stage)
+    _write_acceptance_suite(services, run_id, tester, proposal, frozen, hdir, vdir)
+
+
+def _write_acceptance_suite(services: Services, run_id: str, tester: AgentSpec,
+                            proposal: OrgProposal, frozen: dict[str, Any], hdir: Path,
+                            vdir: str) -> None:
+    """One write_acceptance_tests call from `proposal`'s spec only; hidden files to `hdir`,
+    visible ones to `vdir` in the workspace; emits test.prepared with `frozen` merged in."""
+    store, settings = services.store, services.settings
     side = tester.model_copy(update={"name": f"{tester.name}@prepare",
                                      "role": f"{tester.role}@prepare"})
     try:
@@ -423,7 +434,6 @@ def prepare_tests(services: Services, run_id: str) -> None:
             files[name] = content
 
     hidden, visible = split_hidden(run_id, sorted(files), settings.hidden_test_fraction)
-    hdir, vdir = _stage_dirs(services, run_id, stage)
     if hdir.exists():
         shutil.rmtree(hdir)
     hdir.mkdir(parents=True)
@@ -860,4 +870,234 @@ def run_tester(services: Services, run_id: str) -> Verdict:
     if verdict.failures:
         body += "\nFailures:\n" + "\n".join(f"- {f}" for f in verdict.failures[:10])
     _memo_ceo(services, run_id, tester, f"Test verdict (attempt {attempt}): {status}", body)
+    return verdict
+
+
+# ---- tasks mode (work modes, 2026-12-04) -----------------------------------------------------
+
+
+def _task_dirs(services: Services, run_id: str, task_id: str) -> tuple[Path, str]:
+    return (hidden_dir(services.settings, run_id) / "tasks" / task_id,
+            f"{ACCEPTANCE_DIR}/tasks/{task_id}")
+
+
+def _task_prepared(services: Services, run_id: str, task_id: str) -> dict[str, Any] | None:
+    events = [e for e in services.store.events.query(run_id, types=[EventType.TEST_PREPARED])
+              if e.payload.get("task_id") == task_id]
+    return dict(events[-1].payload or {}) if events else None
+
+
+def _task_proposal(services: Services, run_id: str, task: Any) -> OrgProposal:
+    """The approved proposal narrowed to one task (spec and criteria)."""
+    proposal = services.store.get_run(run_id).approved_proposal
+    if proposal is None:
+        raise ValueError(f"run {run_id} has no approved proposal")
+    return proposal.model_copy(update={
+        "spec": f"Task {task.id}: {task.title}\n\n{task.spec}\n\nShared rules for every "
+                f"task:\n{proposal.spec}",
+        "acceptance_criteria": list(task.acceptance_criteria) or [task.title]})
+
+
+def task_tests_prepared(services: Services, run_id: str, task_id: str) -> bool:
+    return _task_prepared(services, run_id, task_id) is not None
+
+
+def prepare_task_tests(services: Services, run_id: str, task_id: str) -> None:
+    """Acceptance tests for one task, from its spec only (same rules as prepare_tests:
+    hidden share outside the workspace, the rest under acceptance_tests/tasks/<id>/).
+    Idempotent per task. A TurnAborted still records test.prepared (no files)."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    if task_tests_prepared(services, run_id, task_id):
+        return
+    tester = _find_role(services, run_id, "tester")
+    if tester is None:
+        raise NotFound(f"no tester agent in run {run_id}")
+    task = tasks_mod.get_task(services, run_id, task_id)
+    if task is None:
+        raise NotFound(f"no task {task_id} in run {run_id}")
+    services.gate.check(tester)
+    frozen: dict[str, Any] = {"domain": "code", "template": services.store.get_run(run_id).template,
+                              "task_id": task_id,
+                              "hidden_isolated": _hidden_isolated(services, run_id)}
+    hdir, vdir = _task_dirs(services, run_id, task_id)
+    _write_acceptance_suite(services, run_id, tester, _task_proposal(services, run_id, task),
+                            frozen, hdir, vdir)
+
+
+def record_task_prepare_failure(services: Services, run_id: str, task_id: str,
+                                reason: str) -> None:
+    """Never raises; records test.prepared with no files so the task's test fails loudly."""
+    try:
+        if task_tests_prepared(services, run_id, task_id):
+            return
+        tester = _find_role(services, run_id, "tester")
+        services.store.events.emit(
+            run_id, EventType.TEST_PREPARED, tester.id if tester else SYSTEM, payload={
+                "kind": "code", "visible": [], "hidden_count": 0, "rejected": 0,
+                "visible_sha256": {}, "error": reason, "domain": "code", "task_id": task_id,
+                "hidden_isolated": False})
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "could not record the task test.prepared failure for %s", task_id, exc_info=True)
+
+
+def run_task_test(services: Services, run_id: str, task_id: str) -> Verdict:
+    """Test ONE task against a snapshot of the commit its builder recorded with task_done
+    (builders keep writing meanwhile; their sandboxes are untouched). Checks: build, lint,
+    this task's visible and hidden acceptance tests, then one LLM review against the task's
+    criteria. The team's whole test command is not run: other tasks may still be half
+    built. Emits test.started and task.verdict (and task.failed when out of attempts);
+    memos the builder (and the CEO) with the result. Halted / TurnAborted propagate."""
+    from aicorp.runtime import tasks as tasks_mod
+    from aicorp.workspace.manager import Workspace
+
+    store, settings = services.store, services.settings
+    tester = _find_role(services, run_id, "tester")
+    if tester is None:
+        raise NotFound(f"no tester agent in run {run_id}")
+    services.gate.check(tester)
+    task = tasks_mod.get_task(services, run_id, task_id)
+    if task is None or task.status != "testing":
+        raise ValueError(f"task {task_id} is not waiting for a test")
+    attempt = task.attempts + 1
+    store.events.emit(run_id, EventType.TEST_STARTED, tester.id, payload={
+        "attempt": attempt, "kind": "code", "task_id": task.id,
+        "test_command": ACCEPTANCE_COMMAND, "domain": "code"})
+    prepared = _task_prepared(services, run_id, task.id) or {}
+    proposal = _task_proposal(services, run_id, task)
+    hdir, vdir = _task_dirs(services, run_id, task.id)
+
+    def stop() -> bool:
+        return services.killswitch.is_engaged(run_id)
+
+    def not_killed() -> None:
+        if stop():
+            raise Halted("killswitch")
+
+    checks: dict[str, int] = {}
+    failures: list[str] = []
+    sections: list[tuple[str, str]] = []
+    exit_code = 0
+    hidden_line = "not run (none were prepared)"
+    visible_out = ""
+    with tempfile.TemporaryDirectory(prefix="aicorp-task-") as tmp:
+        root = Path(tmp) / "ws"
+        services.workspaces.get(run_id).export(task.commit, root)
+        snap = Workspace(run_id, root)
+        sandbox = SubprocessSandbox(root)
+        files_digest = _files_digest(services, run_id, snap)
+
+        def sh(cmd: str) -> ShellResult:
+            not_killed()
+            return sandbox.run(cmd, timeout_s=settings.shell_timeout_s,
+                               output_cap=settings.shell_output_cap_chars, should_stop=stop)
+
+        def tests(target: str = "", **kw: Any) -> IsolatedTestRunResult:
+            not_killed()
+            res = run_tests(snap, ACCEPTANCE_COMMAND, target, timeout_s=settings.shell_timeout_s,
+                            output_cap=settings.shell_output_cap_chars, should_stop=stop,
+                            sandbox=sandbox, isolated=True, **kw)
+            assert isinstance(res, IsolatedTestRunResult)
+            return res
+
+        pyc = Path(tmp) / "pycache"
+        build = sh(f"{SAFE_PYTHON} -X pycache_prefix={_quote(str(pyc))} -m compileall -q .")
+        checks[BUILD_CHECK] = build.exit_code
+        if build.exit_code != 0:
+            failures.append(f"build check failed: compileall exited with code "
+                            f"{build.exit_code}{_status(build)}")
+            sections.append((BUILD_CHECK, build.output))
+        lint = sh(LINT_COMMAND)
+        if not (lint.exit_code != 0 and "No module named ruff" in lint.output):
+            checks[LINT_CHECK] = lint.exit_code
+            if lint.exit_code != 0:
+                failures.append(f"lint check failed: ruff exited with code {lint.exit_code}")
+                sections.append((LINT_CHECK, lint.output))
+        if prepared.get("visible"):
+            shas = prepared.get("visible_sha256") or {}
+            changed = []
+            for rel in prepared.get("visible") or []:
+                path = root / rel
+                if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != shas.get(rel):
+                    changed.append(rel)
+            if changed:
+                failures.append("visible acceptance tests were modified or deleted by the "
+                                "team: " + ", ".join(changed))
+            vis = tests(vdir, import_mode=ACCEPTANCE_IMPORT_MODE)
+            checks[VISIBLE_CHECK] = exit_code = vis.exit_code
+            visible_out = vis.output
+            if (why := _pytest_failure("visible acceptance tests", vis)) is not None:
+                failures.append(f"{why} ({vis.counts_line()})")
+                sections.append((VISIBLE_CHECK, vis.output))
+        if int(prepared.get("hidden_count") or 0) > 0:
+            if not hdir.is_dir():
+                failures.append("hidden acceptance tests failed: the hidden suite is missing")
+                hidden_line = "missing"
+            else:
+                hid = tests(ro_mounts={HIDDEN_MOUNT: hdir}, mounted_target=HIDDEN_MOUNT,
+                            import_mode=ACCEPTANCE_IMPORT_MODE)
+                checks[HIDDEN_CHECK] = hid.exit_code
+                exit_code = exit_code or hid.exit_code
+                hidden_line = (f"exit code {hid.exit_code}; {hid.passed} passed, "
+                               f"{hid.failed + hid.errors} failed")
+                if _pytest_failure("hidden", hid) is not None:
+                    failures.append(_hidden_failure(hid))
+        if not prepared.get("visible") and int(prepared.get("hidden_count") or 0) == 0:
+            why = (prepared.get("error") or prepared.get("skipped") or "no test files") \
+                if prepared else "no test.prepared event"
+            failures.append(f"no acceptance tests were prepared for task {task.id} ({why})")
+
+    deterministic_ok = not failures
+    criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
+    check_lines = "\n".join(f"- {n}: exit code {c}" for n, c in checks.items()
+                            if n != HIDDEN_CHECK)
+    acceptance = (f"\n\nVisible acceptance test output (tail):\n"
+                  f"{untrusted_block('acceptance test output', _tail(visible_out, CHECK_TAIL_CHARS))}"
+                  if visible_out else "")
+    messages = [
+        SystemMessage(content=(
+            f"{tester.system_prompt.strip()}\n\nReview ONE task of a larger project against "
+            "its acceptance criteria (other tasks may be unfinished; ignore them). Call "
+            "submit_review exactly once: passed=true only if every criterion of this task is "
+            f"met and its tests passed; list each problem in failures.\n\n{UNTRUSTED_NOTICE}"
+        )),
+        HumanMessage(content=(
+            f"Spec:\n{proposal.spec.strip()}\n\nAcceptance criteria:\n{criteria}\n\n"
+            f"Deterministic checks (already run):\n{check_lines}\n"
+            f"- hidden acceptance tests: {hidden_line}\n"
+            f"Deterministic checks {'passed' if deterministic_ok else 'FAILED'}.{acceptance}"
+            f"\n\nThe builder's summary:\n{untrusted_block('summary', task.summary)}\n\n"
+            f"Workspace files at the task's commit:\n"
+            f"{untrusted_block('workspace files', files_digest)}"
+        )),
+    ]
+    review_passed, review_failures = _review(services, tester, messages)
+    tail = "".join(f"\n[{label}]\n{_tail(out, CHECK_TAIL_CHARS)}" for label, out in sections)
+    verdict = Verdict(
+        passed=deterministic_ok and review_passed, exit_code=exit_code,
+        test_command=ACCEPTANCE_COMMAND, output_tail=tail.strip(),
+        review_passed=review_passed,
+        failures=[redact(f) for f in failures + review_failures],
+        attempt=attempt, kind="code", checks=checks, commit=task.commit)
+    store.events.emit(run_id, EventType.TASK_VERDICT, tester.id, payload={
+        "task_id": task.id, "passed": verdict.passed, "failures": verdict.failures[:10],
+        "attempt": attempt, "commit": task.commit, "checks": checks,
+        "output_tail": verdict.output_tail[-2000:]})
+    out_of_attempts = not verdict.passed and attempt >= tasks_mod.max_attempts(services)
+    if out_of_attempts:
+        store.events.emit(run_id, EventType.TASK_FAILED, tester.id, payload={
+            "task_id": task.id, "reason": "tester_retries_exhausted"})
+    status = "PASSED" if verdict.passed else "FAILED"
+    body = f"Task {task.id} ({task.title}): {status} on attempt {attempt}."
+    if verdict.failures:
+        body += "\nFailures:\n" + "\n".join(f"- {f}" for f in verdict.failures[:10])
+    if not verdict.passed and not out_of_attempts and task.assignee_id:
+        services.store.send_memo(Memo(
+            run_id=run_id, kind="review", from_id=tester.id, to_id=task.assignee_id,
+            subject=f"Task {task.id} failed its test: fix it and call task_done again",
+            body=body[:2000]))
+    if out_of_attempts:
+        body += "\nOut of attempts: the task is marked failed."
+    _memo_ceo(services, run_id, tester, f"Task {task.id} {status}", body)
     return verdict

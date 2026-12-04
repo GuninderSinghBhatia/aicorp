@@ -200,7 +200,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         proposal = OrgProposal.model_validate(proposed.payload)
         run = store.approve_org(run_id, proposal, actor_id=OWNER)
         rs = run_settings(settings, run)
+        wm = modes.work_mode(services, run_id)
         for spec in ceo_role.team_agent_specs(run_id, proposal, ceo, rs):
+            spec = spec.model_copy(update={"tools": modes.tools_for_mode(spec.role, spec.tools, wm)})
             store.add_agent(spec, actor_id=ceo.id)
         # The tester sits outside the CEO subtree whatever the factory returns.
         template = templates_store.resolve_template(services, run.template)
@@ -225,7 +227,6 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         except ValueError:  # duplicate name raced in: same outcome as above
             _log.warning("HR agent not added for run %s: duplicate name", run_id,
                          extra={"run_id": run_id})
-        wm = modes.work_mode(services, run_id)
         if wm.versions and proposal.versions:
             modes.start_stage(services, run_id, 0, proposal.versions[0].name)
             subject, body = modes.version_brief(proposal, 0)
@@ -314,6 +315,80 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     def agent_turn(inp: AgentTurnInput) -> dict[str, Any]:
         line = run_agent_turn(services, inp["run_id"], inp["agent_id"], inp.get("superstep"))
         return {"turn_log": [line]}
+
+    # ---- tasks mode (work modes) ------------------------------------------------------
+    def task_prepare(inp: dict[str, Any]) -> dict[str, Any]:
+        """The tester writes one task's acceptance tests (runs beside agent turns)."""
+        run_id, task_id = inp["run_id"], inp["task_id"]
+        try:
+            tester_role.prepare_task_tests(services, run_id, task_id)
+        except Halted:
+            pass  # the dispatcher's stop check ends the run next superstep
+        except TurnAborted as exc:
+            tester_role.record_task_prepare_failure(services, run_id, task_id,
+                                                    f"tester_{exc.reason}")
+        except Exception as exc:  # noqa: BLE001 - one task's tests must not kill the run
+            _log.exception("task_prepare failed for %s in run %s", task_id, run_id)
+            tester_role.record_task_prepare_failure(services, run_id, task_id,
+                                                    _runtime_error(exc))
+        return {"turn_log": [f"tester prepared {task_id}"]}
+
+    def task_test(inp: dict[str, Any]) -> dict[str, Any]:
+        """The tester tests one finished task on a snapshot (runs beside agent turns)."""
+        run_id, task_id = inp["run_id"], inp["task_id"]
+        try:
+            v = tester_role.run_task_test(services, run_id, task_id)
+            line = f"tester: {task_id} {'passed' if v.passed else 'failed'}"
+        except Halted:
+            line = f"tester: {task_id} stopped"
+        except Exception as exc:  # noqa: BLE001 - TurnAborted included: the task fails
+            _log.exception("task_test failed for %s in run %s", task_id, run_id)
+            reason = (f"tester_{exc.reason}" if isinstance(exc, TurnAborted)
+                      else _runtime_error(exc))
+            store.events.emit(run_id, EventType.TASK_FAILED, SYSTEM,
+                              payload={"task_id": task_id, "reason": reason})
+            line = f"tester: {task_id} could not be tested ({reason})"
+        return {"turn_log": [line]}
+
+    def tasks_review(state: CompanyState) -> Command:
+        """Every task is finished: show the board to the owner. Answer {"add": "..."} sends
+        the CEO new tasks and the run goes on; {"finish": true} ends it (finished when at
+        least one task passed). Idempotent on resume."""
+        from aicorp.runtime import tasks as tasks_mod
+
+        run_id = state["run_id"]
+        board = tasks_mod.board(services, run_id)
+        counts = tasks_mod.summary(board)
+        payload = {"kind": "tasks_review", "passed": counts["passed"],
+                   "failed": counts["failed"],
+                   "tasks": [{"id": t.id, "title": t.title, "status": t.status} for t in board]}
+        asks = [e for e in store.events.query(run_id, types=[EventType.HUMAN_INTERRUPT])
+                if e.payload.get("kind") == "tasks_review"]
+        open_ask = asks[-1] if asks and not store.events.query(
+            run_id, types=[EventType.HUMAN_REPLY], after_seq=asks[-1].seq or 0) else None
+        if open_ask is None:
+            open_ask = store.events.emit(run_id, EventType.HUMAN_INTERRUPT, SYSTEM,
+                                         target_id=OWNER, payload=payload)
+        answer = interrupt(payload)
+        add = str(answer.get("add", "") or "").strip()[:4000] if isinstance(answer, dict) else ""
+        if not store.events.query(run_id, types=[EventType.HUMAN_REPLY],
+                                  after_seq=open_ask.seq or 0):
+            store.events.emit(run_id, EventType.HUMAN_REPLY, OWNER, payload={
+                "kind": "tasks_review", "add": add, "finish": not add})
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        if add:
+            ceo = agent_by_role(services, run_id, "ceo")
+            if ceo is not None:
+                store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                                     subject="New tasks from the owner",
+                                     body=new_tasks_body(add)))
+            return Command(goto="dispatcher", update={"phase": "building", "idle_nudges": 0})
+        if counts["passed"]:
+            end_run(services, run_id, "finished", None, actor_id=OWNER)
+        else:
+            end_run(services, run_id, "failed", "no_task_passed", actor_id=OWNER)
+        return Command(goto="finish", update={"phase": "done"})
 
     # ---- hr_check (V2) ------------------------------------------------------------
     def hr_check(state: CompanyState) -> dict[str, Any]:
@@ -469,7 +544,13 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g.add_node("apply_org", apply_org, destinations=("tester_prepare", "finish", END))
     g.add_node("tester_prepare", tester_prepare, destinations=("dispatcher", "finish"))
     g.add_node("dispatcher", dispatcher,
-               destinations=("agent_turn", "tester_branch", "meeting_node", "finish"))
+               destinations=("agent_turn", "tester_branch", "meeting_node", "finish",
+                             "task_prepare", "task_test", "tasks_review"))
+    g.add_node("task_prepare", task_prepare)
+    g.add_node("task_test", task_test)
+    g.add_node("tasks_review", tasks_review, destinations=("dispatcher", "finish"))
+    g.add_edge("task_prepare", "hr_check")
+    g.add_edge("task_test", "hr_check")
     g.add_node("meeting_node", meeting_node, destinations=("meeting_node", "dispatcher", "finish"))
     g.add_node("agent_turn", agent_turn)
     g.add_node("tester_branch", tester_branch,
@@ -482,6 +563,13 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g.add_edge("hr_check", "dispatcher")
     g.add_edge("finish", END)
     return g.compile(checkpointer=checkpointer)
+
+
+def new_tasks_body(text: str) -> str:
+    """The CEO's memo when the owner adds tasks (review dialog or prompt bar)."""
+    return (f"The owner sent new tasks:\n\n{text}\n\nPut each one on the board with "
+            "add_tasks (title, spec, acceptance criteria), then hand them out with "
+            "assign_task.")
 
 
 def _runtime_error(exc: BaseException) -> str:
