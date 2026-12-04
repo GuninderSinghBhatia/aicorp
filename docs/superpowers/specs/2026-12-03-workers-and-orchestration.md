@@ -52,6 +52,5 @@ Rules:
 PRs are the process and the history. The README and the verified report are the final deliverable.
 
 ## 6. Cloud and desktop
-- Cloud is the main mode: LangGraph, Postgres (durable history), Redis (live state), a sandbox per worker, GitHub integration. Work continues while the user is offline.
-- The desktop app is a thin client: org view, approvals, notifications.
-- An optional local runner lets workers run on the user's PC (local mode) and connect outbound to the cloud control plane.
+- Local app first (owner's decision 2026-12-04): AI Corp ships as a Windows desktop app that runs the whole company on the owner's PC (docs/superpowers/specs/2026-12-04-desktop-app-design.md, packaging/README.md). The app owns the server process and everything it starts; closing it stops the work, and interrupted runs resume from their checkpoint.
+- Cloud later: LangGraph, Postgres (durable history), Redis (live state), a sandbox per worker, GitHub integration, with work continuing while the user is offline. The desktop app then becomes a client of it (org view, approvals, notifications), and an optional local runner lets workers run on the user's PC and connect outbound to the cloud control plane.
