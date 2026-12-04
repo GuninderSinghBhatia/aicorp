@@ -280,3 +280,44 @@ def test_plan_test_call_reports_the_api_equivalent_cost(settings: Settings) -> N
     bad = FakeRun({"type": "result", "is_error": True, "result": "Not logged in"})
     out = account.test_claude_plan(settings, llm=_llm(settings, bad))
     assert not out["ok"] and "claude auth login" in out["reason"]
+
+
+def _refs(node: Any) -> list[str]:
+    if isinstance(node, dict):
+        own = [node["$ref"]] if isinstance(node.get("$ref"), str) else []
+        return own + [r for v in node.values() for r in _refs(v)]
+    if isinstance(node, list):
+        return [r for v in node for r in _refs(v)]
+    return []
+
+
+def _resolve(root: dict[str, Any], ref: str) -> Any:
+    assert ref.startswith("#/"), ref
+    node: Any = root
+    for part in ref[2:].split("/"):
+        node = node[part.replace("~1", "/").replace("~0", "~")]
+    return node
+
+
+def test_nested_models_in_tool_args_resolve_from_the_schema_root() -> None:
+    # Claude Code rejected the CEO's turn: "can't resolve reference #/$defs/RoleProposal".
+    from aicorp.roles.ceo import propose_org_tool_schema
+
+    schema = reply_schema([propose_org_tool_schema(), TOOL])
+    refs = _refs(schema)
+    assert refs, "the org proposal has nested models"
+    for ref in refs:
+        assert isinstance(_resolve(schema, ref), dict), ref
+    assert '"$defs":' not in json.dumps(schema["properties"])  # only the root holds defs
+
+
+def test_two_tools_with_the_same_def_name_keep_their_own_defs() -> None:
+    def tool(name: str, field: str) -> dict[str, Any]:
+        return {"type": "function", "function": {"name": name, "parameters": {
+            "type": "object", "properties": {"x": {"$ref": "#/$defs/Item"}},
+            "$defs": {"Item": {"type": "object", "properties": {field: {"type": "string"}}}}}}}
+
+    schema = reply_schema([tool("a", "alpha"), tool("b", "beta")])
+    anyof = schema["properties"]["tool_calls"]["items"]["anyOf"]
+    got = [_resolve(schema, t["properties"]["args"]["properties"]["x"]["$ref"]) for t in anyof]
+    assert [list(g["properties"]) for g in got] == [["alpha"], ["beta"]]
