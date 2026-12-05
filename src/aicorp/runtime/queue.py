@@ -48,7 +48,9 @@ from aicorp.models.org import OWNER, new_id, utcnow
 
 _log = logging.getLogger(__name__)
 
-JobKind = Literal["start", "approve", "say"]
+# review / resume: cloud mode (api/queue_runner.py) hands those API actions to workers too.
+JobKind = Literal["start", "approve", "say", "review", "resume"]
+JOB_KINDS: tuple[str, ...] = ("start", "approve", "say", "review", "resume")
 JobStatus = Literal["queued", "claimed", "done", "failed"]
 
 
@@ -59,6 +61,9 @@ class Job(BaseModel):
     # start: {"goal", "budget_usd", "template"}; approve: {"approved", "note"};
     # say: {"say": text} or {"skip": True, "skip_meetings": bool}
     args: dict[str, Any] = Field(default_factory=dict)
+    # Cloud mode: the client's idempotency key; a second submit with the same one returns
+    # the first job (unique index), so a retried or doubled run start makes one run.
+    request_id: str | None = None
     status: JobStatus = "queued"
     worker_id: str | None = None
     attempts: int = 0
@@ -118,6 +123,7 @@ _SQLITE_DDL = (
     " finished_at  TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, seq)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_run ON jobs(run_id, seq)",
+    "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL)",
 )
 
 _PG_DDL = (
@@ -139,7 +145,10 @@ _PG_DDL = (
     " finished_at  TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, seq)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_run ON jobs(run_id, seq)",
+    "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS request_id TEXT",
+    "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL)",
 )
+_REQUEST_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_request ON jobs(request_id)"
 
 # Arbitrary advisory-lock keys ("AICORPJQ", "AICORPJD").
 _PG_CLAIM_LOCK = 0x41_49_43_4F_52_50_4A_51
@@ -176,6 +185,7 @@ def _job_from_row(row: Any) -> Job:
         "run_id": r["run_id"],
         "kind": r["kind"],
         "args": json.loads(r["args_json"] or "{}"),
+        "request_id": r.get("request_id"),
         "status": r["status"],
         "worker_id": r["worker_id"],
         "attempts": r["attempts"],
@@ -214,6 +224,10 @@ class SqlJobQueue:
             else:
                 for stmt in _SQLITE_DDL:
                     conn.execute(stmt)
+                cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+                if "request_id" not in cols:  # a queue created before the cloud stack
+                    conn.execute("ALTER TABLE jobs ADD COLUMN request_id TEXT")
+            conn.execute(_REQUEST_INDEX)
 
     def _fetchone(self, conn: Any, sql: str, params: tuple[Any, ...]) -> Any:
         return conn.execute(self._sql(sql), params).fetchone()
@@ -227,14 +241,21 @@ class SqlJobQueue:
     # ---- JobQueue ---------------------------------------------------------------------
 
     def submit(self, job: Job) -> Job:
-        if job.kind not in ("start", "approve", "say"):
+        """With job.request_id: a request id already queued returns that job instead (no
+        new row, no event); check its run_id."""
+        if job.kind not in JOB_KINDS:
             raise ValueError(f"unknown job kind {job.kind!r}")
         with self.db.transaction() as conn:
-            conn.execute(self._sql(
+            cur = conn.execute(self._sql(
                 "INSERT INTO jobs (id, run_id, kind, args_json, status, attempts, "
-                "created_at) VALUES (?, ?, ?, ?, 'queued', 0, ?)"),
+                "created_at, request_id) VALUES (?, ?, ?, ?, 'queued', 0, ?, ?) "
+                "ON CONFLICT (request_id) DO NOTHING"),
                 (job.id, job.run_id, job.kind, json.dumps(job.args, default=str),
-                 _iso(job.created_at)))
+                 _iso(job.created_at), job.request_id))
+            if job.request_id is not None and cur.rowcount == 0:
+                row = self._fetchone(conn, "SELECT * FROM jobs WHERE request_id = ?",
+                                     (job.request_id,))
+                return _job_from_row(row)
             self.store.events.emit(
                 job.run_id, EventType.JOB_QUEUED, OWNER,
                 payload={"job_id": job.id, "kind": job.kind, "args": _public_args(job)})
@@ -302,6 +323,28 @@ class SqlJobQueue:
                          "attempt": job.attempts})
             row = self._fetchone(conn, "SELECT * FROM jobs WHERE id = ?", (job_id,))
         return _job_from_row(row)
+
+    def beat_worker(self, worker_id: str) -> None:
+        """A worker is alive (cloud health: GET /api/health counts recent ones)."""
+        with self.db.transaction() as conn:
+            conn.execute(self._sql(
+                "INSERT INTO workers (id, seen_at) VALUES (?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET seen_at = excluded.seen_at"),
+                (worker_id, _iso(_now())))
+
+    def workers_seen(self, within_s: float = 60.0) -> int:
+        since = _iso(_now() - timedelta(seconds=within_s))
+        row = self.db.fetchone(self._sql("SELECT COUNT(*) AS n FROM workers WHERE seen_at >= ?"),
+                               (since,))
+        return int(dict(row)["n"]) if row is not None else 0
+
+    def pending(self, run_id: str) -> bool:
+        """A job of the run is queued, or claimed with a live lease."""
+        now = _iso(_now())
+        row = self.db.fetchone(self._sql(
+            "SELECT 1 AS one FROM jobs WHERE run_id = ? AND (status = 'queued' OR "
+            "(status = 'claimed' AND lease_until >= ?)) LIMIT 1"), (run_id, now))
+        return row is not None
 
     def get(self, job_id: str) -> Job:
         row = self.db.fetchone(self._sql("SELECT * FROM jobs WHERE id = ?"), (job_id,))
@@ -377,5 +420,5 @@ def run_worker(settings: Any, *, worker_id: str | None = None, once: bool = Fals
     return worker.run(once=once, poll_s=poll_s)
 
 
-__all__ = ["Job", "JobKind", "JobQueue", "JobStatus", "LeaseLost", "SqlJobQueue",
+__all__ = ["JOB_KINDS", "Job", "JobKind", "JobQueue", "JobStatus", "LeaseLost", "SqlJobQueue",
            "open_queue", "run_worker", "default_worker_id"]

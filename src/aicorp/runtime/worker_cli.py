@@ -19,6 +19,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,17 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 TERMINAL = ("finished", "failed", "halted")
+WORKER_BEAT_S = 15.0  # how often an idle worker tells the queue it is alive (cloud health)
+
+
+def cloud_refusal(settings: Settings, *, fake: bool) -> str | None:
+    """Cloud mode never runs a seat on the Claude plan or ChatGPT plan login (the API
+    refuses such a start too; this covers a model change after the job was queued)."""
+    if getattr(settings, "mode", "desktop") != "cloud" or fake:
+        return None
+    from aicorp.api.queue_runner import PLAN_MESSAGE, plan_models
+
+    return PLAN_MESSAGE if plan_models(settings) else None
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
 
@@ -82,11 +94,15 @@ class Worker:
             threading.Thread(target=self._wake_loop, args=(live,), daemon=True,
                              name=f"aicorp-wake-{self.worker_id}").start()
         ran = 0
+        last_beat = 0.0
         _log.info("worker %s started (parallel %d, once=%s)", self.worker_id,
                   self.max_parallel, once)
         try:
             while not self._stop.is_set():
                 self._wake.clear()
+                if time.monotonic() - last_beat >= WORKER_BEAT_S:
+                    last_beat = time.monotonic()
+                    self._beat()
                 self._reap()
                 claimed = 0
                 while self._slots() > 0:
@@ -143,6 +159,13 @@ class Worker:
             self._active[job.id] = (job, thread)
         thread.start()
 
+    def _beat(self) -> None:
+        try:
+            assert self.queue is not None
+            self.queue.beat_worker(self.worker_id)
+        except Exception:  # noqa: BLE001 - health only
+            _log.debug("worker beat failed", exc_info=True)
+
     def _wake_loop(self, live: Any) -> None:
         while not self._stop.is_set():
             if live.wait_job(1.0):
@@ -168,7 +191,8 @@ class Worker:
 
     # ---- one job ----------------------------------------------------------------------
 
-    def _company(self, *, skip_planning: bool) -> Company:
+    def _company(self, *, skip_planning: bool, mode: str = "project",
+                 style: str = "one_shot", demo: str | None = None) -> Company:
         from aicorp.cli import services_for
         from aicorp.runtime.company import Company
 
@@ -176,7 +200,17 @@ class Worker:
         # its own deep copy so concurrent runs never see each other's changes.
         settings = self.settings.model_copy(deep=True)
         return Company(services_for(settings, fake=self.fake, skip_planning=skip_planning,
-                                    demo=self.demo))
+                                    demo=demo or self.demo, mode=mode, style=style))
+
+    def _work_mode(self, job: Job, run: Any) -> tuple[str, str]:
+        if run is None:  # a start job carries the mode the owner picked
+            return (str(job.args.get("mode") or "project"),
+                    str(job.args.get("style") or "one_shot"))
+        from aicorp.runtime import modes
+
+        assert self.services is not None
+        wm = modes.work_mode(self.services, job.run_id)
+        return wm.mode, wm.style
 
     def _execute(self, job: Job) -> None:
         assert self.services is not None and self.queue is not None
@@ -185,7 +219,12 @@ class Worker:
         ok, error = False, "not run"
         try:
             run = _get_run(store, job.run_id)
-            if run is not None and store.is_killed(job.run_id):
+            refused = cloud_refusal(self.settings, fake=self.fake)
+            if refused is not None:
+                ok, error = False, refused
+                if run is not None:
+                    self._ensure_terminal_on_crash(job.run_id, None)
+            elif run is not None and store.is_killed(job.run_id):
                 ok, error = False, "run killed"
             elif run is not None and run.status in TERMINAL:
                 ok, error = False, f"run already ended (status: {run.status})"
@@ -199,8 +238,15 @@ class Worker:
 
                 continuing = run is not None and job.attempts > 1 and not \
                     owner_prompt_waiting(self.services, job.run_id)
-                skip_planning = job.kind != "start" and not continuing
-                company = self._company(skip_planning=skip_planning)
+                skip_planning = job.kind not in ("start", "resume") and not continuing
+                mode, style = self._work_mode(job, run)
+                demo = None
+                if job.kind == "resume" and self.fake and run is not None:
+                    from aicorp.runtime.resume import demo_for
+
+                    demo = demo_for(run)  # a fake run continues the demo it started with
+                company = self._company(skip_planning=skip_planning, mode=mode, style=style,
+                                        demo=demo)
                 ok, error = self._dispatch(company, job, run)
         except Exception as exc:  # noqa: BLE001 - recorded on job.done; the run is ended
             _log.exception("job %s (%s) crashed for run %s", job.id, job.kind, job.run_id,
@@ -228,7 +274,9 @@ class Worker:
                 company.start(str(args.get("goal") or ""),
                               budget_usd=args.get("budget_usd"),
                               template=str(args.get("template") or "code_company"),
-                              run_id=run_id, folder=args.get("folder") or None)
+                              run_id=run_id, folder=args.get("folder") or None,
+                              mode=str(args.get("mode") or "project"),
+                              style=str(args.get("style") or "one_shot"))
             else:  # re-claimed after a worker died: the run exists, continue it
                 self._continue(company, run_id)
         elif job.kind == "approve":
@@ -257,6 +305,12 @@ class Worker:
                 return False, f"run {run_id} is not waiting in a meeting"
             if args.get("skip_meetings"):
                 _skip_meetings(company, report)
+        elif job.kind == "review":  # cloud mode: a version / tasks / merge review answer
+            report = company.respond(run_id, dict(args.get("answer") or {}))
+        elif job.kind == "resume":  # cloud mode: continue an interrupted run
+            from aicorp.runtime.resume import continue_run
+
+            continue_run(company, company.services.store.get_run(run_id), fake=self.fake)
         else:  # pragma: no cover - submit validates kinds
             return False, f"unknown job kind {job.kind!r}"
         final = company.services.store.get_run(run_id)
@@ -484,6 +538,8 @@ def _exit_on_lease_lost(job: Job) -> None:
 
 
 def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.api.queue_runner import env_fake
+
     from aicorp.runtime.queue import run_worker
 
     if args.parallel < 1:
@@ -491,11 +547,15 @@ def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     from aicorp import claude_plan
 
-    if args.parallel > 1 and not args.fake and claude_plan.uses_plan(settings):
+    if args.parallel > 1 and not (args.fake or env_fake()) and claude_plan.uses_plan(settings):
         _err("some seats use your Claude plan (personal use, one run at a time): start the "
              "worker with --parallel 1, or move those seats to Console / API models")
         return EXIT_USAGE
-    ran = run_worker(settings, once=args.once, fake=args.fake, demo=args.demo,
+    fake = bool(args.fake) or env_fake()
+    if not fake and cloud_refusal(settings, fake=False):
+        _err(cloud_refusal(settings, fake=False) or "")
+        return EXIT_USAGE
+    ran = run_worker(settings, once=args.once, fake=fake, demo=args.demo,
                      max_parallel=args.parallel, on_lease_lost=_exit_on_lease_lost)
     _out(f"worker ran {ran} job(s)")
     return EXIT_OK

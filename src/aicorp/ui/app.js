@@ -23,6 +23,7 @@ import {
 } from "./workmode.js";
 import { runActions, signInOpenOrder } from "./desktop.js";
 import { renderFactory } from "./factory.js";
+import { cloudNotice, isCloud, requestId } from "./cloud.js";
 
 import { TEAM_ROOM, createRoomListener, defaultRoom, shouldSpeak, speakerLabel } from "./rooms.js";
 
@@ -93,11 +94,24 @@ const swatchOf = (a) => (a ? teamSwatch(a.team, a.protected) : OWNER);
 // desktopNow is the answer so far (false until it arrives), for code that cannot await.
 let desktopCheck = null;
 let desktopNow = false;
+let cloudNow = false; // cloud mode (docs/cloud.md): runs live on the workers
 function isDesktop() {
   if (!desktopCheck) {
-    desktopCheck = api.health().then((h) => (desktopNow = !!(h && h.desktop)), () => false);
+    desktopCheck = api.health().then((h) => {
+      cloudNow = isCloud(h);
+      showCloudNotice(h);
+      return (desktopNow = !!(h && h.desktop));
+    }, () => false);
   }
   return desktopCheck;
+}
+
+function showCloudNotice(health) {
+  const el = $("cloud-notice");
+  if (!el) return;
+  const lines = cloudNotice(health);
+  el.hidden = !lines.length;
+  el.textContent = lines.join(" ");
 }
 
 async function loadRuns() {
@@ -839,12 +853,14 @@ function bindPromptBar() {
         grow();
         toast("Sent to the CEO. It reads it on its next turn.");
       } else {
-        const folder = await folderForStart(words_);
+        // Cloud runs work in the workers' volume, never in a folder on this computer.
+        const folder = cloudNow ? null : await folderForStart(words_);
         if (folder === undefined) {
           btn.disabled = false;
           return; // shown in the options: a bad folder, or an existing folder to confirm
         }
-        const body = startBody(words_, $("pb-template").value, prefs.workMode, prefs.workStyle);
+        const body = { ...startBody(words_, $("pb-template").value, prefs.workMode, prefs.workStyle),
+          request_id: requestId() };
         const res = await api.start(folder ? { ...body, folder } : body);
         location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
         return;

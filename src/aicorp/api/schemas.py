@@ -27,6 +27,9 @@ class StartRunRequest(BaseModel):
     # Work modes (2026-12-04): build a project (one shot or in versions) or complete tasks.
     mode: Literal["project", "tasks"] = "project"
     style: Literal["one_shot", "versions"] = "one_shot"
+    # Cloud mode: the same request_id twice (a retry, or two API replicas) starts one run.
+    request_id: str | None = Field(default=None, min_length=1, max_length=64,
+                                   pattern=r"^[A-Za-z0-9._:-]+$")
 
 
 class ReviewRequest(BaseModel):

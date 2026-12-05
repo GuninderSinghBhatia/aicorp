@@ -174,6 +174,12 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     from aicorp.observability import api as obs_api
     from aicorp.security.auth import RequestGuard
 
+    if controller is None and settings.mode == "cloud":
+        # Cloud stack: runs go to the job queue; refuse to start without Postgres + token.
+        from aicorp.api.queue_runner import QueueRunController, check_cloud_settings
+
+        check_cloud_settings(settings)
+        controller = QueueRunController(settings, fake=fake, demo=demo)
     if controller is None:
         from aicorp.api.runner import ThreadRunController
 
@@ -249,7 +255,17 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
             "fake": fake,
             "demo": (demo or "todo") if fake else None,
             "desktop": is_desktop(),
+            **_cloud_health(),
         }
+
+    def _cloud_health() -> dict[str, Any]:
+        if settings.mode != "cloud":
+            return {"mode": "desktop"}
+        import os
+
+        workers = getattr(ctl, "workers", None)
+        return {"mode": "cloud", "workers": workers() if callable(workers) else 0,
+                "api_key": fake or bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())}
 
     @app.get("/api/runs", response_model=list[RunSummary])
     def list_runs() -> list[RunSummary]:
@@ -259,6 +275,14 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     def start_run(req: StartRunRequest) -> ActionAccepted:
         from aicorp import account, credentials
 
+        if settings.mode == "cloud":  # API-key models only; no folders on the owner's PC
+            from aicorp.api.queue_runner import FOLDER_MESSAGE, start_problem
+
+            problem = start_problem(settings, fake=fake)
+            if problem is None and req.folder is not None:
+                problem = FOLDER_MESSAGE
+            if problem is not None:
+                return JSONResponse({"detail": problem}, status_code=400)  # type: ignore[return-value]
         try:
             account.require_runnable(settings, fake=fake, bind_host=bind_host)
         except credentials.CredentialError as exc:

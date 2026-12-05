@@ -10,6 +10,7 @@ with --host. Prints the URL. Returns the process exit code.
 from __future__ import annotations
 
 import argparse
+import sys
 
 from aicorp.config import Settings
 
@@ -29,14 +30,22 @@ def cli_serve(args: argparse.Namespace, settings: Settings) -> int:
 
     from aicorp.api.app import create_app
 
+    from aicorp.api.queue_runner import CloudConfigError, env_fake
+
     host = getattr(args, "host", None) or DEFAULT_HOST
     port = int(getattr(args, "port", None) or DEFAULT_PORT)
-    fake = bool(getattr(args, "fake", False))
+    fake = bool(getattr(args, "fake", False)) or env_fake()
     demo = getattr(args, "demo", None) if fake else None
     # A non-wildcard --host is also a name the server answers to (Host allowlist).
     extra = [] if host in ("0.0.0.0", "::", "") else [host]
-    app = create_app(settings, fake=fake, demo=demo, allowed_hosts=extra, bind_host=host)
+    try:
+        app = create_app(settings, fake=fake, demo=demo, allowed_hosts=extra, bind_host=host)
+    except CloudConfigError as exc:
+        print(f"aicorp serve: {exc}", file=sys.stderr, flush=True)
+        return 2
     mode = f" (fake LLM, demo: {demo or 'todo'})" if fake else ""
+    if settings.mode == "cloud":
+        mode += " [cloud mode: runs go to the workers]"
     print(f"AI Corporation office: {server_url(host, port)}{mode}", flush=True)
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(f"warning: listening on {host}; V4 has no authentication.", flush=True)

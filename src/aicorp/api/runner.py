@@ -114,9 +114,11 @@ class ThreadRunController:
 
     def _launch(self, run_id: str, action: str, body: Callable[[Company], Any], *,
                 skip_planning: bool, mode: tuple[str, str] | None = None,
-                demo: str | None = None
+                demo: str | None = None, job: tuple[str, dict[str, Any]] | None = None
                 ) -> threading.Thread:
-        """Run body(company) in a background thread; the slot is already reserved."""
+        """Run body(company) in a background thread; the slot is already reserved.
+        job: the same action as a queue job (kind, args); the cloud controller
+        (api/queue_runner.py) submits that instead of running body here."""
 
         def target() -> None:
             company: Company | None = None
@@ -224,7 +226,8 @@ class ThreadRunController:
         # Like `aicorp approve` without a TTY: stop at the first meeting seat.
         self._launch(run_id, "approve",
                      lambda c: c.approve(run_id, approved=req.approved, note=req.note),
-                     skip_planning=True)
+                     skip_planning=True,
+                     job=("approve", {"approved": req.approved, "note": req.note}))
 
     def say(self, run_id: str, req: SayRequest) -> None:
         with self._lock:
@@ -244,7 +247,8 @@ class ThreadRunController:
                    and report.pending.get("kind") == "meeting"):
                 report = company.respond(run_id, {"skip": True})
 
-        self._launch(run_id, "say", body, skip_planning=True)
+        self._launch(run_id, "say", body, skip_planning=True,
+                     job=("say", {**answer, "skip_meetings": req.skip_meetings}))
 
     def resume(self, run_id: str) -> None:
         from aicorp.runtime import resume
@@ -261,7 +265,7 @@ class ThreadRunController:
         demo = resume.demo_for(run) if self.fake else None
         self._launch(run_id, "resume",
                      lambda c: resume.continue_run(c, run, fake=self.fake),
-                     skip_planning=False, demo=demo)
+                     skip_planning=False, demo=demo, job=("resume", {}))
 
     def message(self, run_id: str, text: str) -> None:
         from aicorp.models.memos import Memo
@@ -319,7 +323,7 @@ class ThreadRunController:
         }[req.action]
         _log.info("api review run %s: %s", run_id, req.action, extra={"run_id": run_id})
         self._launch(run_id, "review", lambda c: c.respond(run_id, answer),
-                     skip_planning=True)
+                     skip_planning=True, job=("review", {"answer": answer}))
 
     def add_tasks(self, run_id: str, text: str) -> None:
         """Tasks mode: new tasks while the team works (a memo the CEO turns into tasks), or
