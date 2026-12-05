@@ -115,7 +115,8 @@ def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
 
     if fac:  # software factory: code hands ready tasks to free builders
         factory.check_loops(services, run_id)
-        factory.auto_assign(services, run_id)
+        factory.auto_assign(services, run_id, ready=lambda t: tester_role.task_tests_prepared(
+            services, run_id, t.id))
     board = tasks_mod.board(services, run_id)
     prepare = [t.id for t in board if t.status not in ("passed", "failed")
                and not tester_role.task_tests_prepared(services, run_id, t.id)]

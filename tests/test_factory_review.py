@@ -66,7 +66,7 @@ from aicorp.services import build_services  # noqa: E402
 from aicorp.tools.base import ToolContext  # noqa: E402
 
 
-def factory_run(settings: Settings, llm=None):  # noqa: ANN001, ANN201
+def factory_run(settings: Settings, llm=None, *, assign: bool = True):  # noqa: ANN001, ANN201
     s = build_services(settings, llm=llm or FakeLLM())
     run = s.store.create_run(Run(goal="g", template="code_company", company_budget_usd=20.0))
     s.workspaces.create(run.id)
@@ -89,7 +89,8 @@ def factory_run(settings: Settings, llm=None):  # noqa: ANN001, ANN201
     tester = agent("tester", "tester", [], protected=True)
     b = agent("builder-1", "builder", ["write_file", "task_done", "ask_question"], to=ceo.id)
     tasks_mod.add_proposal_tasks(s, run.id, proposal, actor_id=ceo.id, factory=True)
-    factory.auto_assign(s, run.id)
+    if assign:
+        factory.auto_assign(s, run.id)
     return s, run.id, ceo, tester, b
 
 
@@ -264,3 +265,31 @@ def test_reviewer_seat_is_independent(settings: Settings) -> None:
     rev = reviewers.ensure_reviewer(s, rid)
     assert rev.role == "reviewer" and rev.protected and rev.parent_id is None
     assert reviewers.ensure_reviewer(s, rid).id == rev.id  # one seat
+
+
+def test_prepared_visible_tests_reach_the_task_branch(settings: Settings) -> None:
+    from aicorp.runtime.fake_llm import tool_call
+
+    test_src = "from app import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+    llm = FakeLLM({"tester@prepare": [tool_call("write_acceptance_tests", {"files": {
+        "test_add_a.py": test_src, "test_add_b.py": test_src.replace("test_add", "test_b")}})],
+        "tester": [tool_call("submit_review", {"passed": True, "failures": []})]})
+    s, rid, _, _, b = factory_run(settings, llm, assign=False)
+    tester_role.prepare_task_tests(s, rid, "T1")
+    assert factory.auto_assign(s, rid) == ["T1"]
+    wt = factory.task_workspace(s, rid, "T1")
+    assert list((wt.root / "acceptance_tests" / "tasks" / "T1").glob("test_*.py"))
+    _done(s, rid, b, {"app.py": "def add(a, b):\n    return a + b\n"})
+    v = tester_role.run_task_test(s, rid, "T1")
+    assert v.passed, v.failures
+
+
+def test_dispatch_starts_only_prepared_tasks(settings: Settings) -> None:
+    from aicorp.runtime.dispatcher import dispatch
+
+    s, rid, _, _, _ = factory_run(settings, assign=False)
+    dispatch(s, {"run_id": rid, "superstep": 0})
+    assert tasks_mod.get_task(s, rid, "T1").status == "todo"
+    tester_role.record_task_prepare_failure(s, rid, "T1", "none")
+    dispatch(s, {"run_id": rid, "superstep": 1})
+    assert tasks_mod.get_task(s, rid, "T1").status == "assigned"

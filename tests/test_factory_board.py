@@ -210,6 +210,9 @@ def test_dispatch_auto_assigns_and_fans_out(settings: Settings) -> None:
     from aicorp.runtime.dispatcher import dispatch
 
     s, rid, _, bs = _factory_run(settings, [_plan("a"), _plan("b", deps=["T1"])])
+    from aicorp.roles import tester as tester_role
+
+    tester_role.record_task_prepare_failure(s, rid, "T1", "none")  # T1's tests exist
     cmd = dispatch(s, {"run_id": rid, "superstep": 0})
     nodes = sorted(send.node for send in cmd.goto)
     assert nodes.count("agent_turn") == 1 and "task_prepare" in nodes

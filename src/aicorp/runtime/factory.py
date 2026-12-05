@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -148,9 +149,11 @@ def idle_builders(services: Services, run_id: str, board: list[Task]) -> list[Ag
             and "task_done" in a.tools and a.id not in busy]
 
 
-def auto_assign(services: Services, run_id: str) -> list[str]:
+def auto_assign(services: Services, run_id: str, *,
+                ready: Callable[[Task], bool] | None = None) -> list[str]:
     """Hand ready tasks to free builders while the worker pool has room. Returns the task
-    ids assigned, in board order."""
+    ids assigned, in board order. `ready` narrows which ready tasks may start (the
+    dispatcher waits for a task's acceptance tests, so the builder gets them)."""
     from aicorp.runtime import tasks as tasks_mod
 
     out: list[str] = []
@@ -159,12 +162,12 @@ def auto_assign(services: Services, run_id: str) -> list[str]:
         busy = sum(1 for t in board if t.status in tasks_mod.IN_PROGRESS)
         if busy >= int(services.settings.factory_max_parallel):
             return out
-        ready = tasks_mod.ready_tasks(board)
+        ready_now = [t for t in tasks_mod.ready_tasks(board) if ready is None or ready(t)]
         free = idle_builders(services, run_id, board)
-        if not ready or not free:
+        if not ready_now or not free:
             return out
-        assign(services, run_id, ready[0], free[0])
-        out.append(ready[0].id)
+        assign(services, run_id, ready_now[0], free[0])
+        out.append(ready_now[0].id)
 
 
 def handoff(services: Services, run_id: str, model: BaseModel, *, from_id: str,
