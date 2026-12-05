@@ -12,3 +12,6 @@ packaging/build/
 packaging/dist/
 packaging/cache/
 packaging/launcher/target/
+
+# Cloud stack secrets (docker/.env.example is the template)
+docker/.env

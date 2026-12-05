@@ -1,0 +1,16 @@
+# Only pyproject.toml, uv.lock, README.md and src/ go into the image.
+.git
+.venv
+.aicorp
+.superpowers
+**/__pycache__
+**/*.pyc
+.env
+docker/.env
+*.db
+tests
+docs
+evals
+packaging
+scripts
+node_modules
