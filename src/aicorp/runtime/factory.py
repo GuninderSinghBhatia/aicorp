@@ -210,8 +210,10 @@ def factory_brief(goal: str, board_lines: str) -> str:
     return (f"Goal: {goal}\n\nThe task board:\n{board_lines}\n\nThe factory hands each "
             "ready task to a free builder on its own branch, tests it, has it reviewed and "
             "merges it; you do not need to assign tasks. You will hear from builders who "
-            "have a question about the spec, and about tasks that are stuck. Answer from the "
-            "goal and the brief; re-assign a stuck task with assign_task, or split it with "
+            "have a question about the spec, and about tasks that are stuck. Answer with "
+            "answer_question, from the goal and the brief; if only the owner could settle it, "
+            "pick the most reasonable option, add it to the spec and say so. "
+            "Re-assign a stuck task with assign_task, or split it with "
             "add_tasks. The project is done when every task is merged and the final test "
             "passes.")
 

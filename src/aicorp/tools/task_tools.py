@@ -128,3 +128,75 @@ TASK_DONE = ToolSpec(
     name="task_done",
     description="Mark YOUR task finished; the independent tester then tests it.",
     args_model=TaskDoneArgs, handler=_task_done)
+
+
+# -- Software factory (Task 10): builders ask the planner, the CEO answers --
+
+class AskQuestionArgs(BaseModel):
+    task_id: str
+    question: str = Field(min_length=1, max_length=2000,
+                          description="What the spec does not tell you.")
+    blocking: bool = Field(default=True,
+                           description="True when you cannot go on without the answer.")
+
+
+class AnswerQuestionArgs(BaseModel):
+    task_id: str
+    answer: str = Field(min_length=1, max_length=2000)
+    update_spec: bool = Field(default=False,
+                              description="True adds the answer to the task's spec.")
+
+
+def _ask_question(ctx: ToolContext, args: AskQuestionArgs) -> str:
+    from aicorp.models.handoffs import SpecGap
+
+    task = _task(ctx, args.task_id)
+    if task.assignee_id != ctx.agent.id or task.status not in tasks_mod.IN_PROGRESS:
+        raise ToolDenied(f"task {task.id} is not a task you are working on")
+    ceo = next((a for a in ctx.services.store.list_agents(ctx.run_id)
+                if a.role == "ceo" and a.status != "retired"), None)
+    if ceo is None:
+        raise ToolDenied("there is no CEO to ask")
+    question = args.question.strip()
+    _factory.handoff(ctx.services, ctx.run_id,
+                     SpecGap(task_id=task.id, question=question, blocking=args.blocking),
+                     from_id=ctx.agent.id, to_id=ceo.id)
+    ctx.services.store.send_memo(Memo(
+        run_id=ctx.run_id, kind="question", from_id=ctx.agent.id, to_id=ceo.id,
+        subject=f"Question on task {task.id}"[:200],
+        body=(f"{ctx.agent.name} asks about task {task.id} ({task.title}):\n\n{question}\n\n"
+              f"Answer with answer_question(task_id=\"{task.id}\", answer=..., "
+              f"update_spec=true if the answer changes what the task must do). Answer from "
+              f"the goal and the brief; if they do not settle it, choose the most reasonable "
+              f"option and say so.")[:4000]))
+    if args.blocking:
+        return "question sent to the CEO; stop here and wait for the answer memo"
+    return "question sent to the CEO; carry on with your best assumption meanwhile"
+
+
+def _answer_question(ctx: ToolContext, args: AnswerQuestionArgs) -> str:
+    task = _task(ctx, args.task_id)
+    answer = args.answer.strip()
+    asked = [e for e in ctx.services.store.events.query(ctx.run_id, types=[EventType.HANDOFF])
+             if e.payload.get("schema") == "SpecGap" and e.payload.get("task_id") == task.id]
+    to_id = asked[-1].payload.get("from_id") if asked else task.assignee_id
+    if args.update_spec:
+        ctx.services.store.events.emit(ctx.run_id, EventType.TASK_SPEC_UPDATED, ctx.agent.id,
+                                       payload={"task_id": task.id, "text": answer})
+    if to_id:
+        ctx.services.store.send_memo(Memo(
+            run_id=ctx.run_id, kind="answer", from_id=ctx.agent.id, to_id=str(to_id),
+            subject=f"Answer on task {task.id}"[:200],
+            body=(f"{answer}" + ("\n\n(This is now part of the task's spec.)"
+                                 if args.update_spec else ""))[:4000]))
+    return f"answered on task {task.id}" + (" and updated its spec" if args.update_spec else "")
+
+
+ASK_QUESTION = ToolSpec(
+    name="ask_question",
+    description="Ask the CEO about YOUR task when its spec leaves something open.",
+    args_model=AskQuestionArgs, handler=_ask_question)
+ANSWER_QUESTION = ToolSpec(
+    name="answer_question",
+    description="Answer a builder's question on a task (optionally adding it to the spec).",
+    args_model=AnswerQuestionArgs, handler=_answer_question)

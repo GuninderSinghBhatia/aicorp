@@ -172,3 +172,70 @@ def test_trace_shows_handoff_edges(settings: Settings) -> None:
     t = trace_for_run(s.store, rid)
     edges = [e for e in t["edges"] if e["kind"] == "handoff" and e["reason"] == "TaskHandoff"]
     assert edges and edges[0]["from_agent"] == b.id
+
+
+# -- Task 10: questions and uncertainty --
+
+def test_ask_question_reaches_ceo_as_spec_gap(settings: Settings) -> None:
+    s, rid, ceo, b = _run(settings)
+    ok, out = _call(s, rid, b, "ask_question", {"task_id": "T1",
+                                                "question": "Which date format?"})
+    assert ok, out
+    [h] = _handoffs(s, rid, "SpecGap")
+    assert (h["from_id"], h["to_id"]) == (b.id, ceo.id)
+    memo = s.store.unread_memos(ceo.id)[-1]
+    assert memo.kind == "question" and "Which date format?" in memo.body
+    assert "answer_question" in memo.body
+
+
+def test_ask_question_only_for_own_task(settings: Settings) -> None:
+    s, rid, ceo, b = _run(settings)
+    ok, out = _call(s, rid, ceo, "ask_question", {"task_id": "T1", "question": "q"})
+    assert not ok
+
+
+def test_answer_with_update_spec_changes_task_spec(settings: Settings) -> None:
+    s, rid, ceo, b = _run(settings)
+    _call(s, rid, b, "ask_question", {"task_id": "T1", "question": "Which date format?"})
+    ok, out = _call(s, rid, ceo, "answer_question", {
+        "task_id": "T1", "answer": "Use ISO 8601.", "update_spec": True})
+    assert ok, out
+    t = tasks_mod.get_task(s, rid, "T1")
+    assert t.spec.endswith("Use ISO 8601.")
+    memo = s.store.unread_memos(b.id)[-1]
+    assert memo.kind == "answer" and "Use ISO 8601." in memo.body
+
+
+def test_answer_without_update_keeps_spec(settings: Settings) -> None:
+    s, rid, ceo, b = _run(settings)
+    ok, _ = _call(s, rid, ceo, "answer_question", {"task_id": "T1", "answer": "Fine."})
+    assert ok and tasks_mod.get_task(s, rid, "T1").spec == "do one"
+
+
+def test_claude_code_blocked_question(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_plan, "cli_path", lambda: "claude")
+    s, rid, ceo, b = _run(_settings(tmp_path), builder_model=PLAN_MODEL)
+    ccb.run_builder_turn(s, rid, b, [], PLAN_MODEL, runner=_runner(
+        "I need one thing.\nQUESTION: Should dates be UTC?\nSTATUS: BLOCKED"))
+    [h] = _handoffs(s, rid, "SpecGap")
+    assert h["data"]["question"] == "Should dates be UTC?"
+    assert tasks_mod.get_task(s, rid, "T1").status == "assigned"
+
+
+def test_low_confidence_handoff_memos_ceo(settings: Settings) -> None:
+    s, rid, ceo, b = _run(settings)
+    ok, out = _call(s, rid, b, "task_done", {
+        "task_id": "T1", "summary": "built", "confidence": "low",
+        "assumptions": ["dates are UTC"]})
+    assert ok, out
+    memo = s.store.unread_memos(ceo.id)[-1]
+    assert memo.kind == "question" and "dates are UTC" in memo.body
+    assert tasks_mod.get_task(s, rid, "T1").status == "testing"
+
+
+def test_factory_tools_include_questions() -> None:
+    from aicorp.runtime import modes
+
+    assert "ask_question" in modes.FACTORY_TOOLS["builder"]
+    assert "ask_question" in modes.FACTORY_TOOLS["fixer"]
+    assert "answer_question" in modes.FACTORY_TOOLS["ceo"]

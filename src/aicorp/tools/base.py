@@ -46,6 +46,9 @@ TOOL_NAMES: tuple[str, ...] = (
     "assign_task",  # CEO: hand a task to a builder
     "add_tasks",  # CEO: put new tasks on the board
     "task_done",  # builder/fixer: my task is ready for the tester
+    # Software factory (docs/software-factory.md)
+    "ask_question",  # builder/fixer: ask the CEO about my task
+    "answer_question",  # CEO: answer it (optionally into the spec)
 )
 
 # FROZEN tool argument names (args_model fields). Scripts for the fake LLM rely on these.
@@ -125,12 +128,14 @@ def allowed_tools(role: str, settings: Any = None) -> list[str]:
 
 # Work modes: the ceiling for the task tools (agents hold them only in a tasks run).
 TASK_ROLE_TOOLS: dict[str, list[str]] = {
-    "ceo": ["assign_task", "add_tasks"], "builder": ["task_done"], "fixer": ["task_done"]}
+    "ceo": ["assign_task", "add_tasks", "answer_question"],
+    "builder": ["task_done", "ask_question"], "fixer": ["task_done", "ask_question"]}
 
 
 # Hired sub-agents (any role not listed above) may get any subset of their parent's tools
 # except declare_done (CEO only). V2 builder's call.
-CEO_ONLY_TOOLS: frozenset[str] = frozenset({"declare_done", "assign_task", "add_tasks"})
+CEO_ONLY_TOOLS: frozenset[str] = frozenset({"declare_done", "assign_task", "add_tasks",
+                                            "answer_question"})
 
 
 @dataclass(frozen=True)

@@ -37,7 +37,13 @@ from aicorp.tools.sandbox_tools import (
     SANDBOX_WRITE,
 )
 from aicorp.tools.shell import RUN_SHELL
-from aicorp.tools.task_tools import ADD_TASKS, ASSIGN_TASK, TASK_DONE
+from aicorp.tools.task_tools import (
+    ADD_TASKS,
+    ANSWER_QUESTION,
+    ASK_QUESTION,
+    ASSIGN_TASK,
+    TASK_DONE,
+)
 from aicorp.tools.test_runner import RUN_TESTS
 from aicorp.tools.workspace import LIST_FILES, READ_FILE, WRITE_FILE
 
@@ -144,7 +150,7 @@ ALL_TOOLS: tuple[ToolSpec, ...] = (
     HIRE, REQUEST_RETIRE,
     SANDBOX_CREATE, SANDBOX_EXEC, SANDBOX_READ, SANDBOX_WRITE, SANDBOX_DESTROY,
     REPO_CREATE, REPO_BRANCH, REPO_COMMIT_PUSH, REPO_OPEN_PR, REPO_MERGE,
-    ASSIGN_TASK, ADD_TASKS, TASK_DONE,
+    ASSIGN_TASK, ADD_TASKS, TASK_DONE, ASK_QUESTION, ANSWER_QUESTION,
 )
 if {t.name for t in ALL_TOOLS} != set(TOOL_NAMES):  # pragma: no cover - import-time guard
     raise RuntimeError("tool registry is out of sync with TOOL_NAMES")

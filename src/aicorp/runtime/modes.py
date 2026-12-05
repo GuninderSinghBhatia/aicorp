@@ -125,7 +125,8 @@ MODE_DROPPED_TOOLS: dict[str, dict[str, list[str]]] = {
 
 # Software factory (runtime/factory.py): code assigns tasks and the board decides done.
 FACTORY_TOOLS: dict[str, list[str]] = {
-    "ceo": ["assign_task", "add_tasks"], "builder": ["task_done"], "fixer": ["task_done"],
+    "ceo": ["assign_task", "add_tasks", "answer_question"],
+    "builder": ["task_done", "ask_question"], "fixer": ["task_done", "ask_question"],
 }
 FACTORY_DROPPED_TOOLS: dict[str, list[str]] = {"ceo": ["declare_done"]}
 
