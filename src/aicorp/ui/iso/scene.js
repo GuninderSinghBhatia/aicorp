@@ -96,6 +96,7 @@ export class OfficeScene {
     this.places = {};
     this.view = null;
     this.bubbles = {};
+    this.files = {}; // agent id -> the file it last created or edited (workspace.changed)
     this.sandboxes = 0;
     this.speed = 1;
     this.selected = null;
@@ -209,6 +210,16 @@ export class OfficeScene {
   follow(id) {
     this.following = id;
     if (id) this.userCam = true;
+    this._wake();
+  }
+
+  /** {agentId: path}: each agent's current file, shown on its desk while it sits there. */
+  setFiles(files) {
+    const next = files || {};
+    const same = Object.keys(next).length === Object.keys(this.files).length &&
+      Object.entries(next).every(([k, f]) => this.files[k] === f);
+    if (same) return;
+    this.files = { ...next };
     this._wake();
   }
 
@@ -770,6 +781,8 @@ export class OfficeScene {
       const p = feet(a.x, a.y);
       const [dx, dy] = toDev(p.sx, p.sy + 7);
       label(c, a.name, dx, dy, selected ? "#1d1b2f" : "#fbf6ea", selected ? "#ffd84a" : "rgba(58,42,42,.8)", size);
+      const file = this.files[a.id];
+      if (file && !a.path.length && this._seated(a)) label(c, fileTag(file), dx, dy + Math.round(size * 1.7), "#dff3ff", "rgba(29,27,47,.78)", size);
     }
     // bubbles last, so no name tag covers them. Nearest people keep their spot; a bubble
     // that would overlap one already placed moves up above it, on a longer tail.
@@ -938,6 +951,14 @@ export class OfficeScene {
 }
 
 // ------------------------------------------------------------------ text helpers
+
+/** A desk's file tag: the file name, with its folder when short ("src/app.py"). */
+export function fileTag(path) {
+  const parts = String(path || "").split("/").filter(Boolean);
+  const tail = parts.slice(-2).join("/");
+  const text = tail.length <= 24 ? tail : parts[parts.length - 1] || "";
+  return text.length <= 24 ? text : `${text.slice(0, 11)}…${text.slice(-12)}`;
+}
 
 function label(c, text, x, y, fg, bg, size) {
   const w = Math.ceil(c.measureText(text).width) + Math.round(size * 0.8);

@@ -525,6 +525,14 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             services.workspaces.get(run_id).commit(f"run {run.status}", author=SYSTEM)
         except Exception:  # noqa: BLE001 - a missing workspace must not crash finish
             _log.warning("final workspace commit failed for run %s", run_id, exc_info=True)
+        # An "existing folder" project: its work goes back to the owner's repo as a branch
+        # (docs/local-workspace.md). Never raises.
+        try:
+            from aicorp.workspace.local import hand_back
+
+            hand_back(services, run_id, reason=f"run {run.status}", auto=True)
+        except Exception:  # noqa: BLE001
+            _log.warning("hand-back failed for run %s", run_id, exc_info=True)
         backup = getattr(services, "backup", None)
         if backup is not None:  # the final upload (none after the kill switch); never raises
             backup.backup(run_id, "run end")

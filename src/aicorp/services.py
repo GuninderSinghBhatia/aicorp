@@ -61,7 +61,7 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     sandboxes = SandboxManager(settings, store)
     hiring = HiringManager(store, ledger, settings)
     hiring.on_retire = lambda a: sandboxes.destroy_owner(a.run_id, a.id, "retired")  # V7
-    return Services(
+    services = Services(
         settings=settings,
         store=store,
         ledger=ledger,
@@ -75,6 +75,20 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         repos=build_repo_manager(settings, store),
         backup=BackupService(settings, store),
     )
+    _wire_file_activity(services)
+    return services
+
+
+def _wire_file_activity(services: Services) -> None:
+    """Every workspace commit emits workspace.changed: which files were created, edited
+    or deleted, and by whom (docs/local-workspace.md)."""
+    from aicorp.workspace.local import record_changes, record_held
+
+    services.workspaces.on_commit = (
+        lambda run_id, sha, author: record_changes(services, run_id, sha, author))
+    # Deletes that need the owner's OK are asked for (workspace.delete_held).
+    services.workspaces.on_delete_held = (
+        lambda run_id, paths, author: record_held(services, run_id, paths, author))
 
 
 def _wire_fallback_gate(client: object, gate: object, settings: Settings) -> None:

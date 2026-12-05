@@ -838,8 +838,13 @@ function bindPromptBar() {
         grow();
         toast("Sent to the CEO. It reads it on its next turn.");
       } else {
+        const folder = await folderForStart(words_);
+        if (folder === undefined) {
+          btn.disabled = false;
+          return; // shown in the options: a bad folder, or an existing folder to confirm
+        }
         const body = startBody(words_, $("pb-template").value, prefs.workMode, prefs.workStyle);
-        const res = await api.start(body);
+        const res = await api.start(folder ? { ...body, folder } : body);
         location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
         return;
       }
@@ -850,6 +855,143 @@ function bindPromptBar() {
     syncPromptBar();
   });
   setPromptMode("new");
+  bindFolderChoice();
+}
+
+// ---------------------------------------------------------------- where a project works
+
+/** The folder choice of the prompt bar (docs/local-workspace.md). confirmedFor is the
+ *  "mode|path|init" an existing folder's summary was shown and confirmed for. */
+const folderUi = { checked: null, confirmedFor: "", seq: 0, prefsLoaded: false };
+
+function folderKey() {
+  return `${$("pb-where").value}|${$("pb-path").value.trim()}|${$("pb-init").checked}`;
+}
+
+function folderInfo(text, tone = "") {
+  const el = $("pb-folder-info");
+  el.textContent = text;
+  el.dataset.tone = tone;
+}
+
+function syncFolderChoice() {
+  const mode = $("pb-where").value;
+  $("pb-folder").hidden = mode === "default";
+  $("pb-path-label").textContent = mode === "existing" ? "Your project folder" : "Parent folder (a new folder is made inside)";
+  if (mode === "default") $("pb-init-row").hidden = true;
+  if (folderKey() !== folderUi.confirmedFor) $("pb-send").textContent = promptMode === "new" ? "Start" : "Send";
+}
+
+/** Check the chosen folder on the server and show what will happen. Returns the check, or
+ *  null when the folder cannot be used (the reason is shown). */
+async function checkFolder() {
+  const mode = $("pb-where").value;
+  const path = $("pb-path").value.trim();
+  if (mode === "default") return null;
+  if (!path) {
+    folderInfo(mode === "existing" ? "Pick the folder of your code." : "Pick where the new project folder goes.");
+    return null;
+  }
+  const seq = ++folderUi.seq;
+  try {
+    const res = await api.checkFolder({ mode, path, init_git: $("pb-init").checked, goal: $("pb-text").value.trim() });
+    if (seq !== folderUi.seq) return null; // a newer check is under way
+    folderUi.checked = res;
+    if (res.mode === "new") {
+      folderInfo($("pb-dry").checked
+        ? `Dry run: the team works in a staging folder. When you apply, the work goes to:\n${res.root}`
+        : `The team will work in:\n${res.root}`);
+      $("pb-init-row").hidden = true;
+    } else {
+      const s = res.summary || {};
+      const git = s.git || {};
+      const stack = (s.stack || []).join(", ") || "not detected";
+      const gitLine = git.repo
+        ? `git: on ${git.branch || "a detached commit"}, ${git.uncommitted || 0} uncommitted change${git.uncommitted === 1 ? "" : "s"} (not copied)`
+        : "Not a git repo yet.";
+      folderInfo(`${res.source}\n${s.files}${s.files_capped ? "+" : ""} files · ${stack}\n${gitLine}\nThe team works on a copy of your last commit. Its work comes back as a branch aicorp/… in this repo${$("pb-dry").checked ? " when you apply it" : ""}; your files and current branch are not touched.`);
+      $("pb-init-row").hidden = !(res.needs_init || res.empty_repo);
+    }
+    return res;
+  } catch (err) {
+    if (seq === folderUi.seq) {
+      folderUi.checked = null;
+      folderInfo(errorText(err), "error");
+    }
+    return null;
+  }
+}
+
+/** What startRun sends as `folder`: null (AI Corp's own folder), the choice, or undefined
+ *  when the run must not start yet (bad folder, consent missing, or an existing folder's
+ *  summary to confirm with a second click). */
+async function folderForStart() {
+  const mode = $("pb-where").value;
+  if (mode === "default") return null;
+  const res = await checkFolder();
+  $("pb-opts").open = true;
+  if (!res) return undefined;
+  const choice = {
+    mode, path: $("pb-path").value.trim(), init_git: $("pb-init").checked,
+    dry_run: $("pb-dry").checked, delete_policy: $("pb-askdel").checked ? "approval" : "allow",
+  };
+  if (mode === "existing") {
+    if ((res.needs_init || res.empty_repo) && !choice.init_git) {
+      folderInfo(`${$("pb-folder-info").textContent}\nTick the box to allow git init and a snapshot commit.`, "error");
+      return undefined;
+    }
+    if (folderUi.confirmedFor !== folderKey()) {
+      folderUi.confirmedFor = folderKey();
+      $("pb-send").textContent = "Confirm & start";
+      return undefined;
+    }
+  }
+  return choice;
+}
+
+function bindFolderChoice() {
+  const where = $("pb-where");
+  const path = $("pb-path");
+  let timer = 0;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(checkFolder, 400);
+  };
+  where.addEventListener("change", async () => {
+    if (where.value !== "default" && (!folderUi.prefsLoaded || (where.value === "new" && !path.value.trim()))) {
+      try {
+        const prefs = await api.folderPrefs();
+        if (where.value === "new" && prefs.default_parent && !path.value.trim()) path.value = prefs.default_parent;
+        if (!folderUi.prefsLoaded) { // the owner's defaults, once; their ticks win after that
+          $("pb-dry").checked = !!prefs.dry_run_first;
+          $("pb-askdel").checked = prefs.delete_policy !== "allow";
+          folderUi.prefsLoaded = true;
+        }
+      } catch { /* no defaults: the owner chooses */ }
+    }
+    folderInfo("");
+    syncFolderChoice();
+    checkFolder();
+  });
+  path.addEventListener("input", () => { syncFolderChoice(); later(); });
+  $("pb-init").addEventListener("change", () => { syncFolderChoice(); checkFolder(); });
+  $("pb-dry").addEventListener("change", () => checkFolder());
+  $("pb-pick").addEventListener("click", async () => {
+    const btn = $("pb-pick");
+    btn.disabled = true;
+    try {
+      const res = await api.pickFolder(path.value.trim());
+      if (res.path) {
+        path.value = res.path;
+        syncFolderChoice();
+        checkFolder();
+      }
+    } catch (err) {
+      folderInfo(errorText(err), "error");
+    }
+    btn.disabled = false;
+  });
+  syncFolderChoice();
 }
 
 // ---------------------------------------------------------------- office rendering
@@ -891,6 +1033,7 @@ function renderAll() {
   renderVerdict(v);
   renderSandbox(v);
   renderRepo(v);
+  renderFiles(v);
   renderRail(v);
   flyMail(v);
   syncApproval(v);
@@ -1172,6 +1315,7 @@ function renderScene(v) {
   scene.update(v, { jump, speed: live ? 1 : replaySpeed, sandboxes: extras.sandboxes });
   sceneJump = false;
   scene.setSelected(selectedId);
+  scene.setFiles(extras.files ? extras.files.current : {});
   const where = { desk: "at the desk", meeting: "in the meeting", break: "in the break room", gone: "left" };
   const rows = Object.values(v.agents).map((a) => {
     const p = scene.places[a.id];
@@ -1580,15 +1724,16 @@ function reopenReview() {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["runs", "connect", "library", "metrics", "settings", "team", "activity", "tasks", "meeting", "org", "memos", "trace", "sandbox", "repo", "verdict"];
+const TABS = ["runs", "connect", "library", "metrics", "settings", "team", "activity", "files", "tasks", "meeting", "org", "memos", "trace", "sandbox", "repo", "verdict"];
 const COMPANY_TABS = ["runs", "connect", "library", "metrics", "settings"]; // work with or without a project open
 const TAB_LOADERS = {
   runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics(),
   settings: () => renderSettings(), trace: () => loadTrace(),
+  files: () => loadFiles(true),
 };
 const TAB_TITLE = {
   runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", settings: "Settings",
-  team: "Team", activity: "Activity", tasks: "Task board", meeting: "Meeting", org: "Org chart",
+  team: "Team", activity: "Activity", files: "Files", tasks: "Task board", meeting: "Meeting", org: "Org chart",
   memos: "Memos", trace: "Trace", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
@@ -1742,6 +1887,182 @@ function renderRepo(v) {
     <p class="hint">Only builders and fixers write. The CEO merges only after the independent tester passes exactly what is in the pull request. The access token never enters a sandbox, and it is dropped when the run ends or on the kill switch.</p>`;
 }
 
+/** The Files panel: the run's folder (absolute path, open buttons), the files in it (from the
+ *  server, refreshed as the team changes them) and who created, edited or deleted what. */
+const filesUi = { data: null, plan: null, diff: null, loadedAt: "", loading: false, error: "" };
+
+/** Changes when any folder event arrives (a commit, a delete to decide, an apply). */
+function filesKey() {
+  const f = extras.files;
+  if (!f) return "0";
+  return `${f.log.length}|${(f.waiting || []).length}|${f.applied ? f.applied.sha : ""}|${f.handedBack ? f.handedBack.sha : ""}`;
+}
+
+async function loadFiles(force = false) {
+  if (!route.runId || filesUi.loading) return;
+  const n = filesKey();
+  if (!force && n === filesUi.loadedAt) return;
+  filesUi.loading = true;
+  try {
+    filesUi.data = await api.runFiles(route.runId);
+    filesUi.runId = route.runId;
+    const d = filesUi.data;
+    // What an apply would change: dry runs and existing folders (their branch).
+    filesUi.plan = d && (d.dry_run || d.mode === "existing") ? await api.planned(route.runId) : null;
+    filesUi.error = "";
+  } catch (err) {
+    filesUi.error = errorText(err);
+  }
+  filesUi.loadedAt = n; // also after an error: retry on the next change, not on every render
+  filesUi.loading = false;
+  if (openTab === "files") renderFiles(view(snap));
+}
+
+function renderFiles(v) {
+  const el = $("panel-files");
+  if (openTab !== "files" || !v) return;
+  const f = extras.files;
+  if (f && filesKey() !== filesUi.loadedAt) loadFiles();
+  const d = filesUi.data;
+  const by = (row) => (row.by && row.by !== "system" ? nameOf(v, row.by) : row.who || "System");
+  const mode = d ? d.mode : "";
+  const modeChip = { new: "new folder on your PC", existing: "copy of your folder", default: "AI Corp's own folder" }[mode] || "";
+  const back = (f && f.handedBack) || (d && d.handed_back ? { branch: d.branch, sha: d.handed_back } : null);
+  const dry = !!(d && d.dry_run);
+  const chips = d ? [
+    dry ? `<span class="chip chip-line" title="Nothing is written to your folder until you apply">dry run</span>` : "",
+    d.delete_policy === "approval" ? `<span class="chip chip-line" title="The team asks before it deletes a file">deletes: ask first</span>` : "",
+  ].join("") : "";
+  const head = d ? `
+    <div class="rp-head"><strong>${dry && mode === "new" ? "Staging folder" : "Project folder"}</strong>${modeChip ? `<span class="chip chip-line">${esc(modeChip)}</span>` : ""}${chips}</div>
+    <p class="fl-root" title="Everything the team writes is inside this folder">${esc(d.root)}</p>
+    ${mode === "existing" ? `<p class="hint">Your folder: <span class="fl-path">${esc(d.source)}</span>. The team's work comes back there as the branch <strong>${esc(d.branch)}</strong>${back ? ` (last handed back at ${esc(short(back.sha))})` : dry ? " when you apply it" : " when the run ends"}. Your files and current branch are never touched.</p>` : ""}
+    ${dry && mode === "new" ? `<p class="hint">Dry run: the team works here first. <strong>Apply</strong> writes the work into <span class="fl-path">${esc(d.target)}</span>${d.applied ? ` (last applied at ${esc(short(d.applied))})` : " (nothing written there yet)"}.</p>` : ""}
+    <div class="fl-actions">
+      <button class="pxbtn small" type="button" data-fl="files">Open folder</button>
+      <button class="pxbtn small" type="button" data-fl="vscode">Open in VS Code</button>
+      ${dry && mode === "new" && d.applied ? `<button class="pxbtn small" type="button" data-fl="target">Open applied folder</button>` : ""}
+      ${mode === "existing" && !dry ? `<button class="pxbtn small" type="button" data-fl="handback">Hand back now</button>` : ""}
+      <button class="pxbtn small" type="button" data-fl="copy">Copy path</button>
+    </div>` : `<p class="empty">${filesUi.error ? esc(filesUi.error) : "Loading the folder…"}</p>`;
+  const waiting = d && Array.isArray(d.pending_deletes) ? d.pending_deletes : [];
+  const deletes = waiting.length ? `<div class="fl-wait" role="region" aria-label="Deletes waiting for you">
+      <h3>Deletes waiting for you (${waiting.length})</h3>
+      <p class="hint">The team wanted to delete these. They are still in the folder until you approve.</p>
+      <ul class="fl-log">${waiting.map((w) => `<li><span class="fl-path">${esc(w.path)}</span>
+        <span class="fl-btns"><span class="hint">${esc(w.by || "System")}</span>
+        <button class="pxbtn small" type="button" data-del="approve" data-path="${esc(w.path)}">Delete</button>
+        <button class="pxbtn small" type="button" data-del="keep" data-path="${esc(w.path)}">Keep</button></span></li>`).join("")}</ul>
+      ${waiting.length > 1 ? `<div class="fl-actions"><button class="pxbtn small" type="button" data-del="approve">Delete all</button><button class="pxbtn small" type="button" data-del="keep">Keep all</button></div>` : ""}
+    </div>` : "";
+  const plan = filesUi.plan;
+  const applyLabel = mode === "existing" ? "Apply to my repo (make the branch)" : "Apply to my folder";
+  const planned = plan && plan.applies ? `<h3>${dry ? "Planned changes" : "Not handed back yet"} (${plan.total})</h3>
+      ${plan.total ? `<ul class="fl-log">${plan.changes.map((c) => `<li>
+        <span><span class="fl-act" data-act="${esc(c.action)}">${esc(c.action)}</span> <button class="linkish fl-path" type="button" data-diff="${esc(c.path)}">${esc(c.path)}</button></span></li>`).join("")}</ul>
+        ${plan.total > plan.changes.length ? `<p class="hint">Only the first ${plan.changes.length} are listed.</p>` : ""}
+        ${filesUi.diff ? `<div class="fl-diff"><div class="rp-head"><strong class="fl-path">${esc(filesUi.diff.path)}</strong><button class="pxbtn small" type="button" data-fl="closediff">Close</button></div><pre>${diffHtml(filesUi.diff.text)}</pre></div>` : ""}
+        ${dry ? `<div class="fl-actions"><button class="pxbtn primary small" type="button" data-fl="apply">${applyLabel}</button></div>` : ""}`
+      : `<p class="empty">${dry ? "Nothing to apply: your folder is up to date." : "Everything is handed back."}</p>`}` : "";
+  const files = d && Array.isArray(d.files) ? d.files : [];
+  const tree = files.length ? `<ul class="fl-tree">${files.map((x) => `<li data-hidden="${x.hidden ? "true" : "false"}"${x.hidden ? ' title="Kept out of the team\'s context and never committed"' : ""}>
+      <span class="fl-path">${esc(x.path)}</span><span class="hint">${esc(sizeText(x.size))}</span></li>`).join("")}</ul>
+      ${d.truncated ? `<p class="hint">Only the first ${files.length} files are listed.</p>` : ""}
+      ${d.skipped && d.skipped.length ? `<p class="hint">Not listed: ${esc(d.skipped.slice(0, 6).join(", "))}${d.skipped.length > 6 ? "…" : ""}</p>` : ""}`
+    : `<p class="empty">No files yet.</p>`;
+  const log = f && f.log.length ? `<ul class="fl-log">${[...f.log].reverse().slice(0, 60).map((r) => `<li>
+      <span><span class="fl-act" data-act="${esc(r.action)}">${esc(r.action)}</span> <span class="fl-path">${esc(r.path)}</span></span>
+      <span class="hint">${esc(by(r))}${r.ts ? ` · ${esc(ago(r.ts))}` : ""}</span></li>`).join("")}</ul>` : `<p class="empty">Nothing changed yet.</p>`;
+  el.innerHTML = `${head}${deletes}${planned}<h3>Changes</h3>${log}<h3>Files (${files.length})</h3>${tree}`;
+  el.querySelectorAll("[data-fl]").forEach((b) => b.addEventListener("click", () => fileAction(b)));
+  el.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteAction(b)));
+  el.querySelectorAll("[data-diff]").forEach((b) => b.addEventListener("click", () => showDiff(b.dataset.diff)));
+}
+
+/** A unified diff, escaped, with added and removed lines marked for colour. */
+function diffHtml(text) {
+  return String(text || "(no text changes)").split("\n").map((line) => {
+    const kind = line.startsWith("+") && !line.startsWith("+++") ? "add"
+      : line.startsWith("-") && !line.startsWith("---") ? "del" : line.startsWith("@@") ? "hunk" : "";
+    return kind ? `<span data-diff-line="${kind}">${esc(line)}</span>` : esc(line);
+  }).join("\n");
+}
+
+async function showDiff(path) {
+  if (!route.runId || !path) return;
+  try {
+    const res = await api.fileDiff(route.runId, path);
+    filesUi.diff = { path, text: res.diff };
+  } catch (err) {
+    toast(errorText(err), "error");
+  }
+  if (openTab === "files") renderFiles(view(snap));
+}
+
+async function deleteAction(btn) {
+  if (!route.runId) return;
+  const approve = btn.dataset.del === "approve";
+  const paths = btn.dataset.path ? [btn.dataset.path] : null;
+  btn.disabled = true;
+  try {
+    const res = await api.decideDeletes(route.runId, paths, approve);
+    const what = res.paths.length === 1 ? res.paths[0] : `${res.paths.length} files`;
+    toast(approve ? `Deleted ${what}.` : `Kept ${what}.`);
+  } catch (err) {
+    toast(errorText(err), "error");
+  }
+  await loadFiles(true);
+  renderRail(view(snap));
+}
+
+function sizeText(n) {
+  const b = Number(n) || 0;
+  return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
+}
+
+async function fileAction(btn) {
+  const what = btn.dataset.fl;
+  const d = filesUi.data;
+  if (!d || !route.runId) return;
+  if (what === "copy") {
+    try {
+      await navigator.clipboard.writeText(d.root);
+      toast("Folder path copied.");
+    } catch {
+      toast("Copy the path from the box above.", "error");
+    }
+    return;
+  }
+  if (what === "closediff") {
+    filesUi.diff = null;
+    renderFiles(view(snap));
+    return;
+  }
+  btn.disabled = true;
+  try {
+    if (what === "apply") {
+      const res = await api.applyWork(route.runId);
+      toast(res.skipped ? `Nothing applied: ${res.skipped}.` : res.unchanged ? "Already up to date."
+        : res.branch ? `Handed back as branch ${res.branch}.` : `Applied ${res.total} change${res.total === 1 ? "" : "s"} to ${res.target}.`);
+      filesUi.diff = null;
+      loadFiles(true);
+    } else if (what === "target") {
+      const res = await api.openFolder(route.runId, "files", true);
+      toast(`Opened in ${res.opened}.`);
+    } else if (what === "handback") {
+      const res = await api.handBack(route.runId);
+      toast(res.skipped ? `Nothing handed back: ${res.skipped}.` : res.unchanged ? `Branch ${res.branch} is already up to date.` : `Handed back as branch ${res.branch}.`);
+      loadFiles(true);
+    } else {
+      const res = await api.openFolder(route.runId, what);
+      toast(`Opened in ${res.opened}.`);
+    }
+  } catch (err) {
+    toast(errorText(err), "error");
+  }
+  btn.disabled = false;
+}
+
 /** A tiny envelope flies from the sender's desk to the receiver's desk for each new memo
  *  (live runs only; nothing when motion is reduced). Purely cosmetic: the state is the log. */
 let memosSeen = null;
@@ -1805,6 +2126,11 @@ function renderRail(v) {
     const k = kanban(v);
     badge("tasks", k.doing.length + k.review.length ? String(k.doing.length + k.review.length) : "");
   }
+  // The Files panel's last load is fresher once a run has ended (its stream stops), else the stream.
+  const panelDeletes = filesUi.data && filesUi.runId === route.runId ? filesUi.data.pending_deletes : null;
+  const waitingDeletes = Array.isArray(panelDeletes) ? panelDeletes.length
+    : extras.files && Array.isArray(extras.files.waiting) ? extras.files.waiting.length : 0;
+  badge("files", waitingDeletes ? String(waitingDeletes) : "", "attention"); // deletes waiting for the owner
   const sbs = Object.values(extras.sandbox || {});
   const repo = extras.repo;
   const hasSandbox = sbs.length > 0;

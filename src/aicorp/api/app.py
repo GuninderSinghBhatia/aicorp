@@ -200,6 +200,7 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     app.state.store = store
     app.state.settings = settings
     app.state.fake = fake
+    app.state.bind_host = bind_host
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -249,6 +250,18 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
             account.require_runnable(settings, fake=fake, bind_host=bind_host)
         except credentials.CredentialError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=409)  # type: ignore[return-value]
+        if req.folder is not None:  # refuse a bad folder now, before a run exists
+            from aicorp.workspace.local import FolderError, check_choice
+
+            try:
+                check = check_choice(req.folder, goal=req.goal, aicorp_home=settings.home)
+            except FolderError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=400)  # type: ignore[return-value]
+            if (check.get("needs_init") or check.get("empty_repo")) and not req.folder.init_git:
+                return JSONResponse(  # type: ignore[return-value]
+                    {"detail": f"{check['source']} is not a git repo yet: confirm that AI Corp "
+                               "may run `git init` there and commit a snapshot"},
+                    status_code=400)
         return ActionAccepted(run_id=ctl.start(req), action="start")
 
     @app.get("/api/runs/{run_id}", response_model=RunSummary)
@@ -432,6 +445,9 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     from aicorp.api import account as account_api
 
     app.include_router(account_api.router)  # Claude account: connect, test, models
+    from aicorp.api import folders as folders_api
+
+    app.include_router(folders_api.router)  # where projects work on the owner's PC
     # Static UI last, so it never shadows an /api route.
     if UI_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")

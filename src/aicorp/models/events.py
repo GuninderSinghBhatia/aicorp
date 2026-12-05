@@ -106,6 +106,13 @@ class EventType(StrEnum):
     SPAN_STARTED = "span.started"  # payload: name, agent_name, role, team, manager_id, ...
     SPAN_ENDED = "span.ended"  # parent_event_id = span id; payload: name, status, duration_ms
 
+    # Local workspace folders (docs/local-workspace.md)
+    WORKSPACE_CHANGED = "workspace.changed"  # payload: sha, changes [{action, path}], total, root, by
+    WORKSPACE_HANDED_BACK = "workspace.handed_back"  # payload: branch, sha, source, base, reason
+    WORKSPACE_DELETE_HELD = "workspace.delete_held"  # payload: paths, total, by (owner asked)
+    WORKSPACE_DELETE_DECIDED = "workspace.delete_decided"  # payload: decision, paths, total, sha
+    WORKSPACE_APPLIED = "workspace.applied"  # payload: target, sha, changes [{action, path}], total
+
 
 class Event(BaseModel):
     """One immutable fact. `seq` is assigned by the store on append (monotonic per DB);

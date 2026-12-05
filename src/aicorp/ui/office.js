@@ -27,6 +27,9 @@ export const EVENT_TYPES = [
   "task.verdict", "task.failed",
 
   "span.started", "span.ended",
+
+  "workspace.changed", "workspace.handed_back",
+  "workspace.delete_held", "workspace.delete_decided", "workspace.applied",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];
