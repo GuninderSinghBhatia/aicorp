@@ -24,6 +24,13 @@ from aicorp.services import Services
 _log = logging.getLogger(__name__)
 
 
+def _claude_code_builders(settings: Any) -> bool:
+    from aicorp import claude_plan
+
+    return (getattr(settings, "builder_engine", "classic") == "claude_code"
+            and claude_plan.is_plan_model(settings.model_for_role("builder")))
+
+
 class RunReport(BaseModel):
     run_id: str
     goal: str
@@ -66,6 +73,10 @@ class Company:
         before planning finishes; None = a fresh ULID."""
         s = self.services
         cap = s.settings.limits.company_budget_usd if budget_usd is None else budget_usd
+        if budget_usd is None and _claude_code_builders(s.settings):
+            # A Claude Code build reads far more context than a chat turn; plan usage is
+            # not billed per token, so the cap is only a runaway guard here.
+            cap = max(cap, float(s.settings.claude_code_min_company_budget_usd))
         fields: dict[str, Any] = {"goal": goal, "template": template, "company_budget_usd": cap}
         if run_id is not None:
             fields["id"] = run_id

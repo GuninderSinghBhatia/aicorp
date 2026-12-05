@@ -146,7 +146,7 @@ def maybe_payroll_report(services: "Services", run_id: str, superstep: int, *,
     numbers = payroll_numbers(services, run_id)
     text = ""
     try:
-        resp = governed_call(services, hr, _report_messages(hr, numbers), [])
+        resp = governed_call(services, hr, _report_messages(hr, numbers), [], kind="hr_report")
         content = resp.message.content
         text = content_text(content).strip()
     except (Halted, TurnAborted) as exc:

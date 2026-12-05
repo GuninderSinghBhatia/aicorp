@@ -493,7 +493,8 @@ def select_template(services: Any, goal: str, run_id: str | None = None) -> tupl
         )),
     ]
     try:
-        resp = governed_call(services, side, messages, [choose_template_tool_schema(names)])
+        resp = governed_call(services, side, messages, [choose_template_tool_schema(names)],
+                             kind="ceo_plan")
     except (Halted, TurnAborted):
         raise
     except Exception as exc:  # noqa: BLE001 - a selection failure is not a run failure

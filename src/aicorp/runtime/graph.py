@@ -22,7 +22,7 @@ from langgraph.types import Command, interrupt
 from aicorp.errors import Halted, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
-from aicorp.models.org import OWNER, SYSTEM, OrgProposal
+from aicorp.models.org import OWNER, SYSTEM, OrgProposal, RoleProposal
 from aicorp.governance import policies
 from aicorp.meetings import meeting as meetings
 from aicorp.roles import ceo as ceo_role
@@ -30,7 +30,9 @@ from aicorp.roles import hr as hr_role
 from aicorp.roles import templates_store
 from aicorp.roles import tester as tester_role
 from aicorp.runtime.agent_turn import run_agent_turn
+from aicorp.runtime import llm_router
 from aicorp.runtime.dispatcher import dispatch
+from aicorp.runtime.router import ladder_of
 from aicorp.runtime.llm import governed_call
 from aicorp.runtime.run_ops import (
     TERMINAL,
@@ -45,6 +47,13 @@ from aicorp.runtime.state import AgentTurnInput, CompanyState
 from aicorp.services import Services
 
 _log = logging.getLogger(__name__)
+
+SMALL_BUILDER_PROMPT = (
+    "You are the builder and you own this project end to end. Read the product brief and "
+    "the acceptance criteria in your task memo, decide the layout yourself, build it, run "
+    "it, test it, and write a README with install, run and test steps. Do the whole job "
+    "this turn; nobody else will add to it."
+)
 
 
 def build_graph(services: Services, checkpointer: Any) -> Any:
@@ -82,11 +91,22 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 run = store.set_run_template(run_id, name, actor_id=ceo.id, reason=why)
             template = templates_store.resolve_template(services, run.template)
             template = {**template, "handbook_lessons": _lessons(run)}  # V6 S3 hook
-            base: list[BaseMessage] = list(ceo_role.build_plan_messages(run.goal, template))
+            # LLM router: size the job and write the product brief (runtime/llm_router.py).
+            triaged = _triage(run_id, run.goal, ceo, template)
+            if triaged is not None and triaged.size == "small":
+                small = _small_proposal(run_id, ceo, template, triaged)
+                if small is not None:
+                    return _propose(run, ceo, small, auto=settings.auto_approve_small)
+            goal = run.goal
+            if triaged is not None:
+                goal = (f"{run.goal}\n\nProduct brief from the intake desk (job size: "
+                        f"{triaged.size}). Build to this bar:\n"
+                        f"{llm_router.brief_text(triaged.brief)}")
+            base: list[BaseMessage] = list(ceo_role.build_plan_messages(goal, template))
             tools = [ceo_role.propose_org_tool_schema()]
             messages = base
             for _attempt in range(2):  # one retry on an invalid proposal
-                resp = governed_call(services, ceo, messages, tools)
+                resp = governed_call(services, ceo, messages, tools, kind="ceo_plan")
                 try:
                     proposal = ceo_role.parse_proposal(resp.message, template)
                     break
@@ -107,11 +127,53 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             return _fail(run_id, _runtime_error(exc))
         if proposal is None:
             return _fail(run_id, "invalid_proposal")
+        return _propose(run, ceo, proposal)
+
+    def _propose(run: Any, ceo: Any, proposal: OrgProposal, *, auto: bool = False) -> Command:
+        run_id = run.id
         store.events.emit(run_id, EventType.ORG_PROPOSED, ceo.id, payload=proposal.model_dump())
         _emit_forecast(run, proposal)  # V6 S2 hook: org.forecast, shown at approval
         # No event of its own: org.proposed covers this transition (store contract).
         store.set_run_status(run_id, "awaiting_approval", actor_id=ceo.id)
+        if auto:  # a small run starts at once (settings.auto_approve_small)
+            return Command(goto="apply_org", update={"phase": "planning"})
         return Command(goto="human_gate", update={"phase": "planning"})
+
+    def _triage(run_id: str, goal: str, ceo: Any, template: dict[str, Any]) -> Any:
+        """None when triage is off or the CEO's model is on no routing ladder (the fake
+        model): the run then gets the full company, as before triage existed."""
+        if not settings.triage_enabled or ladder_of(settings, ceo.model) is None:
+            return None
+        if ceo_role.template_domain(template) != ceo_role.CODE_DOMAIN:
+            return None
+        return llm_router.triage(services, run_id, goal, ceo)
+
+    def _small_proposal(run_id: str, ceo: Any, template: dict[str, Any],
+                        triaged: Any) -> OrgProposal | None:
+        """One builder seat, the brief as the spec: no CEO planning call."""
+        seat = next((r for r in ceo_role._template_seats(template)
+                     if str(r.get("role")) == "builder"), None)
+        if seat is None:
+            return None
+        run = store.get_run(run_id)
+        rs = run_settings(settings, run)
+        tester_budget = ceo_role.tester_agent_spec(run_id, rs, template).budget_usd
+        usable = run.company_budget_usd * (1 - settings.budget_reserve_fraction)
+        budget = max(round(usable - ceo.budget_usd - tester_budget, 2), 0.01)
+        brief = triaged.brief
+        criteria = list(brief.acceptance_criteria) or [
+            "It installs and runs by following the README steps.",
+            "Its tests pass and cover the main features.",
+        ]
+        tools = [t for t in seat.get("tools", []) if t not in ("hire", "request_retire")]
+        return OrgProposal(
+            roles=[RoleProposal(
+                name=str(seat.get("name") or "builder"), role="builder",
+                team=str(seat.get("team") or "engineering"),
+                system_prompt=SMALL_BUILDER_PROMPT, tools=tools, budget_usd=budget)],
+            spec=llm_router.brief_text(brief), acceptance_criteria=criteria,
+            test_command=str(template.get("default_test_command")
+                             or OrgProposal.model_fields["test_command"].default))
 
     def _lessons(run: Any) -> list[str]:
         try:
@@ -193,7 +255,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                          extra={"run_id": run_id})
             return Command(goto=END)
         proposal = OrgProposal.model_validate(proposed.payload)
-        run = store.approve_org(run_id, proposal, actor_id=OWNER)
+        size = llm_router.run_size(services, run_id)
+        asked = store.events.query(run_id, types=[EventType.HUMAN_REPLY])
+        run = store.approve_org(run_id, proposal, actor_id=OWNER if asked else SYSTEM)
         rs = run_settings(settings, run)
         for spec in ceo_role.team_agent_specs(run_id, proposal, ceo, rs):
             store.add_agent(spec, actor_id=ceo.id)
@@ -206,6 +270,27 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         # V2: one HR agent per company, protected and outside the CEO subtree.
         # The CEO cannot name a seat "hr" (reserved), but if the name is taken anyway the run
         # goes on without an HR agent rather than crashing on the duplicate.
+        # LLM router: small and medium runs have no HR seat.
+        if size == "large":
+            _add_hr(run_id, rs)
+        criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
+        lead = ceo
+        if size == "small":  # one builder: the task goes straight to it
+            lead = next((a for a in store.list_agents(run_id) if a.role == "builder"), ceo)
+        store.send_memo(
+            Memo(
+                run_id=run_id, kind="task", from_id=OWNER, to_id=lead.id,
+                subject=f"Deliver: {run.goal[:80]}",
+                body=f"Goal: {run.goal}\n\nApproved spec:\n{proposal.spec}\n\n"
+                f"Acceptance criteria:\n{criteria}\n\nTest command: {proposal.test_command}",
+            )
+        )
+        if size == "small":  # no separate acceptance suite: team tests + review
+            tester_role.record_prepare_failure(services, run_id, "skipped: small run")
+            return Command(goto="dispatcher", update={"phase": "building"})
+        return Command(goto="tester_prepare", update={"phase": "building"})
+
+    def _add_hr(run_id: str, rs: Any) -> None:
         try:
             hr = hr_role.hr_agent_spec(run_id, rs).model_copy(
                 update={"protected": True, "parent_id": None, "reports_to": OWNER, "depth": 0}
@@ -220,16 +305,6 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         except ValueError:  # duplicate name raced in: same outcome as above
             _log.warning("HR agent not added for run %s: duplicate name", run_id,
                          extra={"run_id": run_id})
-        criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
-        store.send_memo(
-            Memo(
-                run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
-                subject=f"Deliver: {run.goal[:80]}",
-                body=f"Goal: {run.goal}\n\nApproved spec:\n{proposal.spec}\n\n"
-                f"Acceptance criteria:\n{criteria}\n\nTest command: {proposal.test_command}",
-            )
-        )
-        return Command(goto="tester_prepare", update={"phase": "building"})
 
     # ---- tester_prepare (V3) ------------------------------------------------------
     def tester_prepare(state: CompanyState) -> Command:
@@ -255,7 +330,8 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     def dispatcher(state: CompanyState) -> Command:
         run_id = state["run_id"]
         # V3: a milestone meeting comes before more work (or before the tester).
-        if stop_reason(services, run_id) is None and services.settings.meeting_triggers:
+        if (stop_reason(services, run_id) is None and services.settings.meeting_triggers
+                and llm_router.run_size(services, run_id) == "large"):
             trigger: str | None = None
             try:
                 trigger = meetings.due_trigger(services, run_id)

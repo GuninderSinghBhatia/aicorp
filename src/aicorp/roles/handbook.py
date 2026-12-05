@@ -181,7 +181,8 @@ def _write_lessons(services: Services, run_id: str) -> list[Lesson]:
     if hr is None or _already_written(services, run_id):
         return []
     side = hr.model_copy(update={"name": HANDBOOK_IDENTITY, "role": HANDBOOK_IDENTITY})
-    resp = governed_call(services, side, _messages(hr.system_prompt, _facts(services, run)), [])
+    resp = governed_call(services, side, _messages(hr.system_prompt, _facts(services, run)), [],
+                         kind="handbook")
     lessons = parse_lessons(resp.message.content)
     goal = _clean(run.goal, _GOAL_CHARS)
     tags = keywords(run.goal, 8)

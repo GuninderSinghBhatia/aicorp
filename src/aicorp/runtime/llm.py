@@ -55,20 +55,30 @@ def governed_call(
     agent: AgentSpec,
     messages: Sequence[BaseMessage],
     tools: Sequence[dict[str, Any]],
+    *,
+    kind: str = "agent_turn",
+    decision: Any = None,
 ) -> LLMResponse:
     """The ONLY way runtime and roles code may call an LLM. The budget is a hard cap:
 
-    gate.check -> reserve the worst case (estimated input tokens + settings.max_tokens_per_call
-    output tokens) -> llm.call -> emit llm.call event -> ledger.settle (charges the actual
-    usage, or the reserved worst case when the provider reported none; emits budget.charged)
-    and releases the reservation. A failed call releases the reservation, charges nothing
-    and emits an llm.call event with payload error=<exception type name>.
-    Raises Halted / TurnAborted from the gate or the reservation.
+    route (runtime/router.py: the model for this call, at most one rung from agent.model)
+    -> gate.check -> reserve the worst case at the routed model (estimated input tokens +
+    settings.max_tokens_per_call output tokens) -> llm.call -> emit llm.call event ->
+    ledger.settle (charges the actual usage, or the reserved worst case when the provider
+    reported none; emits budget.charged) and releases the reservation. A failed call
+    releases the reservation, charges nothing and emits an llm.call event with payload
+    error=<exception type name>. Raises Halted / TurnAborted from the gate or the reservation.
+
+    `kind` names the call site for the router ("ceo_plan", "tester_review", ...). An agent
+    turn passes the `decision` it made once for the whole turn instead.
     """
     from aicorp.observability import tracing
+    from aicorp.runtime import router
 
+    if decision is None:
+        decision = router.route_call(services, agent, messages, tools, kind=kind)
     with tracing.span("llm.call", run_id=agent.run_id, agent_id=agent.id, model=agent.model):
-        return _governed_call(services, agent, messages, tools, tracing)
+        return _governed_call(services, agent, messages, tools, tracing, decision)
 
 
 def _governed_call(
@@ -77,18 +87,32 @@ def _governed_call(
     messages: Sequence[BaseMessage],
     tools: Sequence[dict[str, Any]],
     tracing: Any,
+    decision: Any = None,
 ) -> LLMResponse:
     services.gate.check(agent)
     estimate = estimate_usage(messages, tools, services.settings.max_tokens_per_call)
+    route_fields: dict[str, Any] = {}
+    if decision is not None and decision.routed:
+        target, reason = decision.model, decision.reason
+        if target != agent.model:
+            routed = agent.model_copy(update={"model": target})
+            # A step up must fit: if the routed model's worst case cannot be reserved,
+            # stay on the agent's own model rather than abort the turn.
+            if (services.ledger.cost_of(target, estimate)
+                    > services.ledger.cost_of(agent.model, estimate)
+                    and not _routable(services, routed, estimate)):
+                reason += "; step up does not fit the budget"
+            else:
+                route_fields["routed_from"] = agent.model
+                agent = routed
+        route_fields["difficulty"] = decision.difficulty
+        route_fields["route_reason"] = reason
+        if decision.learned_score is not None:
+            route_fields["learned_score"] = round(decision.learned_score, 2)
     # Reserve for the dearest model this call may be answered by: a fallback model
     # (settings.fallback_model) is priced in too, so a pricier fallback cannot overshoot
     # the agent budget or the company cap.
-    models = [agent.model]
-    fallback = getattr(services.settings, "fallback_model", None)
-    if fallback and fallback != agent.model:
-        models.append(fallback)
-    # Anthropic's server-side fallback may answer with another model (billed at its rate).
-    models += server_fallback_models(services.settings, agent.model)
+    models = _answering_models(services, agent)
     worst = max(services.ledger.cost_of(m, estimate) for m in models)
     reservation = _reserve(services, agent, worst)
     try:
@@ -104,6 +128,7 @@ def _governed_call(
                     "agent_name": agent.name,
                     "error": type(exc).__name__,  # never the message: it can echo the request
                     "reserved_usd": reservation.usd,
+                    **route_fields,
                 },
             )
             tracing.after_llm_call(services, agent, model=agent.model, tokens_in=0,
@@ -117,6 +142,7 @@ def _governed_call(
             "tool_calls": [tc["name"] for tc in resp.message.tool_calls],
             "text": _preview(resp.message.content),
             "reserved_usd": reservation.usd,
+            **route_fields,
         }
         if estimated:
             payload["estimated"] = True
@@ -147,6 +173,23 @@ def _governed_call(
         return resp
     finally:
         services.ledger.release(reservation)  # no-op once settled
+
+
+def _answering_models(services: "Services", agent: AgentSpec) -> list[str]:
+    models = [agent.model]
+    fallback = getattr(services.settings, "fallback_model", None)
+    if fallback and fallback != agent.model:
+        models.append(fallback)
+    # Anthropic's server-side fallback may answer with another model (billed at its rate).
+    models += server_fallback_models(services.settings, agent.model)
+    return models
+
+
+def _routable(services: "Services", agent: AgentSpec, estimate: Usage) -> bool:
+    from aicorp.runtime.router import affordable
+
+    worst = max(services.ledger.cost_of(m, estimate) for m in _answering_models(services, agent))
+    return affordable(services, agent, worst)
 
 
 def _reserve(services: "Services", agent: AgentSpec, usd: float) -> Reservation:

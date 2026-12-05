@@ -94,7 +94,7 @@ def run_round(services: Services, run_id: str, meeting_id: str, round_no: int) -
             )),
         ]
         try:
-            resp = governed_call(services, side, messages, [])
+            resp = governed_call(services, side, messages, [], kind="meeting")
             said = _clean(resp.message.content) or "(nothing to add)"
         except TurnAborted as exc:  # only this speaker is out; Halted propagates
             said = ("(no budget to speak)" if exc.reason == "agent_budget_exceeded"
@@ -282,7 +282,7 @@ def _decide(services: Services, run_id: str, info: MeetingInfo,
         HumanMessage(content="Transcript:\n" + _transcript_text(services, run_id, info.id)),
     ]
     try:
-        resp = governed_call(services, side, messages, [])
+        resp = governed_call(services, side, messages, [], kind="meeting")
     except TurnAborted:
         return NO_DECISION
     return _clean(resp.message.content, limit=_DECISION_LIMIT) or NO_DECISION

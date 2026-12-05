@@ -86,6 +86,9 @@ class EventType(StrEnum):
     # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
     BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
     BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
+    # LLM router (2026-12-05)
+    RUN_TRIAGED = "run.triaged"  # payload: size, reason, source (llm|rules), brief{...}
+    BUILDER_SESSION = "builder.session"  # a Claude Code builder turn: model, status, result
 
 
 class Event(BaseModel):

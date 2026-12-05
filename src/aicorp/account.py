@@ -165,6 +165,8 @@ def describe(settings: Settings, *, fake: bool = False) -> dict[str, Any]:
         "models": models,
         "effort_levels": list(EFFORT_LEVELS),
         "server_fallback": settings.anthropic_server_fallback,
+        "routing_enabled": settings.routing_enabled,
+        "locked_roles": [r for r in PANEL_ROLES if r in settings.routing_locked_roles],
     }
 
 
@@ -202,9 +204,20 @@ def require_runnable(settings: Settings, *, fake: bool, bind_host: str) -> None:
 
 
 def set_models(settings: Settings, role_models: dict[str, str] | None,
-               role_effort: dict[str, str] | None) -> dict[str, dict[str, str]]:
-    """Validate, save to <home>/models.json and apply to the live settings."""
+               role_effort: dict[str, str] | None, *,
+               locked_roles: list[str] | None = None,
+               routing_enabled: bool | None = None) -> dict[str, Any]:
+    """Validate, save to <home>/models.json and apply to the live settings.
+    `locked_roles` (replaces the list): roles that always use their chosen model;
+    `routing_enabled`: the "Smart routing" switch (runtime/router.py)."""
     choices = load_model_choices(settings.home)
+    if locked_roles is not None:
+        bad_roles = sorted(set(locked_roles) - set(PANEL_ROLES))
+        if bad_roles:
+            raise ValueError(f"unknown role: {bad_roles}")
+        choices["locked_roles"] = sorted(set(locked_roles))
+    if routing_enabled is not None:
+        choices["routing_enabled"] = bool(routing_enabled)
     if role_models:
         bad = {r: m for r, m in role_models.items()
                if r not in PANEL_ROLES or (m not in CLAUDE_MODELS

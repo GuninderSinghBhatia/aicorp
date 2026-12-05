@@ -4,7 +4,8 @@ GET    /api/account            status (masked key hint only), models and effort 
 POST   /api/account/key        {"key": "sk-ant-api..."} -> stored in the OS keyring
 DELETE /api/account/key        forget the stored key
 POST   /api/account/test       one tiny Claude Haiku 5.5 call: latency and cost
-PUT    /api/account/models     {"role_models": {...}, "role_effort": {...}}
+PUT    /api/account/models     {"role_models": {...}, "role_effort": {...},
+                                "locked_roles": [...], "routing_enabled": bool}
 POST   /api/account/chatgpt/start     -> {"url": OpenAI's sign-in page for the owner's browser}
 GET    /auth/callback                 OpenAI's loopback redirect: finishes the sign-in (page)
 POST   /api/account/chatgpt/sign-out  revoke and forget the ChatGPT tokens
@@ -38,6 +39,8 @@ class KeyRequest(BaseModel):
 class ModelsRequest(BaseModel):
     role_models: dict[str, str] | None = None
     role_effort: dict[str, str] | None = None
+    locked_roles: list[str] | None = None  # dynamic routing: roles kept on their model
+    routing_enabled: bool | None = None  # dynamic routing on/off ("Smart routing")
 
 
 def _settings(request: Request) -> Any:
@@ -81,8 +84,9 @@ async def test(request: Request) -> dict[str, Any]:
 async def put_models(req: ModelsRequest, request: Request) -> dict[str, Any]:
     settings = _settings(request)
     try:
-        await run_in_threadpool(account.set_models, settings, req.role_models,
-                                req.role_effort)
+        await run_in_threadpool(lambda: account.set_models(
+            settings, req.role_models, req.role_effort, locked_roles=req.locked_roles,
+            routing_enabled=req.routing_enabled))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return await run_in_threadpool(account.describe, settings, fake=_fake(request))
