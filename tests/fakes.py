@@ -38,7 +38,9 @@ class InMemoryEventLog:
 
     def append(self, event: Event) -> Event:
         from aicorp.bus.hashchain import GENESIS, chain_hash
+        from aicorp.observability.spans import stamp_span
 
+        event = stamp_span(event)
         with self._lock:
             e = event.model_copy(update={"seq": len(self._events) + 1})
             prev = next((h for (seq, _, h), ev in zip(reversed(self._hashes),

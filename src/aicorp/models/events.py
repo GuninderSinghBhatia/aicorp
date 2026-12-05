@@ -100,6 +100,12 @@ class EventType(StrEnum):
     PERSONA_UPDATED = "persona.updated"  # payload: name, persona, reason (HR or the owner)
     AGENT_SAID = "agent.said"  # a memo's short human-voice line: room, speaker, text, memo_ids
 
+    # Observability traces (2026-12-04, docs/observability.md): one unit of work by one
+    # agent. The span id is the span.started event's id; events written inside the span
+    # carry it in parent_event_id, and a nested span.started carries its parent span's id.
+    SPAN_STARTED = "span.started"  # payload: name, agent_name, role, team, manager_id, ...
+    SPAN_ENDED = "span.ended"  # parent_event_id = span id; payload: name, status, duration_ms
+
 
 class Event(BaseModel):
     """One immutable fact. `seq` is assigned by the store on append (monotonic per DB);

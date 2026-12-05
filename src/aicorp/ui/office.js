@@ -25,6 +25,8 @@ export const EVENT_TYPES = [
   "backup.pushed", "backup.failed",
   "run.mode", "stage.started", "stage.passed", "task.added", "task.assigned", "task.done",
   "task.verdict", "task.failed",
+
+  "span.started", "span.ended",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

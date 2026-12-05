@@ -12,7 +12,9 @@ the store.
 
 from __future__ import annotations
 
+import functools
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage
@@ -24,6 +26,7 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, OrgProposal
 from aicorp.governance import policies
+from aicorp.observability import spans
 from aicorp.meetings import meeting as meetings
 from aicorp.roles import ceo as ceo_role
 from aicorp.roles import personas
@@ -539,11 +542,32 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             _log.warning("final payroll report failed for run %s", run_id, exc_info=True)
         return {"phase": phase_for(run.status)}
 
+    # ---- observability: a work span around the nodes that do real work ---------------
+    # (docs/observability.md). agent_turn opens its own span (runtime/agent_turn.py);
+    # dispatcher, human_gate and hr_check are bookkeeping and stay untraced.
+    def _traced(name: str, role: str | None, fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
+        @functools.wraps(fn)
+        def node(state: Any) -> Any:
+            run_id = state["run_id"]
+            agent = None
+            if role is not None:
+                try:
+                    agent = agent_by_role(services, run_id, role)
+                except Exception:  # noqa: BLE001 - the span is optional, the node is not
+                    agent = None
+            with spans.work_span(store.events, run_id, name, agent=agent):
+                return fn(state)
+
+        return node
+
     g = StateGraph(CompanyState)
-    g.add_node("ceo_plan", ceo_plan, destinations=("human_gate", "finish"))
+    g.add_node("ceo_plan", _traced("ceo_plan", "ceo", ceo_plan),
+               destinations=("human_gate", "finish"))
     g.add_node("human_gate", human_gate, destinations=("apply_org", "finish"))
-    g.add_node("apply_org", apply_org, destinations=("tester_prepare", "finish", END))
-    g.add_node("tester_prepare", tester_prepare, destinations=("dispatcher", "finish"))
+    g.add_node("apply_org", _traced("apply_org", "ceo", apply_org),
+               destinations=("tester_prepare", "finish", END))
+    g.add_node("tester_prepare", _traced("tester_prepare", "tester", tester_prepare),
+               destinations=("dispatcher", "finish"))
     g.add_node("dispatcher", dispatcher,
                destinations=("agent_turn", "tester_branch", "meeting_node", "finish",
                              "task_prepare", "task_test", "tasks_review"))
@@ -552,12 +576,13 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
     g.add_node("tasks_review", tasks_review, destinations=("dispatcher", "finish"))
     g.add_edge("task_prepare", "hr_check")
     g.add_edge("task_test", "hr_check")
-    g.add_node("meeting_node", meeting_node, destinations=("meeting_node", "dispatcher", "finish"))
+    g.add_node("meeting_node", _traced("meeting", "ceo", meeting_node),
+               destinations=("meeting_node", "dispatcher", "finish"))
     g.add_node("agent_turn", agent_turn)
-    g.add_node("tester_branch", tester_branch,
+    g.add_node("tester_branch", _traced("tester_run", "tester", tester_branch),
                destinations=("dispatcher", "finish", "version_review"))
     g.add_node("version_review", version_review, destinations=("tester_prepare", "finish"))
-    g.add_node("finish", finish)
+    g.add_node("finish", _traced("finish", None, finish))
     g.add_edge(START, "ceo_plan")
     g.add_node("hr_check", hr_check)
     g.add_edge("agent_turn", "hr_check")

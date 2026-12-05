@@ -89,6 +89,10 @@ export const api = {
   message: (id, text) => call("POST", `${run(id)}/message`, { text }),
   metrics: () => call("GET", "/api/metrics"),
   runMetrics: (id) => call("GET", `${run(id)}/metrics`),
+  // Traces (docs/observability.md): one run = one trace, folded from its event log.
+  trace: (id) => call("GET", `/api/traces/${encodeURIComponent(id)}`),
+  agentActivity: (id, agent) =>
+    call("GET", `/api/traces/${encodeURIComponent(id)}/agents/${encodeURIComponent(agent)}/activity`),
   saveModels: (roleModels, roleEffort) =>
     call("PUT", "/api/account/models", { role_models: roleModels, role_effort: roleEffort }),
 };

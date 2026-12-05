@@ -10,7 +10,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
 
-from aicorp.observability import tracing
+from aicorp.observability import spans, tracing
 from aicorp.security.untrusted import wrap_tool_result
 
 from aicorp.errors import Halted, TurnAborted
@@ -39,20 +39,26 @@ def run_agent_turn(
     # At the START of the turn: the memo rate limit counts memos since last_active_at.
     store.touch_agent(agent_id, superstep)
     steps = 0
-    try:
-        with tracing.span("agent_turn", run_id=run_id, agent_id=agent.id,
-                          agent_name=agent.name, role=agent.role):
-            steps, outcome = _turn_loop(services, run_id, agent)
-    except TurnAborted as exc:
-        outcome = f"aborted ({exc.reason})"
-    except Halted as exc:
-        outcome = f"halted ({exc.reason})"
-    except Exception as exc:  # noqa: BLE001 - one agent's bug must not crash the run
-        _log.exception("agent %s turn failed", agent.name, extra={"run_id": run_id})
-        outcome = f"error ({type(exc).__name__})"
-        _report_failure(services, agent, exc)
-    finally:
-        _commit(services, run_id, agent)
+    with spans.work_span(store.events, run_id, "agent_turn", agent=agent,
+                         superstep=superstep) as span:
+        try:
+            with tracing.span("agent_turn", run_id=run_id, agent_id=agent.id,
+                              agent_name=agent.name, role=agent.role):
+                steps, outcome = _turn_loop(services, run_id, agent)
+        except TurnAborted as exc:
+            outcome = f"aborted ({exc.reason})"
+            span.fail("aborted", outcome=outcome)
+        except Halted as exc:
+            outcome = f"halted ({exc.reason})"
+            span.fail("halted", outcome=outcome)
+        except Exception as exc:  # noqa: BLE001 - one agent's bug must not crash the run
+            _log.exception("agent %s turn failed", agent.name, extra={"run_id": run_id})
+            outcome = f"error ({type(exc).__name__})"
+            span.fail("error", outcome=outcome, exc=exc)
+            _report_failure(services, agent, exc)
+        finally:
+            _commit(services, run_id, agent)
+        span.outcome = span.outcome or f"{outcome} after {steps} step(s)"
     return f"{agent.name}: {outcome} after {steps} step(s)"
 
 

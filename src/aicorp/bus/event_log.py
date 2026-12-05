@@ -11,6 +11,7 @@ from typing import Any
 from aicorp.bus.hashchain import GENESIS, chain_hash
 from aicorp.bus.sqlite_db import SqliteDb, to_iso, to_json
 from aicorp.models.events import Event, EventType
+from aicorp.observability.spans import stamp_span
 
 _COLUMNS = (
     "id, ts, company_id, run_id, type, actor_id, target_id, payload_json, "
@@ -50,6 +51,7 @@ class SqliteEventLog:
         """Persist and return the event with `seq` assigned (any seq passed in is ignored).
         V5: also stores prev_hash / hash, chained per run (bus/hashchain.py), computed in
         the same write transaction."""
+        event = stamp_span(event)  # observability: link to the open span, if any
         with self._db.transaction() as conn:
             row = conn.execute(
                 "SELECT hash FROM events WHERE run_id = ? ORDER BY seq DESC LIMIT 1",

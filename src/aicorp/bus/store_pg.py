@@ -48,6 +48,7 @@ from aicorp.errors import NotFound
 from aicorp.models.budget import LedgerEntry
 from aicorp.models.evals import EvalResult
 from aicorp.models.events import Event, EventType
+from aicorp.observability.spans import stamp_span
 from aicorp.models.memos import Memo
 from aicorp.models.org import AgentSpec, AgentStatus, OrgProposal
 from aicorp.models.persona import Persona
@@ -185,6 +186,7 @@ class PostgresEventLog:
         """Persist and return the event with `seq` assigned (any seq passed in is ignored).
         Stores prev_hash / hash chained per run, computed in the insert transaction while
         holding the run's advisory lock."""
+        event = stamp_span(event)  # observability: link to the open span, if any
         with self._db.transaction() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                          ("aicorp.events:" + event.run_id,))

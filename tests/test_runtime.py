@@ -297,7 +297,10 @@ class Harness:
         self.llm.add(key, *([brain] * n))
 
     def types(self, run_id: str) -> list[EventType]:
-        return [e.type for e in self.store.events.query(run_id)]
+        """Company-state event types in order. Span bookkeeping (span.started / span.ended,
+        docs/observability.md) is left out: a span may close after the run's terminal event."""
+        return [e.type for e in self.store.events.query(run_id)
+                if e.type not in (EventType.SPAN_STARTED, EventType.SPAN_ENDED)]
 
     def events(self, run_id: str, t: EventType) -> list[Any]:
         return self.store.events.query(run_id, types=[t])

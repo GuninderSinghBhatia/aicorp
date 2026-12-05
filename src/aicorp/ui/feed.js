@@ -6,7 +6,7 @@ export const FEED_MAX = 80;
 
 // Events too frequent or too internal for the feed.
 // agent.said is chatter: it reaches the owner only in an open room, never in the feed.
-const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "agent.said", "freeze.off"]);
+const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "agent.said", "freeze.off", "span.started", "span.ended"]);
 
 export function initialExtras() {
   return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "", sandbox: {}, repo: null };
