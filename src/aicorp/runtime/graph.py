@@ -547,7 +547,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             reason = (f"tester_{exc.reason}" if isinstance(exc, TurnAborted)
                       else _runtime_error(exc))
             store.events.emit(run_id, EventType.TASK_FAILED, SYSTEM,
-                              payload={"task_id": task_id, "reason": reason})
+                              payload={"task_id": task_id, "reason": reason, **(
+                                  {"tags": factory.failure_tags(services, run_id, task_id)}
+                                  if factory.is_factory(services, run_id) else {})})
             line = f"tester: {task_id} could not be tested ({reason})"
         return {"turn_log": [line]}
 

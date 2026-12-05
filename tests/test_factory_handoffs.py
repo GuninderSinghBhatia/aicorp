@@ -239,3 +239,16 @@ def test_factory_tools_include_questions() -> None:
     assert "ask_question" in modes.FACTORY_TOOLS["builder"]
     assert "ask_question" in modes.FACTORY_TOOLS["fixer"]
     assert "answer_question" in modes.FACTORY_TOOLS["ceo"]
+
+
+def test_builder_prompt_has_lessons(settings: Settings) -> None:
+    s, rid, _, b = _run(settings)
+    hr_id = SYSTEM
+    s.store.events.emit(rid, EventType.HANDBOOK_ENTRY, hr_id, payload={
+        "lesson": "Run the linter before task_done.", "template": "code_company",
+        "goal": "g", "status": "finished", "tags": ["g"], "audience": "builder"})
+    prompt = ccb.build_prompt(s, rid, b, [], first=True)
+    assert "Lessons from past projects" in prompt
+    assert "Run the linter before task_done." in prompt
+    later = ccb.build_prompt(s, rid, b, [], first=False)
+    assert "Lessons from past projects" not in later

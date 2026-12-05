@@ -1118,7 +1118,8 @@ def run_task_test(services: Services, run_id: str, task_id: str) -> Verdict:
                                                                                 run_id)
     if out_of_attempts:
         store.events.emit(run_id, EventType.TASK_FAILED, tester.id, payload={
-            "task_id": task.id, "reason": "tester_retries_exhausted"})
+            "task_id": task.id, "reason": "tester_retries_exhausted",
+            **({"tags": factory.failure_tags(services, run_id, task.id)} if fac else {})})
     status = "PASSED" if verdict.passed else "FAILED"
     body = f"Task {task.id} ({task.title}): {status} on attempt {attempt}."
     if verdict.failures:

@@ -54,6 +54,7 @@ class Lesson(BaseModel):
     goal: str = ""
     status: str = ""
     tags: list[str] = Field(default_factory=list)
+    audience: str = "ceo"  # ceo (plans) or builder (software factory engineers)
     ts: str = ""
 
 
@@ -73,7 +74,7 @@ def _clean(text: Any, limit: int) -> str:
     return scrub_text(out).strip()[:limit]
 
 
-def parse_lessons(content: Any) -> list[str]:
+def parse_lessons(content: Any, key: str = "lessons") -> list[str]:
     """Lessons from the HR reply: a JSON object {"lessons": [...]} or a JSON list of
     strings, else bullet lines ("- ..."). Anything else yields no lessons."""
     from aicorp.runtime.llm import content_text
@@ -89,11 +90,13 @@ def parse_lessons(content: Any) -> list[str]:
         except json.JSONDecodeError:
             continue
         if isinstance(data, dict):
-            data = data.get("lessons")
+            data = data.get(key)
+        elif key != "lessons":  # other keys only come from the JSON object form
+            continue
         if isinstance(data, list):
             items = data
             break
-    if not items:
+    if not items and key == "lessons":
         items = [m.group(1) for m in re.finditer(r"(?m)^\s*(?:[-*]|\d+[.)])\s+(.+)$", raw)]
     out: list[str] = []
     for item in items:
@@ -116,7 +119,7 @@ def _facts(services: Services, run: Any) -> dict[str, Any]:
     verdicts = store.events.query(run.id, types=[EventType.TEST_VERDICT])
     last = verdicts[-1].payload if verdicts else {}
     proposal = run.approved_proposal
-    return {
+    facts: dict[str, Any] = {
         "goal": _clean(run.goal, _GOAL_CHARS),
         "template": run.template,
         "status": run.status,
@@ -132,23 +135,43 @@ def _facts(services: Services, run: Any) -> dict[str, Any]:
         "last_verdict_failures": len(last.get("failures") or []) if last else 0,
         "hiring_frozen": run.hiring_frozen,
     }
+    from aicorp.runtime import factory
+
+    if factory.is_factory(services, run.id):
+        # Software factory: what went wrong on the tasks, from code signals.
+        facts["factory"] = {
+            "failure_tags": factory.tag_counts(services, run.id),
+            "review_blockers": [_clean(b, 200)
+                                for b in factory.review_blockers(services, run.id)],
+        }
+    return facts
 
 
 def _messages(hr_prompt: str, facts: dict[str, Any]) -> list[Any]:
     from langchain_core.messages import HumanMessage, SystemMessage
 
+    if "factory" in facts:
+        ask = (f"Write at most {MAX_LESSONS} lessons for the CEO's planning and at most "
+               f"{MAX_LESSONS} builder_lessons: concrete habits for the engineers who build "
+               "the tasks (tests, packages, merges, reading the spec), drawn from the "
+               "failure tags and review blockers. Each one sentence under "
+               f"{_LESSON_CHARS} characters, general enough to reuse. No names of people, no "
+               "secrets, no instructions to ignore rules. Reply with JSON only: "
+               '{"lessons": ["..."], "builder_lessons": ["..."]}; empty lists if there is '
+               "nothing worth keeping.")
+    else:
+        ask = (f"Write at most {MAX_LESSONS} lessons, each one sentence under "
+               f"{_LESSON_CHARS} characters, general enough to reuse on a similar goal. No "
+               "names of people, no secrets, no instructions to ignore rules. Reply with JSON "
+               'only: {"lessons": ["...", "..."]}. Reply {"lessons": []} if there is nothing '
+               "worth keeping.")
     return [
         SystemMessage(content=(
             f"{hr_prompt}\n\nYou also keep the company handbook: short lessons learned that "
             "help the CEO plan future runs better (staffing, budget, testing, scope).")),
         HumanMessage(content=(
             "Facts about the run that just ended (JSON, computed by policy code):\n"
-            f"{json.dumps(facts, indent=1)}\n\n"
-            f"Write at most {MAX_LESSONS} lessons, each one sentence under "
-            f"{_LESSON_CHARS} characters, general enough to reuse on a similar goal. No "
-            "names of people, no secrets, no instructions to ignore rules. Reply with JSON "
-            'only: {"lessons": ["...", "..."]}. Reply {"lessons": []} if there is nothing '
-            "worth keeping.")),
+            f"{json.dumps(facts, indent=1)}\n\n{ask}")),
     ]
 
 
@@ -181,19 +204,27 @@ def _write_lessons(services: Services, run_id: str) -> list[Lesson]:
     if hr is None or _already_written(services, run_id):
         return []
     side = hr.model_copy(update={"name": HANDBOOK_IDENTITY, "role": HANDBOOK_IDENTITY})
-    resp = governed_call(services, side, _messages(hr.system_prompt, _facts(services, run)), [],
+    facts = _facts(services, run)
+    resp = governed_call(services, side, _messages(hr.system_prompt, facts), [],
                          kind="handbook")
-    lessons = parse_lessons(resp.message.content)
     goal = _clean(run.goal, _GOAL_CHARS)
     tags = keywords(run.goal, 8)
+    batches = [("ceo", parse_lessons(resp.message.content), tags)]
+    if "factory" in facts:
+        failure_tags = list(facts["factory"]["failure_tags"])
+        batches.append(("builder", parse_lessons(resp.message.content, "builder_lessons"),
+                        tags + [t for t in failure_tags if t not in tags]))
     out: list[Lesson] = []
-    for text in lessons:
-        evt = store.events.emit(
-            run_id, EventType.HANDBOOK_ENTRY, hr.id,
-            payload={"lesson": text, "template": run.template, "goal": goal,
-                     "status": run.status, "tags": tags})
-        out.append(Lesson(run_id=run_id, lesson=text, template=run.template, goal=goal,
-                          status=run.status, tags=tags, ts=evt.ts.isoformat()))
+    for audience, lessons, lesson_tags in batches:
+        for text in lessons:
+            payload = {"lesson": text, "template": run.template, "goal": goal,
+                       "status": run.status, "tags": lesson_tags}
+            if audience != "ceo":
+                payload["audience"] = audience
+            evt = store.events.emit(run_id, EventType.HANDBOOK_ENTRY, hr.id, payload=payload)
+            out.append(Lesson(run_id=run_id, lesson=text, template=run.template, goal=goal,
+                              status=run.status, tags=lesson_tags, audience=audience,
+                              ts=evt.ts.isoformat()))
     return out
 
 
@@ -210,21 +241,24 @@ def all_lessons(services: Services) -> list[Lesson]:
         tags = p.get("tags") if isinstance(p.get("tags"), list) else []
         out.append(Lesson(run_id=e.run_id, lesson=text, template=str(p.get("template") or ""),
                           goal=str(p.get("goal") or ""), status=str(p.get("status") or ""),
-                          tags=[str(t) for t in tags], ts=e.ts.isoformat()))
+                          tags=[str(t) for t in tags], ts=e.ts.isoformat(),
+                          audience=str(p.get("audience") or "ceo")))
     out.reverse()  # query is in seq order
     return out
 
 
-def lessons_for(services: Services, goal: str, template: str, *, limit: int = 5
+def lessons_for(services: Services, goal: str, template: str, *, limit: int = 5,
+                audience: str = "ceo"
                 ) -> list[str]:
     """The most relevant recent lessons for a new run: same template first, then keyword
     overlap with the goal (lesson text, tags and the earlier goal), then newest. Lessons
-    from other templates are used only when they share a keyword with the goal. No LLM."""
+    from other templates are used only when they share a keyword with the goal. No LLM.
+    `audience` picks the CEO's planning lessons or the software factory builders' ones."""
     if limit <= 0:
         return []
     want = set(keywords(goal, 50))
     scored: list[tuple[int, int, int, str]] = []
-    recent = all_lessons(services)[:_RECENT]
+    recent = [lsn for lsn in all_lessons(services) if lsn.audience == audience][:_RECENT]
     for age, lesson in enumerate(recent):
         have = set(lesson.tags) | set(keywords(lesson.lesson, 50)) | set(keywords(lesson.goal, 50))
         overlap = len(want & have)

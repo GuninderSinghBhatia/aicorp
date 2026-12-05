@@ -130,3 +130,93 @@ def test_dispatch_checks_loops(settings: Settings) -> None:
     _fail(s, rid, ["boom"])
     dispatch(s, {"run_id": rid, "superstep": 0})
     assert s.store.events.query(rid, types=[EventType.TASK_ESCALATED])
+
+
+# -- Task 11: failure tags and lessons for builders --
+
+def _tags(s: Services, rid: str) -> list[str]:
+    return factory.failure_tags(s, rid, "T1")
+
+
+def test_failure_tags_stuck_loop(settings: Settings) -> None:
+    s, rid, _ = _run(settings)
+    _fail(s, rid, ["boom"])
+    _fail(s, rid, ["boom"])
+    factory.check_loops(s, rid)
+    assert "stuck_loop" in _tags(s, rid)
+
+
+def test_failure_tags_missing_package_and_build(settings: Settings) -> None:
+    s, rid, _ = _run(settings)
+    _fail(s, rid, ["package does not exist: pypi:fakepkg",
+                   "build check failed: compileall exited with code 1"])
+    assert {"missing_package", "build_broken"} <= set(_tags(s, rid))
+
+
+def test_failure_tags_weak_test(settings: Settings) -> None:
+    s, rid, _ = _run(settings)
+    _fail(s, rid, ["hidden acceptance tests failed: 2"])
+    assert "weak_test" in _tags(s, rid)
+
+
+def test_failure_tags_review_and_spec(settings: Settings) -> None:
+    s, rid, _ = _run(settings)
+    t = tasks_mod.get_task(s, rid, "T1")
+    for type_, payload in (
+            (EventType.TASK_DONE, {"agent_id": t.assignee_id, "summary": "", "commit": "c"}),
+            (EventType.TASK_VERDICT, {"passed": True, "failures": [], "attempt": 1}),
+            (EventType.TASK_REVIEWED, {"approved": False, "attempt": 1, "reviews": [
+                {"specialty": "all", "approved": False, "comments": [
+                    {"file": "a.py", "severity": "blocker",
+                     "text": "acceptance criterion 2 is not met"}]}]}),
+            (EventType.TASK_SPEC_UPDATED, {"text": "use UTC"}),
+            (EventType.TASK_CONFLICT, {"files": ["a.py"]})):
+        s.store.events.emit(rid, type_, SYSTEM, payload={"task_id": "T1", **payload})
+    assert {"review_rejected", "spec_ignored", "wrong_assumption",
+            "merge_conflict"} <= set(_tags(s, rid))
+    assert all(tag in factory.FAILURE_TAGS for tag in _tags(s, rid))
+
+
+def test_no_tags_for_a_clean_task(settings: Settings) -> None:
+    s, rid, _ = _run(settings)
+    assert _tags(s, rid) == []
+
+
+def test_lessons_prompt_gets_tag_counts(settings: Settings) -> None:
+    from aicorp.roles import handbook
+
+    s, rid, _ = _run(settings)
+    _fail(s, rid, ["package does not exist: pypi:fakepkg"])
+    facts = handbook._facts(s, s.store.get_run(rid))
+    assert facts["factory"]["failure_tags"] == {"missing_package": 1}
+
+
+def test_builder_lessons_written_and_read(settings: Settings) -> None:
+    import json
+
+    from aicorp.roles import handbook
+    from aicorp.runtime.fake_llm import text
+
+    llm = FakeLLM()
+    llm.add(handbook.HANDBOOK_IDENTITY, text(json.dumps({
+        "lessons": ["Plan the data model as the first task of the board."],
+        "builder_lessons": ["Check a package exists on PyPI before importing it."]})))
+    settings.factory_max_fixes = 5
+    s = build_services(settings, llm=llm)
+    run = s.store.create_run(Run(goal="todo app", company_budget_usd=5.0))
+    s.workspaces.create(run.id)
+    factory.mark(s, run.id, "medium")
+    proposal = OrgProposal(roles=[RoleProposal(name="b", role="builder", team="e",
+                                               system_prompt="b", tools=[], budget_usd=0.1)],
+                           spec="s", acceptance_criteria=["c"],
+                           tasks=[TaskPlan(title="t", spec="s", acceptance_criteria=["c"])])
+    s.store.approve_org(run.id, proposal, actor_id="owner")
+    s.store.add_agent(AgentSpec(run_id=run.id, name="hr", role="hr", team="hr",
+                                parent_id=None, reports_to="owner", system_prompt="hr",
+                                tools=[], model="fake:x", budget_usd=0.5, depth=1),
+                      actor_id=SYSTEM)
+    handbook.write_lessons(s, run.id)
+    assert handbook.lessons_for(s, "todo app", "", audience="builder") == [
+        "Check a package exists on PyPI before importing it."]
+    assert handbook.lessons_for(s, "todo app", "") == [
+        "Plan the data model as the first task of the board."]

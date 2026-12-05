@@ -379,7 +379,8 @@ def merge_task(services: Services, run_id: str, task_id: str) -> MergeReport | N
         sha = res.sha or main.head_sha()
         pr_number, note = _publish(services, run_id, task, main, branch)
         services.store.events.emit(run_id, EventType.TASK_MERGED, SYSTEM, payload={
-            "task_id": task.id, "sha": sha, "pr_number": pr_number, "note": note})
+            "task_id": task.id, "sha": sha, "pr_number": pr_number, "note": note,
+            "tags": failure_tags(services, run_id, task.id)})
         report = MergeReport(task_id=task.id, merged=True, sha=sha, pr_number=pr_number,
                              note=note)
         handoff(services, run_id, report, from_id=SYSTEM, to_id=_role_id(services, run_id, "ceo"))
@@ -499,3 +500,67 @@ def check_loops(services: Services, run_id: str) -> list[str]:
                           f"finishing (limit {cap})", "")
                 out.append(task.id)
     return out
+
+
+# -- Learning loop (Task 11): failure tags from code signals only --
+
+FAILURE_TAGS = ("spec_ignored", "wrong_assumption", "stuck_loop", "weak_test",
+                "merge_conflict", "missing_package", "build_broken", "review_rejected")
+_SPEC_WORDS = re.compile(r"acceptance|criteri|spec", re.I)
+
+
+def failure_tags(services: Services, run_id: str, task_id: str) -> list[str]:
+    """What went wrong on one task, from events (no LLM), in FAILURE_TAGS order."""
+    found: set[str] = set()
+    for e in services.store.events.query(run_id, types=[
+            EventType.TASK_VERDICT, EventType.TASK_REVIEWED, EventType.TASK_CONFLICT,
+            EventType.TASK_ESCALATED, EventType.TASK_SPEC_UPDATED]):
+        p = e.payload or {}
+        if p.get("task_id") != task_id:
+            continue
+        if e.type == EventType.TASK_VERDICT and not p.get("passed"):
+            fails = [str(f) for f in p.get("failures") or []]
+            if any("package does not exist" in f for f in fails):
+                found.add("missing_package")
+            if any(f.startswith(("build check failed", "lint check failed")) for f in fails):
+                found.add("build_broken")
+            hidden = [f for f in fails if f.startswith("hidden acceptance tests failed")]
+            if hidden and len(hidden) == len(fails):
+                found.add("weak_test")
+        elif e.type == EventType.TASK_REVIEWED and not p.get("approved"):
+            found.add("review_rejected")
+            for r in p.get("reviews") or []:
+                for c in r.get("comments") or []:
+                    if c.get("severity") == "blocker" and _SPEC_WORDS.search(
+                            str(c.get("text") or c.get("comment") or "")):
+                        found.add("spec_ignored")
+        elif e.type == EventType.TASK_CONFLICT:
+            found.add("merge_conflict")
+        elif e.type == EventType.TASK_ESCALATED and p.get("fingerprint"):
+            found.add("stuck_loop")
+        elif e.type == EventType.TASK_SPEC_UPDATED:
+            found.add("wrong_assumption")
+    return [t for t in FAILURE_TAGS if t in found]
+
+
+def tag_counts(services: Services, run_id: str) -> dict[str, int]:
+    """How many tasks of the run got each tag (tags with a zero count left out)."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    counts: dict[str, int] = {}
+    for task in tasks_mod.board(services, run_id):
+        for tag in failure_tags(services, run_id, task.id):
+            counts[tag] = counts.get(tag, 0) + 1
+    return counts
+
+
+def review_blockers(services: Services, run_id: str, limit: int = 20) -> list[str]:
+    out: list[str] = []
+    for e in services.store.events.query(run_id, types=[EventType.TASK_REVIEWED]):
+        for r in (e.payload or {}).get("reviews") or []:
+            for c in r.get("comments") or []:
+                if c.get("severity") == "blocker":
+                    text = " ".join(str(c.get("text") or c.get("comment") or "").split())
+                    if text and text not in out:
+                        out.append(text[:200])
+    return out[:limit]
