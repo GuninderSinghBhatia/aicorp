@@ -38,6 +38,7 @@ import threading
 from pydantic import BaseModel, Field
 from ulid import ULID
 
+from aicorp.runtime import factory as _factory
 from aicorp.errors import ToolDenied
 from aicorp.models.memos import Memo, MemoKind
 from aicorp.models.org import AgentSpec, new_id
@@ -108,7 +109,7 @@ def _resolve_refs(ctx: ToolContext, refs: list[str]) -> list[str]:
     artifacts = ctx.services.store.list_artifacts(ctx.run_id)  # creation order
     by_id = {a.id: a for a in artifacts}
     latest_by_path = {a.path: a.id for a in artifacts}  # later rows overwrite earlier ones
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     out: list[str] = []
     for raw in refs:
         ref = raw.strip()

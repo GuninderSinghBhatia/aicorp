@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
+from aicorp.runtime import factory as _factory
 from aicorp.errors import NotFound, ToolDenied
 from aicorp.models.run import Artifact
 from aicorp.tools.base import ToolContext, ToolSpec
@@ -54,7 +55,7 @@ def _artifact_path(ctx: ToolContext, artifact_id: str) -> str | None:
 
 
 def _read_file(ctx: ToolContext, args: ReadFileArgs) -> str:
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     path = args.path.strip()
     if _ULID_RE.match(path):
         art_path = _artifact_path(ctx, path)
@@ -87,7 +88,7 @@ def _unchanged_artifact(ctx: ToolContext, ws: Workspace, rel: str, content: str)
 
 
 def _write_file(ctx: ToolContext, args: WriteFileArgs) -> str:
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     rel = ws.relpath(args.path)
     same = _unchanged_artifact(ctx, ws, rel, args.content)
     if same is not None:
@@ -100,7 +101,7 @@ def _write_file(ctx: ToolContext, args: WriteFileArgs) -> str:
 
 
 def _list_files(ctx: ToolContext, args: ListFilesArgs) -> str:
-    files = ctx.services.workspaces.get(ctx.run_id).list_files()
+    files = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id).list_files()
     return "\n".join(files) if files else "(workspace is empty)"
 
 

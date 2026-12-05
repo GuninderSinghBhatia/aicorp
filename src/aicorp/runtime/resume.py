@@ -167,11 +167,14 @@ def _clear_stale_git_lock(services: Any, run_id: str) -> None:
     later workspace commit would fail. The process that held it is gone (that is why the
     run is being resumed), so remove it."""
     try:
-        lock = services.workspaces.get(run_id).git_dir / "index.lock"
-        if lock.exists():
-            lock.unlink()
-            _log.warning("removed a stale git index.lock for run %s", run_id,
-                         extra={"run_id": run_id})
+        git_dir = services.workspaces.get(run_id).git_dir
+        # Software factory: each task worktree has its own index (and lock).
+        locks = [git_dir / "index.lock", *(git_dir / "worktrees").glob("*/index.lock")]
+        for lock in locks:
+            if lock.exists():
+                lock.unlink()
+                _log.warning("removed a stale git lock %s for run %s", lock, run_id,
+                             extra={"run_id": run_id})
     except Exception:  # noqa: BLE001 - a missing workspace is reported by the graph
         pass
 

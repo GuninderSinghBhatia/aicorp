@@ -32,6 +32,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from pydantic import BaseModel, Field
+
 from aicorp.config import Settings
 from aicorp.errors import NotFound, ToolDenied
 from aicorp.workspace.local import fill_copy, load_record
@@ -278,8 +280,11 @@ class Workspace:
     def _commit_unlocked(self, message: str, *, author: str) -> str | None:
         _git(self.root, self.git_dir, "add", "-A")
         # Only what was staged: agents run in parallel, so a file written after `add -A`
-        # shows in `status` but is not staged (the next commit picks it up).
-        if not _git(self.root, self.git_dir, "diff", "--cached", "--name-only").strip():
+        # shows in `status` but is not staged (the next commit picks it up). A merge in
+        # progress (a fixer resolved a conflict) is committed even with no new changes.
+        merging = (self.git_dir / "MERGE_HEAD").exists()
+        if not merging and not _git(self.root, self.git_dir, "diff", "--cached",
+                                    "--name-only").strip():
             return None
         slug = re.sub(r"[^A-Za-z0-9_.-]", "-", author) or "agent"
         _git(
@@ -442,6 +447,107 @@ class Workspace:
         except RuntimeError:
             return None
 
+    # -- Software factory (docs/software-factory.md): a worktree and branch per task --
+
+    def _common_dir(self) -> Path:
+        """The repository's own git dir (a worktree's git dir points to it)."""
+        common = self.git_dir / "commondir"
+        if common.is_file():
+            return (self.git_dir / common.read_text(encoding="utf-8").strip()).resolve()
+        return self.git_dir
+
+    def add_worktree(self, name: str, branch: str, dest: Path,
+                     base: str | None = None) -> Workspace:
+        """A git worktree of this repo at `dest` on `branch` (created from `base`, default
+        this workspace's HEAD). Idempotent: an existing worktree is reused and an existing
+        branch keeps its commits (a resume never resets a task's work)."""
+        wt_git = self._common_dir() / "worktrees" / name
+        with _commit_lock(self.root):
+            if dest.is_dir() and wt_git.is_dir():
+                return Workspace(self.run_id, dest, wt_git)
+            if self._rev("HEAD") is None:  # a worktree needs a commit to start from
+                _git(self.root, self.git_dir, "-c", "user.name=aicorp",
+                     "-c", "user.email=aicorp@aicorp.local", "-c", "commit.gpgsign=false",
+                     "commit", "-q", "--allow-empty", "-m", "start")
+            _git(self.root, self.git_dir, "worktree", "prune")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if self._rev(f"refs/heads/{branch}"):
+                _git(self.root, self.git_dir, "worktree", "add", "-q", "--force", str(dest),
+                     branch)
+            else:
+                _git(self.root, self.git_dir, "worktree", "add", "-q", "-b", branch,
+                     str(dest), base or self._rev("HEAD") or "HEAD")
+        return Workspace(self.run_id, dest, wt_git)
+
+    def remove_worktree(self, dest: Path) -> None:
+        with _commit_lock(self.root):
+            try:
+                _git(self.root, self.git_dir, "worktree", "remove", "--force", str(dest))
+            except RuntimeError:
+                shutil.rmtree(dest, ignore_errors=True)
+            _git(self.root, self.git_dir, "worktree", "prune")
+
+    def _conflicts(self) -> list[str]:
+        out = _git(self.root, self.git_dir, "diff", "--name-only", "--diff-filter=U", "-z")
+        return sorted(p for p in out.split("\0") if p)
+
+    def merge(self, branch: str, *, author: str, message: str) -> MergeResult:
+        """Merge `branch` into this workspace's branch (--no-ff). On a conflict the merge
+        is aborted (the work tree is left as it was) and the conflicting paths returned."""
+        self.commit("before merge", author="system")
+        slug = re.sub(r"[^A-Za-z0-9_.-]", "-", author) or "merger"
+        with _commit_lock(self.root):
+            proc = subprocess.run(
+                git_argv(self.root, self.git_dir, "-c", f"user.name={author}",
+                         "-c", f"user.email={slug}@aicorp.local", "-c", "commit.gpgsign=false",
+                         "merge", "--no-ff", "--no-edit", "-m", message, branch),
+                cwd=self.root, capture_output=True, text=True, env=git_env(), check=False)
+            if proc.returncode != 0:
+                conflicts = self._conflicts()
+                try:
+                    _git(self.root, self.git_dir, "merge", "--abort")
+                except RuntimeError:
+                    pass
+                if not conflicts:
+                    detail = (proc.stderr.strip() or proc.stdout.strip())[-300:]
+                    raise RuntimeError(f"git merge {branch} failed: {detail}")
+                return MergeResult(sha=None, conflicts=conflicts)
+            sha = _git(self.root, self.git_dir, "rev-parse", "HEAD").strip()
+        return MergeResult(sha=self._notify(sha, author), conflicts=[])
+
+    def merge_into_worktree(self, branch_from: str) -> list[str]:
+        """In a task worktree: merge `branch_from` (the project's main branch) into the task
+        branch. A clean merge is committed; on a conflict the markers are left in the files
+        for the fixer and the paths returned (the fixer's next commit concludes it)."""
+        self.commit("work in progress", author="system")
+        with _commit_lock(self.root):
+            proc = subprocess.run(
+                git_argv(self.root, self.git_dir, "-c", "user.name=merger",
+                         "-c", "user.email=merger@aicorp.local", "-c", "commit.gpgsign=false",
+                         "merge", "--no-ff", "--no-edit", "-m", f"merge {branch_from}",
+                         branch_from),
+                cwd=self.root, capture_output=True, text=True, env=git_env(), check=False)
+            if proc.returncode == 0:
+                return []
+            conflicts = self._conflicts()
+            if not conflicts:
+                detail = (proc.stderr.strip() or proc.stdout.strip())[-300:]
+                raise RuntimeError(f"git merge {branch_from} failed: {detail}")
+            return conflicts
+
+    def diff(self, base: str, head: str, *, max_chars: int = 60_000) -> str:
+        """`git diff base...head` (what head changed since it left base), truncated."""
+        with _commit_lock(self.root):
+            out = _git(self.root, self.git_dir, "diff", "--no-color", f"{base}...{head}")
+        if len(out) > max_chars:
+            return out[:max_chars] + f"\n... ({len(out) - max_chars} more chars)"
+        return out
+
+
+class MergeResult(BaseModel):
+    sha: str | None  # the merge commit; None when it conflicted
+    conflicts: list[str] = Field(default_factory=list)
+
 
 class WorkspaceManager:
     def __init__(self, settings: Settings) -> None:
@@ -468,6 +574,23 @@ class WorkspaceManager:
 
     def _git_dir(self, run_id: str) -> Path:
         return self.settings.home / "git" / run_id
+
+    @staticmethod
+    def worktree_root(settings: Settings, run_id: str, task_id: str) -> Path:
+        """Where a factory task's worktree lives: under AI Corp's home, never inside or
+        next to the project folder (which may be the owner's own)."""
+        if not _RUN_ID_RE.match(run_id) or not _RUN_ID_RE.match(task_id):
+            raise ValueError(f"invalid id for a worktree: {run_id!r}/{task_id!r}")
+        return settings.home / "worktrees" / run_id / task_id
+
+    def task_workspace(self, run_id: str, task_id: str) -> Workspace:
+        """The task's worktree on branch task/<task_id> (created from the project's current
+        branch on first use)."""
+        main = self.get(run_id)
+        ws = main.add_worktree(task_id, f"task/{task_id}",
+                               self.worktree_root(self.settings, run_id, task_id))
+        ws.on_commit = None  # the activity feed follows the project, not task branches
+        return ws
 
     def create(self, run_id: str) -> Workspace:
         """mkdir workspaces/<run_id>, git init with the git dir at <home>/git/<run_id>

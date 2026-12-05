@@ -21,6 +21,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from aicorp.runtime import factory as _factory
 from aicorp.desktop import is_desktop
 from aicorp.models.run import Artifact
 from aicorp.redact import redact, secret_env_names
@@ -233,7 +234,7 @@ class RunShellArgs(BaseModel):
 
 def _run_shell(ctx: ToolContext, args: RunShellArgs) -> str:
     settings = ctx.services.settings
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     timeout = min(args.timeout, settings.shell_timeout_s)
     before = snapshot_files(ws.root, ws.list_files())
     from aicorp.workspace.sandbox import sandbox_for  # V3: every command runs in the run's sandbox

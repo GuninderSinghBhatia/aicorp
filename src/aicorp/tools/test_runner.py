@@ -56,6 +56,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from aicorp.runtime import factory as _factory
 from aicorp.errors import ToolDenied
 from aicorp.redact import redact
 from aicorp.tools.base import ToolContext, ToolSpec
@@ -551,7 +552,7 @@ def _run_tests(ctx: ToolContext, args: RunTestsArgs) -> str:
     run = services.store.get_run(ctx.run_id)
     if run.approved_proposal is None:
         raise ToolDenied("no approved test command yet (the org is not approved)")
-    ws = services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(services, ctx.run_id, ctx.agent.id)
     validate_target(ws, args.target)  # deny a bad target before anything runs
     before = snapshot_files(ws.root, ws.list_files())
     result = run_tests(

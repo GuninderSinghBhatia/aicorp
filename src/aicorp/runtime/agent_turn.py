@@ -10,6 +10,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
 
+from aicorp.runtime import factory as _factory
 from aicorp.observability import spans, tracing
 from aicorp.security.untrusted import wrap_tool_result
 
@@ -74,7 +75,7 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
 
     flag_memos(services, run_id, agent, inbox)  # V5: second-order injection via memos
     run = store.get_run(run_id)
-    workspace = services.workspaces.get(run_id)
+    workspace = _factory.workspace_for(services, run_id, agent.id)
     messages: list[BaseMessage] = list(
         prompts_role.build_turn_messages(
             agent,
@@ -141,7 +142,8 @@ def _report_failure(services: Services, agent: AgentSpec, exc: Exception) -> Non
 
 def _commit(services: Services, run_id: str, agent: AgentSpec) -> None:
     try:
-        services.workspaces.get(run_id).commit(f"{agent.name}: turn", author=agent.name)
+        _factory.workspace_for(services, run_id, agent.id).commit(f"{agent.name}: turn",
+                                                                 author=agent.name)
     except Exception:  # noqa: BLE001 - a failed commit must not end the run
         _log.exception("workspace commit after %s's turn failed", agent.name)
     backup = getattr(services, "backup", None)

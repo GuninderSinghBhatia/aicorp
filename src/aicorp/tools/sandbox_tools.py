@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from aicorp.runtime import factory as _factory
 from aicorp.errors import AicorpError, ToolDenied
 from aicorp.redact import redact
 from aicorp.tools.base import ToolContext, ToolSpec
@@ -82,7 +83,7 @@ def _sandbox_create(ctx: ToolContext, args: SandboxCreateArgs) -> str:
     mgr = _manager(ctx)
     if mgr is None:
         raise ToolDenied("sandboxes are not available in this run")
-    root = ctx.services.workspaces.get(ctx.run_id).root
+    root = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id).root
     requested = args.limits.model_dump(exclude_none=True)
     try:
         sb, note = mgr.create(ctx.run_id, root, owner, requested)
@@ -97,7 +98,7 @@ def _sandbox_create(ctx: ToolContext, args: SandboxCreateArgs) -> str:
 def _sandbox_exec(ctx: ToolContext, args: SandboxExecArgs) -> str:
     owner = _owner(ctx, args.agent_id)
     settings = ctx.services.settings
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     timeout = min(args.timeout, settings.sandbox_wall_s)
     from aicorp.tools.shell import kill_probe
 
@@ -125,7 +126,7 @@ def _target(ctx: ToolContext, owner: str, path: str) -> tuple[str, str]:
     norm = path.replace("\\", "/")
     if norm.startswith("/workspace/"):
         norm = norm[len("/workspace/"):]
-    return "workspace", ctx.services.workspaces.get(ctx.run_id).relpath(norm)
+    return "workspace", _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id).relpath(norm)
 
 
 def _scratch_sandbox(ctx: ToolContext, owner: str) -> object:
@@ -142,7 +143,7 @@ def _sandbox_read(ctx: ToolContext, args: SandboxReadArgs) -> str:
         if where == "scratch":
             text = _scratch_sandbox(ctx, owner).read_scratch(rel)  # type: ignore[attr-defined]
         else:
-            text = ctx.services.workspaces.get(ctx.run_id).read_text(
+            text = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id).read_text(
                 rel, max_chars=_MAX_FILE_CHARS)
     except FileNotFoundError as exc:
         raise ToolDenied(str(exc)) from exc
@@ -157,7 +158,7 @@ def _sandbox_write(ctx: ToolContext, args: SandboxWriteArgs) -> str:
     if where == "scratch":
         _scratch_sandbox(ctx, owner).write_scratch(rel, args.content)  # type: ignore[attr-defined]
         return f"wrote /scratch/{rel} ({len(args.content)} chars)"
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     before = snapshot_files(ws.root, [rel])
     ws.write_text(rel, args.content)
     note = record_changes(ctx, before, snapshot_files(ws.root, [rel]))

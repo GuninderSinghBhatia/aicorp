@@ -16,7 +16,9 @@ from aicorp.models.org import SYSTEM
 
 if TYPE_CHECKING:
     from aicorp.runtime.modes import WorkMode
+    from aicorp.runtime.tasks import Task
     from aicorp.services import Services
+    from aicorp.workspace.manager import Workspace
 
 FACTORY_PLAN_RULES = (
     "Split the work into 2-12 tasks a single engineer can each finish in one sitting.\n"
@@ -48,6 +50,31 @@ def mark(services: Services, run_id: str, size: str | None) -> None:
 
 def is_factory(services: Services, run_id: str) -> bool:
     return bool(services.store.events.query(run_id, types=[EventType.RUN_FACTORY]))
+
+
+def task_workspace(services: Services, run_id: str, task_id: str) -> Workspace:
+    """The task's own worktree on branch task/<task_id> (created on first use)."""
+    return services.workspaces.task_workspace(run_id, task_id)
+
+
+def agent_task(services: Services, run_id: str, agent_id: str) -> Task | None:
+    """The factory task this agent is working on (building first, then one waiting for
+    its test, review or merge), or None."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    mine = [t for t in tasks_mod.board(services, run_id)
+            if t.assignee_id == agent_id and t.status in tasks_mod.IN_PROGRESS]
+    mine.sort(key=lambda t: t.status != "assigned")
+    return mine[0] if mine else None
+
+
+def workspace_for(services: Services, run_id: str, agent_id: str) -> Workspace:
+    """Where this agent works: its task's worktree in a factory run, else the project."""
+    if is_factory(services, run_id):
+        task = agent_task(services, run_id, agent_id)
+        if task is not None:
+            return task_workspace(services, run_id, task.id)
+    return services.workspaces.get(run_id)
 
 
 def factory_brief(goal: str, board_lines: str) -> str:

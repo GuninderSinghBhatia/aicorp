@@ -122,7 +122,9 @@ def run_builder_turn(services: "Services", run_id: str, agent: AgentSpec, inbox:
     s = services.settings
     if services.killswitch.is_engaged(run_id):
         raise Halted("killswitch")
-    root = Path(services.workspaces.get(run_id).root)
+    from aicorp.runtime import factory
+
+    root = Path(factory.workspace_for(services, run_id, agent.id).root)
     session_file = _session_file(s, run_id, agent.id)
     session_id = _load_session(session_file)
     new_session = session_id is None

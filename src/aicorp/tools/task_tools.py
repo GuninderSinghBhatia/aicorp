@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from aicorp.runtime import factory as _factory
 from aicorp.errors import ToolDenied
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
@@ -82,7 +83,7 @@ def _task_done(ctx: ToolContext, args: TaskDoneArgs) -> str:
     if task.status != "assigned":
         raise ToolDenied(f"task {task.id} is {task.status}; only a task you are building "
                          "can be marked done")
-    ws = ctx.services.workspaces.get(ctx.run_id)
+    ws = _factory.workspace_for(ctx.services, ctx.run_id, ctx.agent.id)
     commit = ws.commit(f"{ctx.agent.name}: task {task.id} done", author=ctx.agent.name) \
         or ws.head_sha()
     ctx.services.store.events.emit(ctx.run_id, EventType.TASK_DONE, ctx.agent.id, payload={
