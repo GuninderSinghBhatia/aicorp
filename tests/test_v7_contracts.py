@@ -7,7 +7,9 @@ from pathlib import Path
 
 from aicorp.config import Settings
 from aicorp.models.events import EventType
-from aicorp.tools.base import ROLE_TOOLS, TOOL_NAMES, allowed_tools, extra_tools_for_role
+from aicorp.tools.base import (
+    ROLE_TOOLS, TASK_ROLE_TOOLS, TOOL_NAMES, allowed_tools, extra_tools_for_role,
+)
 
 
 def test_v7_event_types_exist() -> None:
@@ -23,7 +25,8 @@ def test_modules_are_off_by_default(tmp_path: Path) -> None:
     assert s.github_token is None
     for role in ROLE_TOOLS:
         assert extra_tools_for_role(role, s) == []
-        assert allowed_tools(role, s) == ROLE_TOOLS[role]
+        # work-mode task tools are a ceiling here; only a tasks run grants them
+        assert allowed_tools(role, s) == [*ROLE_TOOLS[role], *TASK_ROLE_TOOLS.get(role, [])]
 
 
 def test_switching_a_module_on_adds_the_right_tools(tmp_path: Path) -> None:
