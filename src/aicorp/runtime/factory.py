@@ -436,9 +436,10 @@ def _failure_events(services: Services, run_id: str, task_id: str) -> list[tuple
 
 
 def _turns_since(services: Services, run_id: str, agent_id: str, after_seq: int) -> int:
-    return sum(1 for e in services.store.events.query(run_id, types=[EventType.LLM_CALL],
+    """Agent turns (one agent_turn span each; a turn may make many LLM calls)."""
+    return sum(1 for e in services.store.events.query(run_id, types=[EventType.SPAN_STARTED],
                                                       after_seq=after_seq)
-               if e.actor_id == agent_id)
+               if e.actor_id == agent_id and (e.payload or {}).get("name") == "agent_turn")
 
 
 def _escalate(services: Services, run_id: str, task: Task, level: str, reason: str,

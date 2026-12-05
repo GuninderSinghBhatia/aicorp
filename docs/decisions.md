@@ -250,3 +250,20 @@ V7 implements docs/sandbox-and-github.md (per-agent sandboxes and a GitHub repo 
 - builder's call: the installer replaces `{app}\runtime` wholesale on upgrade (`[InstallDelete]`) so packages dropped from the lock cannot linger.
 - owner's decision (2026-12-04): there is no budget on a plan. Calls on the owner's Claude plan (`claude-plan:`) or ChatGPT plan (`chatgpt:`) cost $0 in the ledger, so plan seats never run out and never trip the company cap; seats on API models (per-token billing) keep their budgets and the cap, also in a mixed run. The plan test and the forecast still show the API-equivalent price. Found in the desktop acceptance run: a CEO on Opus ran out of its $0.30 seat budget (15% of the $2 default cap) after two meetings and the finished run stalled.
 - builder's call: in desktop mode the default seats are the `claude-plan:` versions of the default models (the Connect panel offers no Console API models); saved choices and `AICORP_MODEL_*` still win.
+
+## Software factory (2026-12-06, docs/software-factory.md)
+
+- owner's decisions (2026-12-06): factory ceremony scales with job size (small runs stay one builder); no Codex workers for now; Redis + Postgres and a cloud mode go in a separate plan (docs/superpowers/plans/2026-12-06-cloud-stack.md).
+- builder's call: a factory run keeps WorkMode project/one_shot; `run.factory` (written once by ceo_plan) is the switch every later step reads.
+- builder's call: the CEO exists before the factory decision, so `store.set_agent_tools` (event `agent.tools_set`) swaps its tools (no `declare_done`; `answer_question` added). The board decides when the run is done.
+- builder's call: worktrees live under `<home>/worktrees/<run>/<task>`, never next to the project folder (which may be the owner's own). A fresh repo still on `master` is renamed to `main` for factory runs.
+- builder's call: a task starts only once its acceptance tests exist. Found by the end-to-end demo: the tester's prepare and the builder's first turn ran in the same superstep, so a fast builder could hand over a commit without the visible tests.
+- builder's call: per-task acceptance test files carry the task id (`test_acceptance_t2_*.py`). Found by the end-to-end demo: once merged, same-named files in different task folders made pytest refuse to collect ("import file mismatch").
+- builder's call: a factory run's final check accepts the per-task suites instead of a run-level suite (each task passed its own before merging; the visible ones run again with the team's tests on main).
+- builder's call: reviews use the tool name `submit_code_review` (the tester owns `submit_review`); a review that cannot run counts as approved and is marked skipped, because the task already passed its tests.
+- builder's call: on GitHub, the factory pushes the task branch, opens the PR, merges locally and pushes `main`; GitHub then shows the PR merged. No GitHub merge call, and nothing is pushed if the merged tree has secret-looking content.
+- builder's call: owner merge approval is answered through the existing review endpoint (`action: merge`) at any time; the run only pauses at a `merge_approval` checkpoint when nothing else can move.
+- builder's call: the owner level of an escalation is an `alert.raised` (kind `task_escalated`), not a `human.interrupt`: an unanswered interrupt makes the run look parked on the owner while the team keeps working.
+- builder's call: the turn cap counts `agent_turn` spans, not LLM calls (a turn's tool loop makes many calls). Found by the end-to-end demo: a builder that fixed one review comment was escalated after one turn.
+- builder's call: builder lessons come from the same handbook call as the CEO's (`builder_lessons` key, factory runs only), stored with `audience: builder`; CEO lesson payloads are unchanged.
+- builder's call: the Factory panel reads `GET /api/runs/{id}/factory` (debounced 1.5 s) rather than folding every factory event in the browser; the Tasks badge and mirror live in ui/workmode.js.

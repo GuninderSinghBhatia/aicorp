@@ -706,6 +706,14 @@ def _services(settings: Settings, *, fake: bool, skip_planning: bool = False,
         from aicorp.demo.tasks_script import build_tasks_demo_llm
 
         return build_services(settings, llm=build_tasks_demo_llm(skip_planning=skip_planning))
+    if (str(getattr(settings, "factory", "auto")).lower() == "on" and demo == "todo"
+            and style == "one_shot"):
+        # Software factory demo (AICORP_FACTORY=on): three tasks on branches, a review
+        # rejection, a merge conflict the fixer resolves.
+        from aicorp.demo.factory_script import build_factory_demo_llm
+
+        return build_services(settings,
+                              llm=build_factory_demo_llm(skip_planning=skip_planning))
     if style == "versions":
         from aicorp.demo.versions_script import build_versions_demo_llm
 

@@ -431,8 +431,13 @@ def _write_acceptance_suite(services: Services, run_id: str, tester: AgentSpec,
         except ValidationError:
             raw = {}
             rejected += 1
+        task_tag = str(frozen.get("task_id") or "").lower()
         for path, content in raw.items():
             name = normalize_test_name(path)
+            if name is not None and task_tag and re.fullmatch(r"t\d+", task_tag):
+                # Per-task suites share one tree once merged: unique module names, or
+                # pytest's default import mode refuses same-named files.
+                name = f"{ACCEPTANCE_PREFIX}{task_tag}_{name[len(ACCEPTANCE_PREFIX):]}"
             if (name is None or name in files or len(files) >= MAX_TEST_FILES
                     or not isinstance(content, str) or len(content) > MAX_TEST_FILE_CHARS):
                 rejected += 1
@@ -647,6 +652,11 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
     from aicorp.runtime.llm_router import run_size
 
     small = run_size(services, run_id) == "small"
+    # A software factory run has one suite per task instead: each task passed its own
+    # (visible and hidden) before it merged, and the visible ones are in the merged
+    # project, where the team's test command above ran them together.
+    if factory.is_factory(services, run_id):
+        small = True
     if (not small and not prepared.get("visible")
             and int(prepared.get("hidden_count") or 0) == 0):
         why = ((prepared.get("error") or prepared.get("skipped") or "no test files")

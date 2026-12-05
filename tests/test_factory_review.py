@@ -293,3 +293,15 @@ def test_dispatch_starts_only_prepared_tasks(settings: Settings) -> None:
     tester_role.record_task_prepare_failure(s, rid, "T1", "none")
     dispatch(s, {"run_id": rid, "superstep": 1})
     assert tasks_mod.get_task(s, rid, "T1").status == "assigned"
+
+
+def test_task_suite_file_names_carry_the_task_id(settings: Settings) -> None:
+    from aicorp.runtime.fake_llm import tool_call
+
+    llm = FakeLLM({"tester@prepare": [tool_call("write_acceptance_tests", {"files": {
+        "test_a.py": "def test_a():\n    pass\n", "test_b.py": "def test_b():\n    pass\n"}})]})
+    s, rid, _, _, _ = factory_run(settings, llm, assign=False)
+    tester_role.prepare_task_tests(s, rid, "T1")
+    [prep] = [e.payload for e in s.store.events.query(rid, types=[EventType.TEST_PREPARED])
+              if e.payload.get("task_id") == "T1"]
+    assert prep["visible"] and all("/test_acceptance_t1_" in p for p in prep["visible"])

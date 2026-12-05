@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Software factory (2026-12-06, docs/software-factory.md)
+- Medium and large one-shot code projects run as a **software factory** (`AICORP_FACTORY=auto|on|off`): the CEO plans a task graph (`depends_on`, `files`; cycles refused), code hands ready tasks to free builders (pool of 3, file claims, one task per builder), and each task is built in its own git worktree on `task/<id>`, tested by the independent tester, reviewed (one combined review, or four specialists on large runs) and merged into `main`. Small projects keep the one-builder flow.
+- Merges run one at a time; a conflict goes to a **fixer** seat with the markers in its worktree. With GitHub connected each task gets its own PR. Optional owner approval per merge (`AICORP_FACTORY_MERGE_APPROVAL`, `{"action": "merge"}` on `POST /api/runs/{id}/review`).
+- **Typed handoffs** (`TaskHandoff`, `TestReport`, `Review`, `MergeReport`, `SpecGap`) logged as `handoff` events and shown in the trace.
+- **Loop limits**: 2 fixes per task, a repeat detector and a turn cap escalate a stuck task to the CEO, then to the owner. Builders `ask_question`; the CEO `answer_question`s, optionally into the spec. A package-existence check fails tasks that import packages PyPI or npm do not have.
+- **Learning loop**: failure tags on every task; the handbook writes builder lessons that reach builders' prompts.
+- **Factory panel** in the office (Tasks, shortcut T) and `GET /api/runs/{id}/factory`: queue, workers, retries, reviews, PRs, cost per task. Demo: `AICORP_FACTORY=on aicorp serve --fake`.
+
 ### Work modes (2026-12-04, docs/superpowers/specs/2026-12-04-work-modes-design.md)
 - **Build a project in versions**: the CEO plans a 2–4 version roadmap (basic first, full last); each version is tested (earlier versions' tests as regression tests) and the owner says when to build the next (`version_review`: continue with feedback, or stop).
 - **Complete tasks**: many separate tasks in one run, on an event-sourced task board (`task.*` events, `assign_task` / `add_tasks` / `task_done` tools). Each task is tested on its own commit snapshot, in parallel with building; failures go back to the builder. The owner can add tasks mid-run or at the `tasks_review`, or finish.

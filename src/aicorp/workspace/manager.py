@@ -258,6 +258,8 @@ class Workspace:
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
             base = Path(dirpath)
             for name in filenames:
+                if name == ".git" and base == root:  # a worktree's pointer file
+                    continue
                 out.append((base / name).relative_to(root).as_posix())
         return sorted(out)
 

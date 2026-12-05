@@ -149,6 +149,7 @@ All automated tests use a scripted fake LLM; real-model runs are demos only.
 | V4 | Office UI with live event stream, voice, replay |
 | V5 | Production grade: Postgres, security, observability, caching, CI eval gate |
 | V6 | Concurrent runs, model routing, cost forecasts, template sharing |
+| Software factory | Medium and large code projects as a task graph: a branch, test, review and merge per task, conflicts to a fixer, escalation, lessons for builders ([docs/software-factory.md](docs/software-factory.md)) |
 
 The full spec, design and plan are in [docs/MASTER_PROMPT.md](docs/MASTER_PROMPT.md);
 builder decisions are logged in [docs/decisions.md](docs/decisions.md).

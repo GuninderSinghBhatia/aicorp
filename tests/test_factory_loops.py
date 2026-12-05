@@ -48,7 +48,7 @@ def _fail(s: Services, rid: str, failures: list[str]) -> None:
 
 def _turns(s: Services, rid: str, agent: AgentSpec, n: int) -> None:
     for _ in range(n):
-        s.store.events.emit(rid, EventType.LLM_CALL, agent.id, payload={"model": "fake"})
+        s.store.events.emit(rid, EventType.SPAN_STARTED, agent.id, payload={"name": "agent_turn"})
 
 
 def test_fingerprint_ignores_line_numbers() -> None:
@@ -220,3 +220,11 @@ def test_builder_lessons_written_and_read(settings: Settings) -> None:
         "Check a package exists on PyPI before importing it."]
     assert handbook.lessons_for(s, "todo app", "") == [
         "Plan the data model as the first task of the board."]
+
+
+def test_llm_calls_inside_one_turn_are_not_turns(settings: Settings) -> None:
+    settings.factory_max_turns_per_task = 3
+    s, rid, a = _run(settings)
+    for _ in range(10):  # one long tool loop
+        s.store.events.emit(rid, EventType.LLM_CALL, a["b1"].id, payload={"model": "fake"})
+    assert factory.check_loops(s, rid) == []

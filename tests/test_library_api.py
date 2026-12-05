@@ -38,7 +38,8 @@ def test_handbook_route(client: TestClient) -> None:
             "status": "finished", "tags": ["todo"]})
     data = client.get("/api/handbook").json()
     assert [d["lesson"] for d in data] == ["Lesson 2.", "Lesson 1."]
-    assert set(data[0]) == {"run_id", "lesson", "template", "goal", "status", "tags", "ts"}
+    assert set(data[0]) == {"run_id", "lesson", "template", "goal", "status", "tags", "ts",
+                            "audience"}
 
 
 def test_forecast_route(client: TestClient) -> None:

@@ -144,3 +144,11 @@ def test_resume_clears_stale_worktree_lock(settings: Settings) -> None:
     assert not lock.exists()
     wt.write_text("a.txt", "ok\n")
     assert wt.commit("after resume", author="b")
+
+
+def test_worktree_git_file_is_not_listed(settings: Settings) -> None:
+    s, rid, _, _ = _setup(settings)
+    wt = factory.task_workspace(s, rid, "T1")
+    assert (wt.root / ".git").is_file()
+    wt.write_text("a.txt", "x\n")
+    assert wt.list_files() == ["a.txt"]
