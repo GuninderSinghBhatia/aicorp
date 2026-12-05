@@ -53,7 +53,9 @@ from pydantic import BaseModel, Field, ValidationError
 from aicorp.errors import Halted, NotFound, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
-from aicorp.runtime import modes
+from aicorp.models.handoffs import TestReport
+from aicorp.roles import deps_check
+from aicorp.runtime import factory, modes
 from aicorp.models.org import SYSTEM, AgentSpec, OrgProposal
 from aicorp.models.run import Artifact, Verdict
 from aicorp.redact import redact
@@ -989,6 +991,8 @@ def run_task_test(services: Services, run_id: str, task_id: str) -> Verdict:
 
     checks: dict[str, int] = {}
     failures: list[str] = []
+    could_not_run: list[str] = []
+    fac = factory.is_factory(services, run_id)
     sections: list[tuple[str, str]] = []
     exit_code = 0
     hidden_line = "not run (none were prepared)"
@@ -1059,6 +1063,10 @@ def run_task_test(services: Services, run_id: str, task_id: str) -> Verdict:
             why = (prepared.get("error") or prepared.get("skipped") or "no test files") \
                 if prepared else "no test.prepared event"
             failures.append(f"no acceptance tests were prepared for task {task.id} ({why})")
+        if fac and settings.deps_check:  # software factory: invented packages fail
+            missing, unknown = deps_check.check(deps_check.declared(root))
+            failures += [f"package does not exist: {m}" for m in missing]
+            could_not_run += [f"package check: {u} (registry not reachable)" for u in unknown]
 
     deterministic_ok = not failures
     criteria = "\n".join(f"- {c}" for c in proposal.acceptance_criteria)
@@ -1096,7 +1104,18 @@ def run_task_test(services: Services, run_id: str, task_id: str) -> Verdict:
         "task_id": task.id, "passed": verdict.passed, "failures": verdict.failures[:10],
         "attempt": attempt, "commit": task.commit, "checks": checks,
         "output_tail": verdict.output_tail[-2000:]})
-    out_of_attempts = not verdict.passed and attempt >= tasks_mod.max_attempts(services)
+    if fac:
+        ran = [f"{name}: exit code {code}" for name, code in checks.items()]
+        if HIDDEN_CHECK not in checks:
+            could_not_run.append(f"hidden acceptance tests: {hidden_line}")
+        if LINT_CHECK not in checks:
+            could_not_run.append("lint: ruff is not installed")
+        factory.handoff(services, run_id, TestReport(
+            task_id=task.id, passed=verdict.passed, ran=ran, could_not_run=could_not_run,
+            failures=verdict.failures, commit=task.commit),
+            from_id=tester.id, to_id=task.assignee_id or SYSTEM)
+    out_of_attempts = not verdict.passed and attempt >= tasks_mod.max_attempts(services,
+                                                                                run_id)
     if out_of_attempts:
         store.events.emit(run_id, EventType.TASK_FAILED, tester.id, payload={
             "task_id": task.id, "reason": "tester_retries_exhausted"})
