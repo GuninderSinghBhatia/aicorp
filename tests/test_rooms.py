@@ -117,17 +117,16 @@ def test_office_hears_nothing_until_a_room_is_opened(
 
     listed = client.get(f"/api/runs/{run_id}/rooms").json()
     meeting = next(r for r in listed if r["kind"] == "meeting")
-    assert meeting["live"] and meeting["lines"] == len(said)
+    # Meetings are agents only (work modes): the run never parks at an owner seat, so by
+    # now the kickoff has closed and the room is a replay.
+    assert not meeting["live"] and meeting["lines"] == len(said)
     lines = client.get(f"/api/runs/{run_id}/rooms/{meeting['id']}/transcript").json()
     assert [line["seq"] for line in lines] == [e["seq"] for e in said]
     assert all(line["text"] for line in lines)
     assert all(line["persona_name"] and "voice" in line for line in lines)
     assert client.get(f"/api/runs/{run_id}/rooms/nope/transcript").status_code == 404
 
-    # Finish the run (skip the owner's seats); the open room's stream then replays and ends.
-    r = client.post(f"/api/runs/{run_id}/say", json={"skip": True, "skip_meetings": True})
-    assert r.status_code == 202, r.text
-    assert ctl.wait_idle(run_id, WAIT_S)
+    # The closed room's stream replays the transcript and ends.
     frames = _sse(client, f"/api/runs/{run_id}/rooms/{meeting['id']}/stream")
     got = [f["data"]["text"] for f in frames if f["event"] == "line"]
     assert got and got[:len(lines)] == [line["text"] for line in lines]

@@ -55,13 +55,14 @@ class _HangingController(ThreadRunController):
         self.hanging = threading.Event()
         self.release = threading.Event()
 
-    def _company(self, *, skip_planning: bool, demo: str | None = None) -> Any:
+    def _company(self, *, skip_planning: bool, demo: str | None = None,
+                 mode: str = "project", style: str = "one_shot") -> Any:
         from aicorp.cli import services_for
         from aicorp.runtime.company import Company
 
         settings = self.settings.model_copy(deep=True)
         services = services_for(settings, fake=self.fake, skip_planning=skip_planning,
-                                demo=demo or self.demo)
+                                demo=demo or self.demo, mode=mode, style=style)
         services.llm = _HangingLLM(services.llm, self.hanging, self.release)
         return Company(services)
 
