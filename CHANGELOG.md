@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Work modes (2026-12-04, docs/superpowers/specs/2026-12-04-work-modes-design.md)
+- **Build a project in versions**: the CEO plans a 2–4 version roadmap (basic first, full last); each version is tested (earlier versions' tests as regression tests) and the owner says when to build the next (`version_review`: continue with feedback, or stop).
+- **Complete tasks**: many separate tasks in one run, on an event-sourced task board (`task.*` events, `assign_task` / `add_tasks` / `task_done` tools). Each task is tested on its own commit snapshot, in parallel with building; failures go back to the builder. The owner can add tasks mid-run or at the `tasks_review`, or finish.
+- **Meetings are agents only**: one short round, no owner seat, notes under Decided / Who / Cut / Risks.
+- API: `mode` / `style` on `POST /api/runs` and in run summaries; `POST /api/runs/{id}/review`; `GET`/`POST /api/runs/{id}/tasks`. CLI: `aicorp run --mode tasks|--versions`, `aicorp review`.
+- Office UI: the prompt bar's mode choices (remembered), roadmap / task list in the approval dialog, **Version ready** and **Tasks done** dialogs, the task board in the Tasks panel, a notes card in the meeting panel, and the mode in the Runs list.
+
 ### Removed
 - **The living office** (the animated pixel canvas, `ui/iso/`, owner's decision 2026-12-03): the flat office floor is the only view; the 2D/living-office toggle and the zoom controls are gone.
 - **Docker sandbox** (owner's decision, 2026-12-03): projects are cloned from GitHub and run on the owner's own machine, so AI Corp no longer isolates agent code in containers. Gone: `DockerSandbox`, the egress allowlist proxy (`workspace/egress.py`), container-time billing (`MeteredSandbox`, `ledger.charge_sandbox`), orphan-container clean-up, the `docker/` image, the CI image build, and the settings `AICORP_SANDBOX`, `AICORP_SANDBOX_NETWORK_ALLOW`, `sandbox_image`, `sandbox_cpus`, `sandbox_memory`, `sandbox_usd_per_second`, `sandbox_network_name`. Agent and tester commands always run in the project folder on this computer with an allowlisted environment (no keys or tokens); per-agent sandboxes keep their own scratch folders and the time and workspace-size limits. The tester still runs every check, and `hidden_isolated` is now always false (the verified report says so). The GitHub repo tools no longer require Docker.

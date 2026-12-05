@@ -30,8 +30,8 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --fake
 2. You approve it. Add `--yes` to approve automatically.
 3. Agents work and message each other in short memos. The tester writes acceptance tests
    from the frozen spec, keeps some of them hidden from the team, then runs them.
-4. At milestones a **strategy meeting** asks for your input. Type a reply, or press Enter
-   to skip.
+4. At milestones the team holds a short **meeting** among themselves (you have no seat);
+   its notes (Decided / Who / Cut / Risks) are in the meeting panel and the log.
 5. You get a verdict with real exit codes and a cost report per agent.
 
 These commands inspect a run afterwards:
@@ -69,6 +69,37 @@ uv run aicorp serve --fake --demo shortener      # http://127.0.0.1:8765
   the one you are watching.
 
 To serve beyond localhost, set `AICORP_API_TOKEN` and open `/?token=<token>` once.
+
+### Work modes
+
+Above the prompt bar you choose what the company does (the choice is remembered):
+
+- **Build a project · One shot** (the default): the team builds the full project in one go.
+- **Build a project · In versions**: the CEO plans a roadmap of 2 to 4 versions, basic
+  first and the full project last; the approval dialog lists it. After each version passes
+  its tests (earlier versions' tests run again as regression tests), a **Version ready**
+  dialog shows what was built and the test result. Give optional feedback and press
+  **Build version N**, or **Stop here**. "Look later" parks it; the top bar's
+  **Version ready** chip reopens it.
+- **Complete tasks**: type one task per line. The CEO turns them into a task board (the
+  approval dialog lists the tasks) and hands each to a builder; every task is tested on its
+  own, in parallel with building, and a failed test sends it back to its builder. The
+  **Tasks** panel shows the board (To do / Building / Testing / Done / Failed). While the
+  team works, the bar's second button becomes **Add tasks**. When every task is finished, a
+  **Tasks done** dialog lets you add more or **Finish**.
+
+From the command line:
+
+```bash
+uv run aicorp run "A habit tracker CLI" --versions --fake       # in versions
+uv run aicorp run $'slugify()\nword_count()' --mode tasks --fake  # complete tasks
+uv run aicorp review <run_id> --continue --note "add colours"   # or --stop
+uv run aicorp review <run_id> --add "is_palindrome()"           # or --finish
+```
+
+API: `POST /api/runs` takes `mode` (`project`/`tasks`) and `style` (`one_shot`/`versions`);
+`POST /api/runs/{id}/review {action: continue|stop|add|finish, note, text}`;
+`GET`/`POST /api/runs/{id}/tasks`. Design: `docs/superpowers/specs/2026-12-04-work-modes-design.md`.
 
 ## 4. Real models
 
