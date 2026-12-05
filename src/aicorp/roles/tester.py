@@ -252,10 +252,14 @@ def _tool_args(message: AIMessage, name: str) -> dict[str, Any] | None:
 
 def _memo_ceo(services: Services, run_id: str, tester: AgentSpec, subject: str,
               body: str) -> None:
-    ceo = _find_role(services, run_id, "ceo")
-    if ceo is not None:
+    from aicorp.runtime.llm_router import run_size
+
+    to = _find_role(services, run_id, "ceo")
+    if run_size(services, run_id) == "small":  # one builder: the verdict goes to it
+        to = _find_role(services, run_id, "builder") or to
+    if to is not None:
         services.store.send_memo(Memo(run_id=run_id, kind="review", from_id=tester.id,
-                                      to_id=ceo.id, subject=subject, body=body[:2000]))
+                                      to_id=to.id, subject=subject, body=body[:2000]))
 
 
 # ---- prepare_tests --------------------------------------------------------------------------
@@ -406,7 +410,7 @@ def _write_acceptance_suite(services: Services, run_id: str, tester: AgentSpec,
                                      "role": f"{tester.role}@prepare"})
     try:
         resp = governed_call(services, side, _prepare_messages(tester, proposal),
-                             [write_acceptance_tests_tool_schema()])
+                             [write_acceptance_tests_tool_schema()], kind="tester_prepare")
     except TurnAborted as exc:
         # The tester's own budget cannot cover the call: no acceptance tests, the run goes
         # on (the verdict later fails on that budget). The kill switch (Halted) propagates.
@@ -636,7 +640,13 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
                 failures.append(_hidden_failure(hid))
 
     # 6. a code verdict needs the tester's own acceptance suite.
-    if not prepared.get("visible") and int(prepared.get("hidden_count") or 0) == 0:
+    # A small run (runtime/llm_router.py) has no separate suite: the team's own tests,
+    # the checks above and the review below judge it.
+    from aicorp.runtime.llm_router import run_size
+
+    small = run_size(services, run_id) == "small"
+    if (not small and not prepared.get("visible")
+            and int(prepared.get("hidden_count") or 0) == 0):
         why = ((prepared.get("error") or prepared.get("skipped") or "no test files")
                if prepared else "no test.prepared event")
         failures.append(f"no acceptance tests were prepared ({why}): a code verdict cannot "
@@ -696,7 +706,8 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
 
 
 def _review(services: Services, tester: AgentSpec, messages: list[Any]) -> tuple[bool, list[str]]:
-    resp = governed_call(services, tester, messages, [submit_review_tool_schema()])
+    resp = governed_call(services, tester, messages, [submit_review_tool_schema()],
+                         kind="tester_review")
     args = _tool_args(resp.message, SUBMIT_REVIEW_TOOL_NAME)
     if args is None:
         return False, ["LLM review did not call submit_review; review counted as failed"]
@@ -742,7 +753,8 @@ def _run_rubric(services: Services, run_id: str, tester: AgentSpec, proposal: Or
                 f"{untrusted_block('workspace files', files_digest)}"
             )),
         ]
-        resp = governed_call(services, tester, messages, [submit_scores_tool_schema()])
+        resp = governed_call(services, tester, messages, [submit_scores_tool_schema()],
+                             kind="tester_review")
         args = _tool_args(resp.message, SUBMIT_SCORES_TOOL_NAME)
         given: dict[int, int] = {}
         if args is None:

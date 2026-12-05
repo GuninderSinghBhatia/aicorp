@@ -113,6 +113,10 @@ class EventType(StrEnum):
     WORKSPACE_DELETE_DECIDED = "workspace.delete_decided"  # payload: decision, paths, total, sha
     WORKSPACE_APPLIED = "workspace.applied"  # payload: target, sha, changes [{action, path}], total
 
+    # LLM router (2026-12-05)
+    RUN_TRIAGED = "run.triaged"  # payload: size, reason, source (llm|rules), brief{...}
+    BUILDER_SESSION = "builder.session"  # a Claude Code builder turn: model, status, result
+
 
 class Event(BaseModel):
     """One immutable fact. `seq` is assigned by the store on append (monotonic per DB);

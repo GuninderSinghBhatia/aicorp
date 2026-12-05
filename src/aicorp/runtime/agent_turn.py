@@ -19,6 +19,7 @@ from aicorp.models.org import SYSTEM, AgentSpec
 from aicorp.redact import redact
 from aicorp.roles import prompts as prompts_role
 from aicorp.runtime.llm import governed_call
+from aicorp.runtime.router import route_turn
 from aicorp.services import Services
 from aicorp.tools.base import ToolContext
 
@@ -85,13 +86,23 @@ def _turn_loop(services: Services, run_id: str, agent: AgentSpec) -> tuple[int, 
         )
     )
     tools = services.tools.schemas_for(agent)
+    # Dynamic routing: the model is chosen once for the whole turn (every step keeps it, so
+    # the provider's prompt cache keeps working).
+    decision = route_turn(services, agent, inbox, messages, tools)
+    # Builders on the Claude plan work as real Claude Code sessions in the project folder.
+    from aicorp.runtime import claude_code_builder
+
+    if claude_code_builder.applies(services, agent, decision.model):
+        return claude_code_builder.run_builder_turn(
+            services, run_id, agent, inbox,
+            claude_code_builder.builder_model(services, decision.model))
     max_steps = services.settings.limits.max_steps_per_agent_turn
     for step in range(1, max_steps + 1):
         # V2: re-read the row every step. A hire earlier in this turn carves budget out of
         # this agent (budget.allocated), and governance must see the current allocation.
         agent = store.get_agent(agent.id)
         ctx = ToolContext(services=services, run_id=run_id, agent=agent)
-        resp = governed_call(services, agent, messages, tools)
+        resp = governed_call(services, agent, messages, tools, decision=decision)
         messages.append(resp.message)
         if not resp.message.tool_calls:
             return step, "replied"

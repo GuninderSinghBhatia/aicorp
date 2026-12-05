@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -88,6 +88,55 @@ class Settings(BaseModel):
     # `claude` turns may run at once in this process. One keeps it to a single person's pace.
     claude_plan_concurrency: int = 1
     prices: dict[str, ModelPrice] = Field(default_factory=lambda: dict(DEFAULT_PRICES))
+
+    # ---- Dynamic routing (runtime/router.py; docs/superpowers/specs/2026-12-03-dynamic-
+    # routing-design.md). Each turn may move ONE rung cheaper or stronger than the agent's
+    # own model on its ladder, from a rules rating (plus RouteLLM when turned on).
+    routing_enabled: bool = True
+    # Roles that always use their chosen model (the account panel's lock).
+    routing_locked_roles: list[str] = Field(default_factory=list)
+    # Cheapest first. A ladder never crosses providers; a model on no ladder is not routed.
+    routing_ladders: list[list[str]] = Field(default_factory=lambda: [
+        list(CLAUDE_MODELS[::-1]),
+        ["claude-plan:" + m.split(":", 1)[1] for m in CLAUDE_MODELS[::-1]],
+    ])
+    # Under this share of its budget left (agent or company): never step up; medium steps down.
+    routing_low_budget_fraction: float = 0.25
+    # An agent turn under this many estimated input tokens, with no tools, rates simple.
+    routing_small_prompt_tokens: int = 2000
+    # Optional learned signal: "off" or "bert" (RouteLLM's local BERT router; the optional
+    # `routellm` extra). Strong-model win rate >= hard -> hard, <= simple -> simple.
+    # "llm" (default): the cheapest model on the agent's ladder rates each worker turn
+    # (runtime/llm_router.py; cached per brief). "bert": RouteLLM. "off": rules only.
+    routing_learned: str = "llm"
+    routing_learned_hard: float = 0.7
+    routing_learned_simple: float = 0.3
+
+    # ---- Run triage and the product brief (runtime/llm_router.py) ----
+    # One call when a run starts sizes the job (small / medium / large) and writes a
+    # product brief. Small: one builder, no CEO planning call, no meetings, no HR.
+    # Medium: the CEO plans, no meetings, no HR. Large: the full company.
+    triage_enabled: bool = True
+    # Small runs start without waiting for the owner's approval of the org chart.
+    auto_approve_small: bool = True
+
+    # ---- Builders as Claude Code sessions (runtime/claude_code_builder.py) ----
+    # "claude_code": a builder seat on a "claude-plan:" model works as a real Claude Code
+    # session in the project folder (file tools + an allowlist of build commands), resumed
+    # turn after turn. "classic": every seat answers through AI Corp's own tools.
+    builder_engine: str = "claude_code"
+    claude_code_roles: list[str] = Field(default_factory=lambda: [
+        "builder", "fixer", "developer", "engineer", "coder", "programmer", "frontend",
+        "backend", "fullstack"])
+    claude_code_turn_timeout_s: int = 1800
+    # Lowest ladder rung a Claude Code builder runs on (0 Haiku, 1 Sonnet, 2 Opus).
+    claude_code_min_rung: int = 1
+    # Most a single Claude Code turn may reserve against the budget (settled at its real
+    # usage afterwards). Plan usage is not billed per token: these dollars are a guard.
+    claude_code_turn_reserve_usd: float = 3.0
+    # A run whose builders use Claude Code on the plan gets at least this company cap when
+    # the owner did not set one (a real build reads far more context than a chat turn).
+    claude_code_min_company_budget_usd: float = 15.0
 
     shell_timeout_s: int = 60
     shell_output_cap_chars: int = 20_000
@@ -239,6 +288,16 @@ class Settings(BaseModel):
             s.role_models["default"] = cheap
             for role in set(routed) - {"ceo", "tester", "default"}:
                 s.role_models.pop(role, None)  # "everyone else" means the routed roles too
+        if (v := os.environ.get("AICORP_ROUTING")) is not None:
+            s.routing_enabled = v.strip().lower() not in ("0", "false", "off", "no")
+        if v := os.environ.get("AICORP_ROUTING_LEARNED"):
+            s.routing_learned = v.strip().lower()
+        if (v := os.environ.get("AICORP_TRIAGE")) is not None:
+            s.triage_enabled = v.strip().lower() not in ("0", "false", "off", "no")
+        if v := os.environ.get("AICORP_BUILDER_ENGINE"):
+            s.builder_engine = v.strip().lower()
+        if v := os.environ.get("AICORP_ROUTING_LADDERS"):
+            s.routing_ladders = [[str(m) for m in rung] for rung in json.loads(v)]
         if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
             s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
         if (ld := os.environ.get("AICORP_MEETINGS_LISTEN_DEFAULT")) is not None:
@@ -276,32 +335,42 @@ class Settings(BaseModel):
 MODEL_CHOICES_FILE = "models.json"
 
 
-def load_model_choices(home: Path) -> dict[str, dict[str, str]]:
-    """{"role_models": {role: model}, "role_effort": {role: level}} from
-    <home>/models.json; {} when missing or unreadable (never stops the CLI)."""
+def load_model_choices(home: Path) -> dict[str, Any]:
+    """{"role_models": {role: model}, "role_effort": {role: level}, "locked_roles": [role],
+    "routing_enabled": bool} from <home>/models.json (each key only when present); {} when
+    missing or unreadable (never stops the CLI)."""
     try:
         data = json.loads((Path(home) / MODEL_CHOICES_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
-    out: dict[str, dict[str, str]] = {}
+    out: dict[str, Any] = {}
     for field in ("role_models", "role_effort"):
         table = data.get(field)
         if isinstance(table, dict):
             out[field] = {str(k): str(v) for k, v in table.items() if k and v}
+    locked = data.get("locked_roles")
+    if isinstance(locked, list):
+        out["locked_roles"] = sorted({str(r) for r in locked if r})
+    if isinstance(data.get("routing_enabled"), bool):
+        out["routing_enabled"] = data["routing_enabled"]
     return out
 
 
-def apply_model_choices(settings: Settings, choices: dict[str, dict[str, str]]) -> None:
+def apply_model_choices(settings: Settings, choices: dict[str, Any]) -> None:
     for role, model in (choices.get("role_models") or {}).items():
         settings.role_models[role] = model
     for role, level in (choices.get("role_effort") or {}).items():
         if level in EFFORT_LEVELS:
             settings.role_effort[role] = level
+    if "locked_roles" in choices:
+        settings.routing_locked_roles = list(choices["locked_roles"])
+    if "routing_enabled" in choices:
+        settings.routing_enabled = bool(choices["routing_enabled"])
 
 
-def save_model_choices(home: Path, choices: dict[str, dict[str, str]]) -> None:
+def save_model_choices(home: Path, choices: dict[str, Any]) -> None:
     path = Path(home) / MODEL_CHOICES_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
