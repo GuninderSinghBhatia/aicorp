@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import logging
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -79,39 +80,64 @@ def demo_for(run: Run) -> str:
     return "todo"
 
 
-def _resume(company: Any, run: Run, *, fake: bool, flags: str) -> int:
-    from aicorp import cli
+def continue_run(company: Any, run: Run, *, fake: bool,
+                 on_resume: Callable[[list[str]], None] | None = None) -> bool:
+    """Continue `run` from its checkpoint (shared by `aicorp resume` and the API's resume).
+
+    Returns False and does nothing when the run waits for the owner (resuming must not
+    answer for them). Raises WrongState when there is no checkpoint to continue from.
+    Otherwise clears a stale git lock, fast-forwards fake scripts, emits run.resumed,
+    calls on_resume(next node names), drives the graph and returns True."""
+    from aicorp.api.contracts import WrongState
     from aicorp.runtime.graph import graph_config
 
     services = company.services
     run_id = run.id
     snap = company.graph.get_state(graph_config(services, run_id))
     if snap.interrupts:
-        # Waiting for the owner: resuming must not answer for them.
-        report = company.report(run_id)
-        _print_pending(report, flags)
-        return EXIT_OK
+        return False
     if not snap.next:
-        cli._err(f"run {run_id} has no checkpoint to continue from (status: {run.status})")
-        return EXIT_FAILED
+        raise WrongState(f"run {run_id} has no checkpoint to continue from (status: {run.status})")
     _clear_stale_git_lock(services, run_id)
     replayed: dict[str, int] = {}
     if fake:
         replayed = fast_forward_fake(services.llm, services, run_id, snap)
+    next_nodes = sorted(set(snap.next))
     services.store.events.emit(
         run_id, EventType.RUN_RESUMED, SYSTEM,
         payload={
             "from_status": run.status,
             "checkpoint_id": (snap.config.get("configurable") or {}).get("checkpoint_id"),
-            "next": sorted(set(snap.next)),
+            "next": next_nodes,
             "superstep": (snap.values or {}).get("superstep", 0),
             "fake": fake,
             "skipped_script_items": replayed if fake else None,
         },
     )
-    cli._out(f"Resuming run {run_id} from its checkpoint (next: {', '.join(sorted(set(snap.next)))}).")
+    if on_resume is not None:
+        on_resume(next_nodes)
     company._invoke(None, run_id)  # a crash inside ends the run as failed, like start/approve
+    return True
+
+
+def _resume(company: Any, run: Run, *, fake: bool, flags: str) -> int:
+    from aicorp import cli
+    from aicorp.api.contracts import WrongState
+
+    run_id = run.id
+    try:
+        resumed = continue_run(
+            company, run, fake=fake,
+            on_resume=lambda nxt: cli._out(
+                f"Resuming run {run_id} from its checkpoint (next: {', '.join(nxt)})."))
+    except WrongState as exc:
+        cli._err(str(exc))
+        return EXIT_FAILED
     report = company.report(run_id)
+    if not resumed:
+        # Waiting for the owner: resuming must not answer for them.
+        _print_pending(report, flags)
+        return EXIT_OK
     report = cli._meeting_loop(company, report, skip=False, flags=flags)
     if report.pending is not None:
         _print_pending(report, flags)

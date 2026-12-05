@@ -16,6 +16,7 @@ All routes are under /api; the UI is served at / (src/aicorp/ui, static files).
 | GET  | /api/runs/{run_id}/snapshot | at_seq (optional) | CompanySnapshot | bus.replay.snapshot |
 | POST | /api/runs/{run_id}/approve | ApproveRequest | 202 ActionAccepted | 409 if not awaiting approval |
 | POST | /api/runs/{run_id}/say | SayRequest | 202 ActionAccepted | 409 if no meeting seat waits |
+| POST | /api/runs/{run_id}/resume | - | 202 ActionAccepted | 409 unless interrupted |
 | POST | /api/runs/{run_id}/kill | KillRequest | 200 ActionAccepted | works while an action runs |
 | GET  | /api/voice/config | - | VoiceConfig | stream S3 (api/voice.py router) |
 

@@ -21,6 +21,7 @@ import { chime } from "./sound.js";
 import {
   initialWork, modeLabel, noteSections, reduceWork, reviewCopy, startBody, taskColumns, TASK_COLUMNS,
 } from "./workmode.js";
+import { runActions, signInOpenOrder } from "./desktop.js";
 
 const $ = (id) => document.getElementById(id);
 let prefs = loadPrefs(); // display-only choices from the Settings panel (this browser)
@@ -85,10 +86,21 @@ const swatchOf = (a) => (a ? teamSwatch(a.team, a.protected) : OWNER);
 
 // ---------------------------------------------------------------- company panels (runs, library)
 
+// Inside the desktop app (AI Corp.exe)? Asked once; a failed check means "a browser".
+// desktopNow is the answer so far (false until it arrives), for code that cannot await.
+let desktopCheck = null;
+let desktopNow = false;
+function isDesktop() {
+  if (!desktopCheck) {
+    desktopCheck = api.health().then((h) => (desktopNow = !!(h && h.desktop)), () => false);
+  }
+  return desktopCheck;
+}
+
 async function loadRuns() {
   const list = $("run-list");
   try {
-    const runs = await api.runs();
+    const [runs, desktop] = await Promise.all([api.runs(), isDesktop()]);
     if (!runs.length) {
       list.innerHTML = `<li class="empty">No projects yet. Type a goal in the bar under the office: the CEO proposes an org and the floor fills up as it hires.</li>`;
       return;
@@ -97,17 +109,22 @@ async function loadRuns() {
       const ended = isEnded(r.status);
       const id = encodeURIComponent(r.run_id);
       const when = r.created_at ? new Date(r.created_at).toLocaleString() : "";
-      const st = r.killed && !ended ? "halted" : r.status;
+      const st = r.interrupted ? "interrupted" : r.killed && !ended ? "halted" : r.status;
+      const label = r.interrupted ? "Interrupted" : statusLabel(r.status, r.killed);
+      const acts = runActions(r, desktop);
+      const rid = esc(r.run_id);
       return `<li class="run-item">
         <div class="run-main">
           <a class="run-goal" href="?run=${id}"${r.run_id === route.runId ? ' aria-current="page"' : ""}>${esc(r.goal)}</a>
-          <p class="run-meta"><span class="chip" data-status="${esc(st)}">${esc(statusLabel(r.status, r.killed))}</span>
+          <p class="run-meta"><span class="chip" data-status="${esc(st)}"${r.interrupted ? ' title="AI Corp was closed while this project was working. Resume continues it."' : ""}>${esc(label)}</span>
           <span class="chip chip-line">${esc(modeLabel(r.mode, r.style))}</span>
           <span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
         </div>
         <div class="run-actions">
+          ${acts.includes("resume") ? `<button class="pxbtn" type="button" data-resume="${rid}" title="Continue this project where it stopped">Resume</button>` : ""}
           <a class="pxbtn" href="?run=${id}">Open</a>
           ${ended ? `<a class="pxbtn" href="?replay=${id}">Replay</a>` : ""}
+          ${acts.includes("open-folder") ? `<button class="pxbtn" type="button" data-open-folder="${rid}" title="Show this project's files in Explorer">Open folder</button>` : ""}
           <button class="pxbtn" type="button" data-backup="${esc(r.run_id)}" title="Upload this project to GitHub now">Back up</button>
         </div>
       </li>`;
@@ -124,6 +141,27 @@ async function loadRuns() {
         } finally {
           btn.disabled = false;
           btn.textContent = "Back up";
+        }
+      });
+    }
+    for (const btn of list.querySelectorAll("[data-resume]")) {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true; // a second press would be refused (409) anyway
+        try {
+          await api.resume(btn.dataset.resume);
+          location.href = `${location.pathname}?run=${encodeURIComponent(btn.dataset.resume)}`;
+        } catch (err) {
+          toast(err && err.status === 409 ? err.message : errorText(err), "error");
+          loadRuns();
+        }
+      });
+    }
+    for (const btn of list.querySelectorAll("[data-open-folder]")) {
+      btn.addEventListener("click", async () => {
+        try {
+          await api.openFolder(btn.dataset.openFolder);
+        } catch (err) {
+          toast(err && err.status === 409 ? "This project has no files yet." : errorText(err), "error");
         }
       });
     }
@@ -472,10 +510,15 @@ let account = null; // the last /api/account answer (connections, models, what i
 /** Open OpenAI's sign-in in a new tab; the callback page tells us (or we poll) when done. */
 async function connectChatGPT() {
   const out = $("gpt-out");
-  const tab = window.open("about:blank", "_blank");
+  // In a browser, open the tab before any await or it is blocked as a pop-up. The desktop
+  // window sends new windows to the system browser, which needs the real URL up front.
+  // (Sync on purpose: boot() asked isDesktop() long before anyone can press Connect.)
+  const urlFirst = signInOpenOrder(desktopNow) === "url-first";
+  const tab = urlFirst ? null : window.open("about:blank", "_blank");
   try {
     const { url } = await api.chatgptStart();
-    if (tab) tab.location = url;
+    if (urlFirst) window.open(url, "_blank");
+    else if (tab) tab.location = url;
     else location.assign(url);
     out.textContent = "Finish signing in in the new tab (OpenAI's own page). This panel updates when you're done.";
     let tries = 0;
@@ -2149,6 +2192,7 @@ function boot() {
     for (const t of TABS) if (!COMPANY_TABS.includes(t)) $(`rail-${t}`).hidden = true;
     $("office").dataset.lobby = "true";
   }
+  isDesktop(); // desktop app or browser: decides sign-in tabs and Runs buttons
   bindOfficeControls();
   bindAgentCard();
   bindSettings();

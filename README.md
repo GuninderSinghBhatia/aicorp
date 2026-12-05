@@ -105,6 +105,15 @@ V5: `AICORP_DATABASE_URL` (Postgres for the store and checkpointer), `AICORP_API
 (none|console|otlp), `AICORP_SPEND_ALERT_FRACTION`, `AICORP_SANDBOX_SECCOMP`,
 `AICORP_SANDBOX_RUNTIME` (e.g. runsc).
 
+### Desktop app (Windows)
+
+Install AI Corp like any other program: run `AI-Corp-Setup-<version>.exe` (per user, no
+admin rights; it brings its own Python and git). Start it from the Start menu: the office
+opens in its own window, and closing the window stops everything it started (you can resume
+an interrupted project from Runs). Your projects live in `%LOCALAPPDATA%\AI Corp\workspaces`
+(Start menu: "AI Corp projects", or **Open folder** on a run). Build the installer yourself
+with `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`; see `packaging/README.md`.
+
 ## Repository layout
 
 ```

@@ -127,27 +127,58 @@ def transcript(messages: Sequence[BaseMessage]) -> str:
     return "\n\n".join(out)
 
 
+def _hoist_defs(tool: str, params: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
+    """A tool's parameters with its `$defs` moved into `defs` as `<tool>__<name>`.
+
+    Nested under `args`, a pydantic schema's `#/$defs/X` would resolve from the reply
+    schema's root, where it does not exist (Claude Code then refuses the schema)."""
+    own = params.get("$defs") or {}
+    prefix = "#/$defs/"
+
+    def fix(node: Any) -> Any:
+        if isinstance(node, dict):
+            out = {k: fix(v) for k, v in node.items() if k != "$defs"}
+            ref = out.get("$ref")
+            if isinstance(ref, str) and ref.startswith(prefix) and ref[len(prefix):] in own:
+                out["$ref"] = f"{prefix}{tool}__{ref[len(prefix):]}"
+            return out
+        if isinstance(node, list):
+            return [fix(v) for v in node]
+        return node
+
+    for name, sub in own.items():
+        defs[f"{tool}__{name}"] = fix(sub)
+    return fix(params)
+
+
 def reply_schema(tools: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """{"text", "tool_calls"}; each call's args checked against its tool's own schema while
     the whole schema stays short enough for a command line."""
     names = [_tool_fn(t)["name"] for t in tools]
+    defs: dict[str, Any] = {}
     if not names:
         calls: dict[str, Any] = {"type": "array", "maxItems": 0, "items": {"type": "object"}}
     else:
         per_tool = [{"type": "object",
                      "properties": {"name": {"const": _tool_fn(t)["name"]},
-                                    "args": _tool_fn(t).get("parameters") or {"type": "object"}},
+                                    "args": _hoist_defs(_tool_fn(t)["name"],
+                                                        _tool_fn(t).get("parameters")
+                                                        or {"type": "object"}, defs)},
                      "required": ["name", "args"]} for t in tools]
         calls = {"type": "array", "items": {"anyOf": per_tool}}
-        if len(json.dumps(calls)) > MAX_SCHEMA_CHARS:
+        if len(json.dumps([calls, defs])) > MAX_SCHEMA_CHARS:
+            defs = {}
             calls = {"type": "array", "items": {
                 "type": "object",
                 "properties": {"name": {"type": "string", "enum": names},
                                "args": {"type": "object"}},
                 "required": ["name", "args"]}}
-    return {"type": "object",
-            "properties": {"text": {"type": "string"}, "tool_calls": calls},
-            "required": ["text", "tool_calls"]}
+    schema: dict[str, Any] = {"type": "object",
+                              "properties": {"text": {"type": "string"}, "tool_calls": calls},
+                              "required": ["text", "tool_calls"]}
+    if defs:
+        schema["$defs"] = defs
+    return schema
 
 
 # ---------------------------------------------------------------- reply parsing

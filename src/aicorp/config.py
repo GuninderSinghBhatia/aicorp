@@ -14,6 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from aicorp import desktop
 from aicorp.models.org import Limits
 
 # Model id used by the fake LLM in tests. Priced so tests exercise real dollar math.
@@ -50,6 +51,13 @@ DEFAULT_PRICE = ModelPrice(input_per_mtok=15.0, output_per_mtok=75.0)
 # ChatGPT plan usage is not billed per token (it counts against the plan's limits). Budgets
 # still need a number so they keep capping work: this notional price is charged instead.
 CHATGPT_NOTIONAL_PRICE = ModelPrice(input_per_mtok=1.0, output_per_mtok=4.0)
+
+# Models the owner's own subscription pays for: no per-token bill, so no budget applies.
+PLAN_BILLED_PREFIXES = ("claude-plan:", "chatgpt:")
+
+
+def is_plan_billed(model: str) -> bool:
+    return model.startswith(PLAN_BILLED_PREFIXES)
 
 
 class Settings(BaseModel):
@@ -186,8 +194,8 @@ class Settings(BaseModel):
         if model.startswith("chatgpt:"):
             return CHATGPT_NOTIONAL_PRICE
         if model.startswith("claude-plan:"):
-            # Plan usage has no per-token price: charge what the same model costs on the API,
-            # so budgets still cap the work (and an unknown model stays expensive).
+            # Plan usage has no per-token price. This API-equivalent price is shown to the
+            # owner (plan test, forecast); the ledger charges plan calls nothing.
             return self.prices.get("anthropic:" + model[len("claude-plan:"):], DEFAULT_PRICE)
         return DEFAULT_PRICE
 
@@ -199,6 +207,11 @@ class Settings(BaseModel):
         from `aicorp routing apply`) applies below AICORP_MODEL_STRONG / _CHEAP."""
         home = Path(os.environ.get("AICORP_HOME", Path.cwd() / ".aicorp"))
         s = cls(home=home)
+        if desktop.is_desktop():
+            # The desktop app runs Claude on the owner's plan only (Connect offers no
+            # Console API models), so its default seats are the plan versions.
+            s.role_models = {role: m.replace("anthropic:", "claude-plan:", 1)
+                             for role, m in s.role_models.items()}
         if b := os.environ.get("AICORP_BUDGET_USD"):
             s.limits = s.limits.model_copy(update={"company_budget_usd": float(b)})
         # V6 S2: <home>/routing.json (`aicorp routing apply`) sets per-role models, below

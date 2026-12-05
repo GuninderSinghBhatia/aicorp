@@ -175,9 +175,7 @@ def test_access_log_filter_scrubs_query_token(settings: Settings) -> None:
 
 
 @pytest.fixture
-def app_client(settings: Settings, monkeypatch: pytest.MonkeyPatch
-               ) -> Iterator[tuple[TestClient, ThreadRunController]]:
-    monkeypatch.setenv("AICORP_SANDBOX", "subprocess")
+def app_client(settings: Settings) -> Iterator[tuple[TestClient, ThreadRunController]]:
     settings.api_token = TOKEN
     ctl = ThreadRunController(settings, fake=True, demo="todo")
     app = create_app(settings, fake=True, demo="todo", controller=ctl, poll_interval_s=0.02)

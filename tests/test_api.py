@@ -22,7 +22,7 @@ WAIT_S = 60.0
 
 
 @pytest.fixture
-def api(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, ThreadRunController]]:
+def api(settings: Settings) -> Iterator[tuple[TestClient, ThreadRunController]]:
     ctl = ThreadRunController(settings, fake=True, demo="todo")
     app = create_app(settings, fake=True, demo="todo", controller=ctl, poll_interval_s=0.02)
     with TestClient(app, base_url="http://127.0.0.1") as client:
@@ -83,7 +83,12 @@ def _sse(client: TestClient, url: str, headers: dict[str, str] | None = None
 
 def test_health(api: tuple[TestClient, ThreadRunController]) -> None:
     client, _ = api
-    assert client.get("/api/health").json() == {"ok": True, "fake": True, "demo": "todo"}
+    assert client.get("/api/health").json() == {
+        "ok": True,
+        "fake": True,
+        "demo": "todo",
+        "desktop": False,
+    }
 
 
 def test_unknown_run_is_404(api: tuple[TestClient, ThreadRunController]) -> None:

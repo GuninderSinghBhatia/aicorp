@@ -80,7 +80,7 @@ class KillRequest(BaseModel):
 
 class ActionAccepted(BaseModel):
     run_id: str
-    action: Literal["start", "approve", "say", "kill", "message", "review", "tasks"]
+    action: Literal["start", "approve", "say", "kill", "message", "review", "tasks", "resume"]
 
 
 class RunSummary(BaseModel):
@@ -95,6 +95,10 @@ class RunSummary(BaseModel):
     busy: bool = False  # an API action (start/approve/say) is running for this run
     mode: Literal["project", "tasks"] = "project"  # work modes (2026-12-04)
     style: Literal["one_shot", "versions"] = "one_shot"
+
+    # Cut off mid-work (e.g. the app was closed): planning/running, not killed, no action
+    # running here and not waiting for the owner. POST /resume continues it.
+    interrupted: bool = False
 
 
 class VoiceConfig(BaseModel):

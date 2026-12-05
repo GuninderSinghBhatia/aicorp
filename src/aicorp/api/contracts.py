@@ -73,6 +73,11 @@ class RunController(Protocol):
         """Work modes: the derived task board."""
         ...
 
+    def resume(self, run_id: str) -> None:
+        """Continue an interrupted run (RunSummary.interrupted) from its checkpoint in the
+        background, like `aicorp resume`. NotFound / WrongState (not interrupted) / Busy."""
+        ...
+
     def kill(self, run_id: str, reason: str) -> None:
         """Engage the kill switch now (idempotent). NotFound. A run that already ended is
         left as is (no error)."""

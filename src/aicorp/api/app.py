@@ -32,6 +32,7 @@ from aicorp.api.schemas import (
     StartRunRequest,
     TasksRequest,
 )
+from aicorp.desktop import is_desktop
 from aicorp.errors import AicorpError, NotFound
 from aicorp.models.events import Event
 
@@ -224,7 +225,12 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "fake": fake, "demo": (demo or "todo") if fake else None}
+        return {
+            "ok": True,
+            "fake": fake,
+            "demo": (demo or "todo") if fake else None,
+            "desktop": is_desktop(),
+        }
 
     @app.get("/api/runs", response_model=list[RunSummary])
     def list_runs() -> list[RunSummary]:
@@ -316,6 +322,28 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     def get_tasks(run_id: str) -> list[dict[str, Any]]:
         _known(run_id)
         return ctl.tasks(run_id)
+
+    @app.post("/api/runs/{run_id}/resume", status_code=202, response_model=ActionAccepted)
+    def resume(run_id: str) -> ActionAccepted:
+        ctl.resume(run_id)
+        return ActionAccepted(run_id=run_id, action="resume")
+
+    @app.post("/api/runs/{run_id}/open-folder")
+    def open_run_folder(run_id: str) -> dict[str, bool]:
+        from aicorp import desktop
+        from aicorp.workspace.manager import WorkspaceManager
+
+        if not desktop.is_desktop():
+            raise NotFound("not available")
+        _known(run_id)
+        try:
+            folder = WorkspaceManager(settings)._root(run_id)
+        except ValueError as exc:
+            raise NotFound("not found") from exc
+        if not folder.is_dir():
+            raise WrongState("this run has no workspace folder yet")
+        desktop.open_folder(folder)
+        return {"opened": True}
 
     @app.post("/api/runs/{run_id}/kill", status_code=200, response_model=ActionAccepted)
     def kill(run_id: str, req: KillRequest | None = None) -> ActionAccepted:
