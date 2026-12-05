@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Cloud stack (2026-12-06, docs/cloud.md)
+- **Cloud mode** (`AICORP_MODE=cloud`): the API hands start, approve, say, review and resume to the durable job queue and `aicorp worker` processes run them, so projects keep running with the browser closed. Requires Postgres (`AICORP_DATABASE_URL`) and `AICORP_API_TOKEN`; the server says which is missing. Run starts are idempotent per `request_id`.
+- **API keys only in cloud**: seats on the Claude plan or ChatGPT plan login are refused (HTTP 400, workers refuse them too); a real run needs `ANTHROPIC_API_KEY`. The fake demo (`AICORP_FAKE=1`) needs no key.
+- **Redis live layer** (`AICORP_REDIS_URL`, optional extra `cloud`): event streams wake on new events instead of polling, the kill switch is mirrored for workers in other containers, idle workers wake when a job is queued. Redis is never the source of truth; when it is down everything falls back to the event log.
+- **docker compose stack** (`docker/compose.yaml`, `Dockerfile`): Postgres 17, Redis 7, the API and two workers on `127.0.0.1`; `docker/.env.example` for the secrets. `GET /api/health` reports `mode`, `workers` and `api_key`; the page shows a cloud-mode notice.
+
 ### Software factory (2026-12-06, docs/software-factory.md)
 - Medium and large one-shot code projects run as a **software factory** (`AICORP_FACTORY=auto|on|off`): the CEO plans a task graph (`depends_on`, `files`; cycles refused), code hands ready tasks to free builders (pool of 3, file claims, one task per builder), and each task is built in its own git worktree on `task/<id>`, tested by the independent tester, reviewed (one combined review, or four specialists on large runs) and merged into `main`. Small projects keep the one-builder flow.
 - Merges run one at a time; a conflict goes to a **fixer** seat with the markers in its worktree. With GitHub connected each task gets its own PR. Optional owner approval per merge (`AICORP_FACTORY_MERGE_APPROVAL`, `{"action": "merge"}` on `POST /api/runs/{id}/review`).

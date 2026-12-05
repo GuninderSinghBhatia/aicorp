@@ -197,6 +197,6 @@ factory runs.
 | 10 | Team design | **Already existed** (templates, HR, freezes, spawn limits); **built**: fixer and reviewer seats in factory runs. |
 | 11 | Cost and safety | **Already existed** (payroll, routing, per-agent models, kill switch); **built**: per-task cost on the panel, no merge or push after the kill switch. Network restrictions were removed with Docker (owner's decision). |
 | 12 | Observability | **Already existed** (traces, replay); **built**: handoff edges in traces, the Factory dashboard (queue, workers, retries, cost, pass/fail). |
-| 13 | Persistence | **Already existed**: Postgres store, resume after a crash (now also clears stale worktree locks). Redis: **cloud-stack plan** (`docs/superpowers/plans/2026-12-06-cloud-stack.md`). |
-| 14 | GitHub and local workflow | **Already existed** (connect, repo per project, README criterion, local folders); **built**: a PR per task. Cloud mode: **cloud-stack plan**. |
-| 15 | Human control and UI | **Already existed** (approval, spend cap, meetings, office, voices, desktop app); **built**: optional owner approval before each merge. Desktop on a cloud core: **cloud-stack plan**. |
+| 13 | Persistence | **Already existed**: Postgres store, resume after a crash (now also clears stale worktree locks). **Built** (cloud stack, [cloud.md](cloud.md)): Redis for live wake-ups and the kill-switch mirror; Postgres stays the source of truth. |
+| 14 | GitHub and local workflow | **Already existed** (connect, repo per project, README criterion, local folders); **built**: a PR per task. **Built** (cloud stack): cloud mode, where workers keep running projects while the owner is offline (docker compose on one machine; not hosted). |
+| 15 | Human control and UI | **Already existed** (approval, spend cap, meetings, office, voices, desktop app); **built**: optional owner approval before each merge. **Not built**: the desktop app as a client of a cloud server ([cloud.md](cloud.md)). |
