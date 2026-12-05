@@ -366,6 +366,9 @@ def check_mode_proposal(proposal: OrgProposal, mode: str, style: str) -> None:
         for task in proposal.tasks:
             if not task.title.strip() or not task.spec.strip():
                 raise ValueError("every task needs a title and a spec")
+        from aicorp.runtime.tasks import validate_graph
+
+        validate_graph(proposal.tasks)
         return
     if style == "versions":
         n = len(proposal.versions)

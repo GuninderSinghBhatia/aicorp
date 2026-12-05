@@ -95,6 +95,14 @@ class EventType(StrEnum):
     TASK_DONE = "task.done"  # task_id, agent_id, summary, commit
     TASK_VERDICT = "task.verdict"  # task_id, passed, failures, attempt, commit
     TASK_FAILED = "task.failed"  # task_id, reason (out of attempts)
+    # Software factory (2026-12-06, docs/software-factory.md)
+    RUN_FACTORY = "run.factory"  # payload: size (the run works as a software factory)
+    TASK_REVIEWED = "task.reviewed"  # task_id, approved, reviews [..], attempt
+    TASK_MERGED = "task.merged"  # task_id, sha, pr_number|None, tags
+    TASK_CONFLICT = "task.conflict"  # task_id, files, fixer_id, fixer_name
+    TASK_ESCALATED = "task.escalated"  # task_id, level (ceo|owner), reason, fingerprint
+    TASK_SPEC_UPDATED = "task.spec_updated"  # task_id, text (appended to the spec)
+    HANDOFF = "handoff"  # schema, from_id, to_id, task_id, data (a typed hand-over)
 
     # Agent voice (2026-12-04, docs/agent-voice-and-meetings.md)
     PERSONA_UPDATED = "persona.updated"  # payload: name, persona, reason (HR or the owner)

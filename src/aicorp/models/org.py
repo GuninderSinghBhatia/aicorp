@@ -96,6 +96,13 @@ class TaskPlan(BaseModel):
     title: str
     spec: str = Field(description="What the task must do, precise enough to test.")
     acceptance_criteria: list[str]
+    depends_on: list[str] = Field(
+        default_factory=list,
+        description="Ids of tasks that must be finished first: T1, T2... by position in "
+                    "the task list. Only real dependencies.")
+    files: list[str] = Field(
+        default_factory=list,
+        description="Paths or globs this task will change, e.g. src/api/*.")
 
 
 class OrgProposal(BaseModel):
