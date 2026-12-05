@@ -58,13 +58,23 @@ class Company:
 
     def start(
         self, goal: str, *, budget_usd: float | None = None, template: str = "code_company",
-        run_id: str | None = None,
+        run_id: str | None = None, folder: Any = None,
     ) -> RunReport:
         """Create the run (store.create_run emits run.started), CEO agent and workspace,
         then run the graph until human_gate interrupts (awaiting_approval=True) or the run
         ends (e.g. halted during planning). V4: run_id lets a caller (the API) know the id
-        before planning finishes; None = a fresh ULID."""
+        before planning finishes; None = a fresh ULID. folder: where the run works on the
+        owner's PC (a FolderChoice or its dict, docs/local-workspace.md); None = the
+        default folder under <home>/workspaces. A folder that cannot be used raises
+        FolderError before the run exists."""
         s = self.services
+        if folder is not None:
+            from aicorp.models.org import new_id
+            from aicorp.workspace.local import FolderChoice, setup_run
+
+            choice = FolderChoice.model_validate(folder)
+            run_id = run_id or new_id()
+            setup_run(s, run_id, goal, choice)
         cap = s.settings.limits.company_budget_usd if budget_usd is None else budget_usd
         fields: dict[str, Any] = {"goal": goal, "template": template, "company_budget_usd": cap}
         if run_id is not None:
@@ -158,7 +168,9 @@ class Company:
         try:
             workspace = str(s.workspaces.get(run_id).root)
         except Exception:  # noqa: BLE001 - the report must work even without a workspace
-            workspace = str(s.settings.workspaces_dir / run_id)
+            from aicorp.workspace.manager import run_root
+
+            workspace = str(run_root(s.settings, run_id))
         return RunReport(
             run_id=run.id,
             goal=run.goal,

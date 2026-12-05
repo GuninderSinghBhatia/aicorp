@@ -157,7 +157,8 @@ class ThreadRunController:
         thread = self._launch(
             run_id, "start",
             lambda c: c.start(req.goal, budget_usd=req.budget_usd, template=template,
-                              run_id=run_id),
+                              run_id=run_id,
+                              folder=req.folder.model_dump() if req.folder else None),
             skip_planning=False)
         deadline = time.monotonic() + START_WAIT_S
         while time.monotonic() < deadline:

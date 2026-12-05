@@ -86,6 +86,12 @@ class EventType(StrEnum):
     # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
     BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
     BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
+    # Local workspace folders (docs/local-workspace.md)
+    WORKSPACE_CHANGED = "workspace.changed"  # payload: sha, changes [{action, path}], total, root, by
+    WORKSPACE_HANDED_BACK = "workspace.handed_back"  # payload: branch, sha, source, base, reason
+    WORKSPACE_DELETE_HELD = "workspace.delete_held"  # payload: paths, total, by (owner asked)
+    WORKSPACE_DELETE_DECIDED = "workspace.delete_decided"  # payload: decision, paths, total, sha
+    WORKSPACE_APPLIED = "workspace.applied"  # payload: target, sha, changes [{action, path}], total
 
 
 class Event(BaseModel):

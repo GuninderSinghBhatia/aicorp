@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from aicorp.models.run import RunStatus
+from aicorp.workspace.local import FolderChoice
 
 MAX_BUDGET_USD = 1000.0  # per-run cap the API and CLI accept
 
@@ -19,6 +20,9 @@ class StartRunRequest(BaseModel):
                                      allow_inf_nan=False)
     # None: "auto" for the content demo, else "code_company" (same defaults as the CLI).
     template: str | None = None
+    # Where the run works on the owner's PC (docs/local-workspace.md); None = the default
+    # folder under <home>/workspaces.
+    folder: FolderChoice | None = None
 
 
 class ApproveRequest(BaseModel):

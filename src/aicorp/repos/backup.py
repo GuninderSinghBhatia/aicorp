@@ -100,7 +100,9 @@ class BackupService:
     def _scan_workspace(self, run_id: str) -> list[tuple[str, list[str]]]:
         from aicorp.workspace.manager import Workspace
 
-        root = Path(self.settings.workspaces_dir) / run_id
+        from aicorp.workspace.manager import run_root
+
+        root = run_root(self.settings, run_id)
         ws = Workspace(run_id, root, Path(self.settings.home) / "git" / run_id)
         leaks = []
         for path, text in ws.tree_blobs("HEAD"):

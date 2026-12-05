@@ -219,7 +219,7 @@ class Worker:
                 company.start(str(args.get("goal") or ""),
                               budget_usd=args.get("budget_usd"),
                               template=str(args.get("template") or "code_company"),
-                              run_id=run_id)
+                              run_id=run_id, folder=args.get("folder") or None)
             else:  # re-claimed after a worker died: the run exists, continue it
                 self._continue(company, run_id)
         elif job.kind == "approve":
@@ -408,7 +408,8 @@ def _err(line: str) -> None:
 
 def submit_run(settings: Settings, goal: str, *, budget_usd: float | None = None,
                template: str = "code_company", approve: bool = False,
-               run_id: str | None = None) -> tuple[str, list[Job]]:
+               run_id: str | None = None,
+               folder: dict[str, Any] | None = None) -> tuple[str, list[Job]]:
     """Queue a start job (and, with approve=True, an approve job that becomes ready once
     the start job has finished). Returns (run id, jobs)."""
     run_id = run_id or new_id()
@@ -416,7 +417,7 @@ def submit_run(settings: Settings, goal: str, *, budget_usd: float | None = None
     try:
         jobs = [queue.submit(Job(run_id=run_id, kind="start",
                                  args={"goal": goal, "budget_usd": budget_usd,
-                                       "template": template}))]
+                                       "template": template, "folder": folder}))]
         if approve:
             jobs.append(queue.submit(Job(run_id=run_id, kind="approve",
                                          args={"approved": True,

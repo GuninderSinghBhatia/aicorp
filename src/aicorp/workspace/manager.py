@@ -28,10 +28,12 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from aicorp.config import Settings
 from aicorp.errors import NotFound, ToolDenied
+from aicorp.workspace.local import fill_copy, load_record
 
 # Directories never listed (git internals and tool caches).
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
@@ -115,6 +117,85 @@ class Workspace:
         # WorkspaceManager always passes the external git dir; None (direct construction,
         # e.g. a scratch workspace that never commits) means the in-tree .git.
         self.git_dir = git_dir if git_dir is not None else root / ".git"
+        # Set by WorkspaceManager: called with (run_id, sha, author) after each new commit,
+        # outside the commit lock (file activity, docs/local-workspace.md). Never raises.
+        self.on_commit: Callable[[str, str, str], None] | None = None
+        # Deletes need the owner's OK (docs/local-workspace.md): before each commit, files
+        # deleted since the last commit are put back and on_delete_held(run_id, paths,
+        # author) records the request. Set by WorkspaceManager from the run's folder record.
+        self.gate_deletes = False
+        self.on_delete_held: Callable[[str, list[str], str], None] | None = None
+
+    def _hold_unlocked(self) -> list[str]:
+        """Put back committed files that are missing from the work tree (caller holds the
+        commit lock). Returns the paths put back."""
+        if not self.gate_deletes:
+            return []
+        try:
+            gone = [p for p in _git(self.root, self.git_dir, "ls-files", "--deleted",
+                                    "-z").split("\0") if p]
+        except RuntimeError:
+            return []
+        held: list[str] = []
+        for i in range(0, len(gone), 50):
+            chunk = gone[i:i + 50]
+            try:
+                _git(self.root, self.git_dir, "--literal-pathspecs", "checkout", "--", *chunk)
+                held.extend(chunk)
+            except RuntimeError:  # e.g. a folder now stands where the file was
+                for path in chunk:
+                    try:
+                        _git(self.root, self.git_dir, "--literal-pathspecs", "checkout", "--",
+                             path)
+                        held.append(path)
+                    except RuntimeError:
+                        pass
+        return held
+
+    def _ask(self, held: list[str], author: str) -> None:
+        if held and self.on_delete_held is not None:
+            try:
+                self.on_delete_held(self.run_id, held, author)
+            except Exception:  # noqa: BLE001 - asking never breaks a commit
+                pass
+
+    def hold_deletes(self, author: str) -> list[str]:
+        """Put back files deleted since the last commit and ask the owner (no-op unless
+        deletes are gated). Returns the paths put back, for the agent's tool output."""
+        if not self.gate_deletes:
+            return []
+        with _commit_lock(self.root):
+            held = self._hold_unlocked()
+        self._ask(held, author)
+        return held
+
+    def remove_paths(self, paths: list[str], *, message: str, author: str) -> str | None:
+        """Delete these files and commit only that (the owner approved it). Returns the
+        commit or None when none of them was committed."""
+        with _commit_lock(self.root):
+            for rel in paths:
+                target = self.resolve(rel)
+                if target.is_file() or target.is_symlink():
+                    target.unlink()
+            for i in range(0, len(paths), 50):
+                _git(self.root, self.git_dir, "--literal-pathspecs", "rm", "-q", "--cached",
+                     "--ignore-unmatch", "--", *paths[i:i + 50])
+            sha = None
+            if _git(self.root, self.git_dir, "diff", "--cached", "--name-only").strip():
+                slug = re.sub(r"[^A-Za-z0-9_.-]", "-", author) or "owner"
+                _git(self.root, self.git_dir, "-c", f"user.name={author}",
+                     "-c", f"user.email={slug}@aicorp.local", "-c", "commit.gpgsign=false",
+                     "commit", "-q", "-m", message)
+                sha = _git(self.root, self.git_dir, "rev-parse", "HEAD").strip()
+        return self._notify(sha, author)
+
+    def _notify(self, sha: str | None, author: str) -> str | None:
+        if sha and self.on_commit is not None:
+            try:
+                self.on_commit(self.run_id, sha, author)
+            except Exception:  # noqa: BLE001 - activity is a view; it never breaks a commit
+                pass
+        return sha
 
     def resolve(self, rel_path: str) -> Path:
         """Absolute path inside root. Raises aicorp.errors.ToolDenied on traversal
@@ -182,13 +263,16 @@ class Workspace:
         Serialized per workspace root; retried once if git reports a held index.lock
         (e.g. a git process outside this lock)."""
         with _commit_lock(self.root):
+            held = self._hold_unlocked()
             try:
-                return self._commit_unlocked(message, author=author)
+                sha = self._commit_unlocked(message, author=author)
             except RuntimeError as e:
                 if "index.lock" not in str(e):
                     raise
                 time.sleep(_INDEX_LOCK_RETRY_DELAY_S)
-                return self._commit_unlocked(message, author=author)
+                sha = self._commit_unlocked(message, author=author)
+        self._ask(held, author)
+        return self._notify(sha, author)
 
     def _commit_unlocked(self, message: str, *, author: str) -> str | None:
         _git(self.root, self.git_dir, "add", "-A")
@@ -263,7 +347,10 @@ class Workspace:
         (same ignore rules and hardened env as commit; a temporary index, so the real index
         and HEAD are never touched). Equal content gives an equal hash in every repo."""
         with _commit_lock(self.root):
-            return self._tree_unlocked()
+            held = self._hold_unlocked()  # a gated delete never reaches a pushed tree
+            tree = self._tree_unlocked()
+        self._ask(held, "system")
+        return tree
 
     def _tree_unlocked(self) -> str:
         fd, idx = tempfile.mkstemp(prefix="aicorp-idx-", dir=_safe_dir())
@@ -323,7 +410,7 @@ class Workspace:
             sha = proc.stdout.strip()
             _git(self.root, self.git_dir, "update-ref", "HEAD", sha)
             _git(self.root, self.git_dir, "reset", "-q")
-            return sha
+        return self._notify(sha, author)
 
     def _rev(self, ref: str) -> str | None:
         try:
@@ -336,11 +423,25 @@ class Workspace:
 class WorkspaceManager:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        # Called with (run_id, sha, author) after every new commit of any run's workspace
+        # (Services sets it to emit workspace.changed). None = nobody listens.
+        self.on_commit: Callable[[str, str, str], None] | None = None
+        # Called with (run_id, paths, author) when gated deletes are put back.
+        self.on_delete_held: Callable[[str, list[str], str], None] | None = None
 
     def _root(self, run_id: str) -> Path:
         if not _RUN_ID_RE.match(run_id):
             raise ValueError(f"invalid run id for a workspace: {run_id!r}")
-        return self.settings.workspaces_dir / run_id
+        return run_root(self.settings, run_id)
+
+    def _ws(self, run_id: str, root: Path, git_dir: Path) -> Workspace:
+        ws = Workspace(run_id, root, git_dir)
+        ws.on_commit = self.on_commit
+        ws.on_delete_held = self.on_delete_held
+        # Only projects on the owner's PC gate deletes; AI Corp's own folder never did.
+        rec = load_record(self.settings.home, run_id)
+        ws.gate_deletes = rec is not None and rec.delete_policy == "approval"
+        return ws
 
     def _git_dir(self, run_id: str) -> Path:
         return self.settings.home / "git" / run_id
@@ -356,7 +457,10 @@ class WorkspaceManager:
             if not git_dir.exists():
                 git_dir.parent.mkdir(parents=True, exist_ok=True)
                 self._init(root, git_dir)
-        return Workspace(run_id, root, git_dir)
+            rec = load_record(self.settings.home, run_id)
+            if rec is not None and rec.mode == "existing" and not _has_head(root, git_dir):
+                fill_copy(rec, root, git_dir)  # the owner's last commit, on `main`
+        return self._ws(run_id, root, git_dir)
 
     def get(self, run_id: str) -> Workspace:
         """Existing workspace (raises aicorp.errors.NotFound if missing)."""
@@ -366,7 +470,7 @@ class WorkspaceManager:
         git_dir = self._git_dir(run_id)
         with _commit_lock(root):
             self._migrate_legacy(root, git_dir)
-        return Workspace(run_id, root, git_dir)
+        return self._ws(run_id, root, git_dir)
 
     @staticmethod
     def _init(root: Path, git_dir: Path) -> None:
@@ -388,3 +492,21 @@ class WorkspaceManager:
         (git_dir / "config").unlink(missing_ok=True)
         shutil.rmtree(git_dir / "hooks", ignore_errors=True)
         self._init(root, git_dir)
+
+
+def run_root(settings: Settings, run_id: str) -> Path:
+    """Where run_id's agents work: the folder the owner chose for a "new folder" project
+    (<home>/folders/<run_id>.json, docs/local-workspace.md), else <workspaces>/<run_id>
+    (also for "existing folder" projects, which work on a copy there)."""
+    rec = load_record(settings.home, run_id)
+    if rec is not None and rec.mode == "new" and rec.root:
+        return Path(rec.root)
+    return Path(settings.workspaces_dir) / run_id
+
+
+def _has_head(root: Path, git_dir: Path) -> bool:
+    try:
+        _git(root, git_dir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+        return True
+    except RuntimeError:
+        return False

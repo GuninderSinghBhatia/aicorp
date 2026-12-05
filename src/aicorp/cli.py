@@ -26,6 +26,10 @@ template-import (S3). See build_parser.
 V3:
   aicorp say <run_id> ["words"] [--skip] [--skip-meetings] [--fake [--demo NAME]]
       speak (or skip) in the strategy meeting a run is waiting on
+Local workspace folders (docs/local-workspace.md):
+  aicorp run ... --folder PATH [--existing] [--init-git] [--dry-run] [--allow-deletes]
+  aicorp folder <run_id> [--apply] [--approve-deletes [PATH ...]] [--keep-deletes [PATH ...]]
+      where a run works, the deletes waiting for you and what applying would change
 """
 
 from __future__ import annotations
@@ -65,6 +69,20 @@ def build_parser() -> argparse.ArgumentParser:
                      help="skip your seat in milestone meetings (implied by --yes)")
     run.add_argument("--demo", choices=DEMOS, default="todo",
                      help="which scripted demo company --fake plays (default: todo)")
+    run.add_argument("--folder", default=None, metavar="PATH",
+                     help="work on your PC: a parent folder for a new project folder, or "
+                          "with --existing a folder of your own code (docs/local-workspace.md)")
+    run.add_argument("--existing", action="store_true",
+                     help="--folder is your existing code: the work comes back as a branch "
+                          "aicorp/<task> in its git repo; your files are never edited")
+    run.add_argument("--init-git", action="store_true",
+                     help="with --existing: the folder is not a git repo yet; allow "
+                          "`git init` there and a snapshot commit first")
+    run.add_argument("--dry-run", action="store_true", default=None,
+                     help="with --folder: nothing is written to your folder until you run "
+                          "`aicorp folder RUN --apply`")
+    run.add_argument("--allow-deletes", action="store_true", default=None,
+                     help="with --folder: agents may delete files without asking you")
 
     ap = sub.add_parser("approve", help="approve (or reject) a proposed org chart")
     ap.add_argument("run_id")
@@ -167,6 +185,14 @@ def build_parser() -> argparse.ArgumentParser:
     ti.add_argument("path")
     ti.add_argument("--name", default=None)
     ti.add_argument("--force", action="store_true")
+    fo = sub.add_parser("folder", help="a run's folder: deletes waiting for you, dry-run apply")
+    fo.add_argument("run_id")
+    fo.add_argument("--apply", action="store_true",
+                    help="write the work into your folder (dry run) or hand back the branch")
+    fo.add_argument("--approve-deletes", nargs="*", default=None, metavar="PATH",
+                    help="delete these waiting files (none given: all of them)")
+    fo.add_argument("--keep-deletes", nargs="*", default=None, metavar="PATH",
+                    help="keep these waiting files (none given: all of them)")
     ac = sub.add_parser("account", help="connect your Claude Console account (API key)")
     ac.add_argument("action", nargs="?", default="status",
                     choices=["status", "set-key", "clear-key", "test"])
@@ -257,6 +283,7 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "template-export": _cmd_v6,
         "template-import": _cmd_v6,
         "account": _cmd_account,
+        "folder": _cmd_folder,
     }
     try:
         return handlers[args.command](args, settings)
@@ -377,6 +404,101 @@ def _remove_handlers(handlers: list[logging.Handler]) -> None:
 # ---- commands ---------------------------------------------------------------
 
 
+def _folder_choice(args: argparse.Namespace, settings: Settings) -> Any:
+    """--folder for `aicorp run`: None (default folder), a FolderChoice dict, or "cancel"
+    (bad folder, or the owner said no). Shows the resolved folder, and for an existing one
+    its summary, and asks before using it (unless --yes)."""
+    if not getattr(args, "folder", None):
+        if getattr(args, "existing", False) or getattr(args, "init_git", False):
+            _err("--existing and --init-git need --folder PATH")
+            return "cancel"
+        return None
+    from aicorp.workspace.local import FolderChoice, FolderError, check_choice
+
+    choice = FolderChoice(
+        mode="existing" if args.existing else "new", path=args.folder,
+        init_git=bool(args.init_git),
+        dry_run=True if getattr(args, "dry_run", None) else None,
+        delete_policy="allow" if getattr(args, "allow_deletes", None) else None)
+    try:
+        info = check_choice(choice, goal=args.goal, aicorp_home=settings.home)
+    except FolderError as exc:
+        _err(f"--folder: {exc}")
+        return "cancel"
+    if info["mode"] == "new":
+        _out(f"New project folder: {info['root']}")
+    else:
+        s = info["summary"]
+        git = s["git"]
+        _out(f"Existing folder: {info['source']}")
+        stack = ", ".join(s["stack"]) or "not detected"
+        _out(f"  {s['files']}{'+' if s['files_capped'] else ''} files; stack: {stack}")
+        if git.get("repo"):
+            _out(f"  git: branch {git.get('branch') or '(detached)'}, "
+                 f"{git.get('uncommitted') or 0} uncommitted change(s) (not copied)")
+        else:
+            _out("  not a git repo")
+        _out("  AI Corp works on a copy of its last commit; the work comes back as a branch "
+             "aicorp/<task>. Your files and current branch are not touched.")
+        if info.get("needs_init") or info.get("empty_repo"):
+            if not choice.init_git:
+                _err("this folder needs `git init` and a snapshot commit first: "
+                     "add --init-git to allow it")
+                return "cancel"
+    if not args.yes:
+        try:
+            answer = input("Use this folder? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("y", "yes"):
+            _out("Not started.")
+            return "cancel"
+    return choice.model_dump(exclude_none=True)
+
+
+def _cmd_folder(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.workspace import local
+
+    services = _offline_services(settings)
+    run_id = args.run_id
+    services.store.get_run(run_id)  # NotFound -> usage error
+    rec = local.load_record(settings.home, run_id)
+    if rec is None:
+        _out(f"Run {run_id} works in AI Corp's own folder; nothing to approve or apply.")
+        return EXIT_OK
+    for flag, approve in (("approve_deletes", True), ("keep_deletes", False)):
+        paths = getattr(args, flag)
+        if paths is not None:
+            res = local.decide_deletes(services, run_id, paths or None, approve=approve)
+            _out(f"{'Deleted' if approve else 'Kept'}: {', '.join(res['paths'])}")
+    if args.apply:
+        res = local.apply(services, run_id)
+        if res.get("skipped"):
+            _out(f"Nothing applied: {res['skipped']}.")
+        elif res.get("unchanged"):
+            _out("Already up to date.")
+        elif "branch" in res:
+            _out(f"Handed back as branch {res['branch']} in {res['source']}.")
+        else:
+            _out(f"Applied {res['total']} change(s) to {res['target']}.")
+    rec = local.load_record(settings.home, run_id) or rec
+    _out(f"Folder: {rec.root} ({rec.mode}{', dry run' if rec.dry_run else ''}; deletes: "
+         f"{'ask first' if rec.delete_policy == 'approval' else 'allowed'})")
+    if rec.target:
+        _out(f"Applies to: {rec.target}{' (not yet applied)' if not rec.applied else ''}")
+    waiting = local.pending_deletes(settings.home, run_id)
+    if waiting:
+        _out(f"Deletes waiting for you ({len(waiting)}):")
+        for d in waiting:
+            _out(f"  {d['path']}  (asked by {d['by'] or 'system'})")
+    plan = local.planned(services, run_id)
+    if plan.get("applies"):
+        _out(f"Applying now would change {plan['total']} file(s):")
+        for c in plan["changes"][:50]:
+            _out(f"  {c['action']:8} {c['path']}")
+    return EXIT_OK
+
+
 def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     if args.budget is not None and not (0 < args.budget <= MAX_BUDGET_USD):
         # Also rejects inf / nan, which would switch the company cap off.
@@ -389,11 +511,15 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     except credentials.CredentialError as exc:
         _err(str(exc))
         return EXIT_USAGE
+    folder = _folder_choice(args, settings)
+    if folder == "cancel":
+        return EXIT_USAGE
     company = Company(_services(settings, fake=args.fake, skip_planning=False,
                                 demo=args.demo))
     template = args.template or ("auto" if args.fake and args.demo == "content"
                                  else "code_company")
-    report = company.start(args.goal, budget_usd=args.budget, template=template)
+    report = company.start(args.goal, budget_usd=args.budget, template=template,
+                           folder=folder)
     _out(f"run_id: {report.run_id}")
     _out(f"Goal: {report.goal}")
     if not report.awaiting_approval:

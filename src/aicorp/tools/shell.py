@@ -238,7 +238,13 @@ def _run_shell(ctx: ToolContext, args: RunShellArgs) -> str:
         args.cmd, timeout_s=timeout, output_cap=settings.shell_output_cap_chars,
         should_stop=kill_probe(ctx),
     )
+    # Projects on the owner's PC: deleting a committed file needs the owner's OK.
+    held = ws.hold_deletes(ctx.agent.name)
     note = record_changes(ctx, before, snapshot_files(ws.root, ws.list_files()))
+    if held:
+        note += ("\nnot deleted (the owner approves deletes in this project; the files were "
+                 "put back and the owner was asked): " + ", ".join(held[:50])
+                 + "\nDo not delete them again; work as if they stay until the owner decides.")
     return redact(format_result(result) + note)
 
 

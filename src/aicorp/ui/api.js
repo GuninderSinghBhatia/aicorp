@@ -34,8 +34,23 @@ const run = (id) => `/api/runs/${encodeURIComponent(id)}`;
 export const api = {
   runs: () => call("GET", "/api/runs"),
   // No budget is sent: the server applies its own default cap.
-  startRun: (goal, template) =>
-    call("POST", "/api/runs", template ? { goal, template } : { goal }),
+  // folder: {mode: "new"|"existing", path, init_git} or null for the default hidden folder.
+  startRun: (goal, template, folder) =>
+    call("POST", "/api/runs", { goal, ...(template ? { template } : {}), ...(folder ? { folder } : {}) }),
+  // Where projects work on this PC (docs/local-workspace.md).
+  checkFolder: (body) => call("POST", "/api/folders/check", body),
+  pickFolder: (start) => call("POST", "/api/folders/pick", { start: start || "" }),
+  folderPrefs: () => call("GET", "/api/folders/prefs"),
+  // prefs: {default_parent, delete_policy: "approval"|"allow", dry_run_first}
+  setFolderPrefs: (prefs) => call("PUT", "/api/folders/prefs", prefs),
+  runFiles: (id) => call("GET", `${run(id)}/files`),
+  openFolder: (id, app, target = false) => call("POST", `${run(id)}/folder/open`, { app, target }),
+  handBack: (id) => call("POST", `${run(id)}/handback`, {}),
+  // Deletes wait for the owner; a dry run writes only on apply.
+  decideDeletes: (id, paths, approve) => call("POST", `${run(id)}/deletes`, { paths, approve }),
+  planned: (id) => call("GET", `${run(id)}/planned`),
+  fileDiff: (id, path) => call("GET", `${run(id)}/files/diff?path=${encodeURIComponent(path)}`),
+  applyWork: (id) => call("POST", `${run(id)}/apply`, {}),
   // V6: company library (template library + handbook lessons).
   templates: () => call("GET", "/api/templates"),
   handbook: () => call("GET", "/api/handbook"),

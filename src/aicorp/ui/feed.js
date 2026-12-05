@@ -8,7 +8,7 @@ export const FEED_MAX = 80;
 const QUIET = new Set(["llm.call", "budget.charged", "memo.read", "meeting.message", "freeze.off"]);
 
 export function initialExtras() {
-  return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "", sandbox: {}, repo: null };
+  return { feed: [], sandboxes: 0, models: {}, seen: {}, testing: false, lastTs: "", sandbox: {}, repo: null, files: null };
 }
 
 // ---- V7: per-agent sandboxes and the project repo, folded from their events ----------------
@@ -55,6 +55,36 @@ function foldSandbox(map, ev, p) {
       return map;
   }
   return { ...map, [e.key]: e };
+}
+
+const MAX_FILE_LOG = 200;
+
+/** The run's folder on the owner's PC: who created, edited or deleted which file (newest last),
+ *  each agent's current file, and the branch the work went back on (existing folders). */
+function foldFiles(files, ev, p) {
+  const f = files || { log: [], current: {}, root: "", handedBack: null, waiting: [], applied: null };
+  const waiting = Array.isArray(f.waiting) ? f.waiting : [];
+  const paths = Array.isArray(p.paths) ? p.paths.filter((x) => typeof x === "string" && x) : [];
+  if (ev.type === "workspace.handed_back") {
+    return { ...f, handedBack: { branch: str(p.branch), sha: str(p.sha), source: str(p.source), ts: str(ev.ts) } };
+  }
+  if (ev.type === "workspace.delete_held") {
+    return { ...f, waiting: [...waiting.filter((w) => !paths.includes(w)), ...paths] };
+  }
+  if (ev.type === "workspace.delete_decided") {
+    return { ...f, waiting: waiting.filter((w) => !paths.includes(w)) };
+  }
+  if (ev.type === "workspace.applied") {
+    return { ...f, applied: { target: str(p.target), sha: str(p.sha), total: Number(p.total) || 0, ts: str(ev.ts) } };
+  }
+  const changes = Array.isArray(p.changes) ? p.changes : [];
+  const by = str(ev.actor_id);
+  const rows = changes.map((c) => ({ action: str(c && c.action, "edited"), path: str(c && c.path), by, who: str(p.by), ts: str(ev.ts) }))
+    .filter((r) => r.path);
+  const current = { ...f.current };
+  const last = [...rows].reverse().find((r) => r.action !== "deleted");
+  if (by && by !== "system" && last) current[by] = last.path;
+  return { ...f, root: str(p.root, f.root), current, log: [...f.log, ...rows].slice(-MAX_FILE_LOG) };
 }
 
 /** The project repo: branches, pushes, pull requests, refusals and the token's fate. */
@@ -105,8 +135,17 @@ function slim(ev) {
   const keep = {};
   for (const k of ["name", "role", "subject", "kind", "tool", "reason", "path", "passed", "attempt", "agenda", "trigger",
     "decision", "scope", "template", "status", "approved", "skipped", "model", "from_model", "level", "message",
-    "repo", "branch", "number", "pr", "owner", "limit", "sha", "reason", "agent_name", "seconds", "usd"]) {
+    "repo", "branch", "number", "pr", "owner", "limit", "sha", "reason", "agent_name", "seconds", "usd",
+    "total", "by", "target"]) {
     if (p[k] !== undefined && (typeof p[k] !== "object" || p[k] === null)) keep[k] = p[k];
+  }
+  // Folder events: a few of their files, enough for the feed line (the Files panel has all).
+  if (String(ev.type).startsWith("workspace.")) {
+    if (Array.isArray(p.changes)) {
+      keep.changes = p.changes.slice(0, 200).filter((c) => c && typeof c === "object")
+        .map((c) => ({ action: str(c.action), path: str(c.path) }));
+    }
+    if (Array.isArray(p.paths)) keep.paths = p.paths.slice(0, 3).filter((x) => typeof x === "string");
   }
   return { seq: ev.seq, ts: typeof ev.ts === "string" ? ev.ts : "", type: ev.type, actor: ev.actor_id, target: ev.target_id, p: keep };
 }
@@ -141,6 +180,13 @@ export function reduceExtras(x, ev) {
     case "repo.token_revoked":
       n.repo = foldRepo(x.repo, ev, p);
       break;
+    case "workspace.changed":
+    case "workspace.handed_back":
+    case "workspace.delete_held":
+    case "workspace.delete_decided":
+    case "workspace.applied":
+      n.files = foldFiles(x.files, ev, p);
+      break;
     case "test.started":
       n.testing = true;
       break;
@@ -169,7 +215,8 @@ export function reduceExtras(x, ev) {
 export function feedLevel(item) {
   const t = item.type;
   if (["killswitch.engaged", "run.failed", "security.flagged", "budget.exceeded", "sandbox.killed"].includes(t)) return "alert";
-  if (t === "repo.merged") return "good";
+  if (t === "repo.merged" || t === "workspace.handed_back" || t === "workspace.applied") return "good";
+  if (t === "workspace.delete_held") return "warn";
   if (["repo.denied", "sandbox.limit_hit"].includes(t)) return "warn";
   if (t === "test.verdict") return item.p.passed ? "good" : "alert";
   if (["tool.denied", "budget.warning", "freeze.on", "alert.raised", "llm.fallback", "org.rejected", "tool.approval_requested"].includes(t)) return "warn";
@@ -217,6 +264,27 @@ export function feedText(item, name) {
     case "sandbox.destroyed": return `${p.agent_name || p.owner ? `${p.agent_name || p.owner}'s sandbox` : "A sandbox"} was destroyed${p.reason ? ` (${p.reason})` : ""}`;
     case "sandbox.limit_hit": return `${a} hit a sandbox limit${p.limit ? `: ${p.limit}` : ""}`;
     case "sandbox.charged": return `${a} billed for sandbox time`;
+    case "workspace.changed": {
+      const ch = Array.isArray(p.changes) ? p.changes : [];
+      const total = Number(p.total) || ch.length;
+      const who = item.actor && item.actor !== "system" ? a : p.by || a;
+      if (total === 1 && ch[0]) return `${who} ${ch[0].action || "edited"} ${ch[0].path}`;
+      const n = (k) => ch.filter((c) => c.action === k).length;
+      const bits = [["created", n("created")], ["edited", n("edited")], ["deleted", n("deleted")]].filter(([, k]) => k).map(([w, k]) => `${w} ${k}`);
+      return `${who} changed ${total} files${bits.length ? ` (${bits.join(", ")})` : ""}`;
+    }
+    case "workspace.handed_back": return `Work handed back to your folder as branch ${p.branch || ""}`.trim();
+    case "workspace.delete_held": {
+      const ps = Array.isArray(p.paths) ? p.paths : [];
+      const what = ps.length === 1 ? ps[0] : `${Number(p.total) || ps.length} files`;
+      return `${item.actor && item.actor !== "system" ? a : p.by || a} wants to delete ${what}: waiting for you (Files)`;
+    }
+    case "workspace.delete_decided": {
+      const ps = Array.isArray(p.paths) ? p.paths : [];
+      const what = ps.length === 1 ? ps[0] : `${Number(p.total) || ps.length} files`;
+      return p.decision === "approved" ? `You approved deleting ${what}` : `You kept ${what}`;
+    }
+    case "workspace.applied": return `Applied ${Number(p.total) || 0} change${Number(p.total) === 1 ? "" : "s"} to ${p.target || "your folder"}`;
     case "repo.created": return `Repo created${p.repo ? `: ${p.repo}` : ""}`;
     case "repo.branch_created": return `${a} opened branch ${p.branch || ""}`.trim();
     case "repo.pushed": return `${a} pushed${p.branch ? ` to ${p.branch}` : ""}${p.sha ? ` (${String(p.sha).slice(0, 7)})` : ""}`;
