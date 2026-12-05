@@ -526,6 +526,154 @@ async function loadMetrics() {
   }
 }
 
+// ---------------------------------------------------------------- trace panel
+// One run = one trace (docs/observability.md). The server folds the event log into the
+// tree, memo edges, spans, cost and failures; this panel only draws them. While it is open
+// on a live run it refreshes at most every few seconds as new events arrive.
+
+const TRACE_REFRESH_MS = 3000;
+const EDGE_KINDS = ["delegate", "report", "handoff", "system"];
+const EDGE_LABEL = { delegate: "Delegated", report: "Reported", handoff: "Handed off", system: "System" };
+let traceData = null;
+let traceSeq = -1; // last_seq the shown trace was loaded at
+let traceTimer = null;
+let traceAgent = null; // agent whose activity is shown
+let traceKind = "all"; // handoff filter
+
+function refreshTraceSoon(seq) {
+  if (!route.runId || seq === traceSeq || traceTimer) return;
+  traceTimer = setTimeout(() => {
+    traceTimer = null;
+    if (openTab === "trace") loadTrace();
+  }, TRACE_REFRESH_MS);
+}
+
+const dur = (ms) => (typeof ms !== "number" ? "–" : ms < 1000 ? `${ms} ms` : ms < 120000 ? `${(ms / 1000).toFixed(1)} s` : `${(ms / 60000).toFixed(1)} min`);
+const tok = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : String(n));
+
+async function loadTrace() {
+  const el = $("panel-trace");
+  if (!route.runId) {
+    el.innerHTML = `<p class="hint">Open a project to see its trace.</p>`;
+    return;
+  }
+  traceSeq = view(snap).last_seq || 0;
+  try {
+    traceData = await api.trace(route.runId);
+  } catch (err) {
+    el.innerHTML = `<p class="hint">${esc(err && err.status === 404 ? "No trace for this project yet." : errorText(err))}</p>`;
+    return;
+  }
+  renderTrace();
+  if (traceAgent) loadTraceActivity(traceAgent);
+}
+
+function renderTrace() {
+  const el = $("panel-trace");
+  const t = traceData;
+  if (!t) return;
+  const s = t.summary;
+  const stat = (label, value) => `<div class="mstat"><span>${esc(label)}</span><strong class="num">${esc(String(value))}</strong></div>`;
+  const ff = t.first_failure;
+  const chain = ff && ff.chain.length ? ff.chain.map((c) => `${c.name} (${c.agent_name})`).join(" ← ") : "";
+  let html = `<div class="mstats">
+    ${stat("Status", words(s.status))}${stat("Duration", dur(s.duration_ms))}
+    ${stat("Agents / spans", `${s.agents} / ${s.spans}`)}${stat("Tokens", tok(s.total_tokens))}
+    ${stat("Cost", usd(s.total_cost))}${stat("Errors / warnings", `${s.errors} / ${s.warnings}`)}</div>`;
+  if (ff) {
+    html += `<div class="trace-first" role="note"><strong>First failure</strong> #${esc(String(ff.seq ?? "–"))} ${esc(ff.agent_name)}: ${esc(ff.message)}${chain ? `<span>Span chain: ${esc(chain)}</span>` : ""}</div>`;
+  }
+  html += `<h3>Timeline</h3>${traceTimeline(t)}`;
+  html += `<h3>Who managed whom</h3>${t.tree.length ? `<ul class="trace-tree">${t.tree.map(traceNode).join("")}</ul>` : `<p class="hint">No agents yet.</p>`}`;
+  html += `<h3>Who handed off to whom</h3>${traceHandoffs(t)}`;
+  html += `<h3>Cost by model</h3>${costTable(t.cost.by_model, "model", "Model")}`;
+  html += `<h3>Cost by team</h3>${costTable(t.cost.by_team, "team", "Team")}`;
+  html += `<h3>Failures</h3>${t.failures.length
+    ? `<ul class="trace-fail">${t.failures.map((f) => `<li data-sev="${esc(f.severity)}"><span class="num">#${esc(String(f.seq ?? "–"))}</span> <b>${esc(words(f.kind))}</b> ${esc(f.message)}</li>`).join("")}</ul>`
+    : `<p class="hint">Nothing failed.</p>`}`;
+  html += `<h3 id="trace-act-title">Agent activity</h3><div id="trace-activity"><p class="hint">Pick an agent in the timeline or the tree.</p></div>`;
+  el.innerHTML = html;
+  for (const b of el.querySelectorAll("[data-trace-agent]")) {
+    b.addEventListener("click", () => loadTraceActivity(b.dataset.traceAgent));
+  }
+  for (const b of el.querySelectorAll("[data-trace-kind]")) {
+    b.addEventListener("click", () => {
+      traceKind = b.dataset.traceKind;
+      renderTrace();
+      if (traceAgent) loadTraceActivity(traceAgent);
+    });
+  }
+}
+
+function traceTimeline(t) {
+  const spans = t.spans.filter((sp) => sp.started_at);
+  if (!spans.length) return `<p class="hint">No spans yet. Each agent turn becomes a bar here.</p>`;
+  const t0 = Date.parse(t.summary.started_at || spans[0].started_at);
+  const ends = spans.map((sp) => Date.parse(sp.ended_at || t.summary.last_event_at || sp.started_at));
+  const t1 = Math.max(t0 + 1, ...ends, Date.parse(t.summary.last_event_at || 0) || 0);
+  const span = t1 - t0;
+  const rows = new Map(); // agent -> spans, in first-span order
+  for (const sp of spans) {
+    const key = sp.agent_id;
+    if (!rows.has(key)) rows.set(key, { name: sp.agent_name || key, id: key, items: [] });
+    rows.get(key).items.push(sp);
+  }
+  const bar = (sp) => {
+    const a = Date.parse(sp.started_at);
+    const b = Date.parse(sp.ended_at || t.summary.last_event_at || sp.started_at);
+    const left = ((a - t0) / span) * 100;
+    const width = Math.max(0.8, ((b - a) / span) * 100);
+    const tip = `${sp.name}: ${sp.status}, ${dur(sp.duration_ms)}, ${sp.llm_calls} LLM call(s), ${usd(sp.cost_usd)}${sp.outcome ? ` (${sp.outcome})` : ""}`;
+    return `<span class="tl-bar" data-status="${esc(sp.status)}" style="left:${left.toFixed(2)}%;width:${Math.min(width, 100 - left).toFixed(2)}%" title="${esc(tip)}"></span>`;
+  };
+  const isAgent = (id) => t.agents.some((a) => a.agent_id === id && a.known);
+  return `<div class="tl" role="list">${[...rows.values()].map((r) => `<div class="tl-row" role="listitem">
+      ${isAgent(r.id) ? `<button type="button" class="tl-name linkish" data-trace-agent="${esc(r.id)}">${esc(r.name)}</button>` : `<span class="tl-name">${esc(r.name)}</span>`}
+      <span class="tl-track" aria-label="${esc(`${r.items.length} span(s)`)}">${r.items.map(bar).join("")}</span></div>`).join("")}</div>
+    <p class="tl-key meta"><span data-status="ok"></span>ok <span data-status="error"></span>error <span data-status="aborted"></span>aborted <span data-status="interrupted"></span>waiting on you <span data-status="open"></span>open · ${esc(dur(span))} in all</p>`;
+}
+
+function traceNode(n) {
+  const err = n.errors ? ` <span class="chip" data-activity="blocked">${n.errors} error${n.errors > 1 ? "s" : ""}</span>` : "";
+  return `<li><button type="button" class="linkish" data-trace-agent="${esc(n.agent_id)}">${esc(n.name)}</button>
+    <span class="meta">${esc(words(n.role))} · ${esc(n.status)} · ${esc(tok(n.tokens))} tok · ${esc(usd(n.cost_usd))}</span>${err}
+    ${n.children.length ? `<ul>${n.children.map(traceNode).join("")}</ul>` : ""}</li>`;
+}
+
+function traceHandoffs(t) {
+  const memos = t.edges.filter((e) => e.kind !== "manages");
+  if (!memos.length) return `<p class="hint">No memos yet.</p>`;
+  const counts = Object.fromEntries(EDGE_KINDS.map((k) => [k, memos.filter((e) => e.kind === k).length]));
+  const seg = [["all", `All ${memos.length}`], ...EDGE_KINDS.filter((k) => counts[k]).map((k) => [k, `${EDGE_LABEL[k]} ${counts[k]}`])]
+    .map(([k, label]) => `<button type="button" role="radio" aria-checked="${traceKind === k}" data-trace-kind="${k}">${esc(label)}</button>`).join("");
+  const shown = memos.filter((e) => traceKind === "all" || e.kind === traceKind).slice(-60);
+  const loops = t.handoff_loops.map((l) => `<p class="trace-first" role="note"><strong>Handoff loop</strong> ${esc(l.names.join(" ⇄ "))}: ${l.round_trips} round trips in a row</p>`).join("");
+  return `${loops}<div class="seg" role="radiogroup" aria-label="Kind of memo">${seg}</div>
+    <ol class="trace-edges">${shown.map((e) => `<li data-kind="${esc(e.kind)}"><span class="num">#${esc(String(e.seq))}</span> <b>${esc(e.from_name)}</b> → <b>${esc(e.to_name)}</b> <span class="meta">${esc(EDGE_LABEL[e.kind] || e.kind)}</span><span class="trace-why">${esc(e.reason)}</span></li>`).join("")}</ol>`;
+}
+
+function costTable(rows, key, label) {
+  if (!rows.length) return `<p class="hint">No LLM calls yet.</p>`;
+  return `<div class="table-scroll"><table class="roles"><thead><tr><th scope="col">${esc(label)}</th><th scope="col">Calls</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><th scope="row">${esc(r[key])}</th><td class="num">${esc(String(r.llm_calls))}</td><td class="num">${esc(tok(r.tokens_in + r.tokens_out))}</td><td class="num">${esc(usd(r.cost_usd))}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+async function loadTraceActivity(agentId) {
+  traceAgent = agentId;
+  const box = $("trace-activity");
+  if (!box || !route.runId) return;
+  try {
+    const a = await api.agentActivity(route.runId, agentId);
+    $("trace-act-title").textContent = `Agent activity: ${a.name}`;
+    box.innerHTML = a.items.length
+      ? `<ol class="trace-act">${a.items.slice(-120).map((i) => `<li data-cat="${esc(i.category)}"><span class="num">#${esc(String(i.seq))}</span> <span class="meta">${esc(i.category)} ${i.direction === "in" ? "←" : "→"}</span> ${esc(i.text)}</li>`).join("")}</ol>`
+      : `<p class="hint">Nothing yet.</p>`;
+  } catch (err) {
+    box.innerHTML = `<p class="hint">${esc(errorText(err))}</p>`;
+  }
+}
+
 // ---------------------------------------------------------------- the prompt bar
 
 let promptMode = "new"; // "new": start a project; "msg": message the CEO of this run
@@ -631,6 +779,7 @@ function render() {
 
 function renderAll() {
   const v = view(snap);
+  if (openTab === "trace") refreshTraceSoon(v.last_seq || 0);
   const meeting = focusMeeting(v);
   const inMeeting = new Set(meeting && meeting.open ? meeting.participant_names : []);
   renderBar(v);
@@ -1142,16 +1291,16 @@ function syncApproval(v) {
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
 
-const TABS = ["runs", "connect", "library", "metrics", "settings", "team", "activity", "tasks", "meeting", "org", "memos", "sandbox", "repo", "verdict"];
+const TABS = ["runs", "connect", "library", "metrics", "settings", "team", "activity", "tasks", "meeting", "org", "memos", "trace", "sandbox", "repo", "verdict"];
 const COMPANY_TABS = ["runs", "connect", "library", "metrics", "settings"]; // work with or without a project open
 const TAB_LOADERS = {
   runs: () => loadRuns(), connect: () => loadAccount(), library: () => loadLibrary(), metrics: () => loadMetrics(),
-  settings: () => renderSettings(),
+  settings: () => renderSettings(), trace: () => loadTrace(),
 };
 const TAB_TITLE = {
   runs: "Projects", connect: "Connect", library: "Company library", metrics: "Metrics", settings: "Settings",
   team: "Team", activity: "Activity", tasks: "Task board", meeting: "Meeting", org: "Org chart",
-  memos: "Memos", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
+  memos: "Memos", trace: "Trace", sandbox: "Sandboxes", repo: "Project repo", verdict: "Tester verdict",
 };
 /** The verdict panel keeps its original id; every other panel is panel-<name>. */
 const panelEl = (t) => $(t === "verdict" ? "verdict" : `panel-${t}`);

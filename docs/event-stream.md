@@ -68,6 +68,13 @@ plus `event: ping` / `data: {}` every 15 s while idle, and a final
 | run.finished | system | - | reason |
 | run.failed | system | - | status ("failed" or "halted"), reason |
 
+Not folded into the snapshot (they only bump `last_seq` / `event_count`), listed because
+other readers use them: `span.started` (actor: the agent or "system"; payload: name,
+agent_name, role, team, manager_id, ...; its `id` is the span id and its
+`parent_event_id` the parent span's id) and `span.ended` (`parent_event_id` = the span id;
+payload: name, status, duration_ms, outcome, error_type, error). Events written inside an
+open span carry its id in `parent_event_id`. See docs/observability.md.
+
 Every other event type only bumps `last_seq` / `event_count`.
 
 Edge cases (decided by the Lead after S4's change request; both implementations follow them):

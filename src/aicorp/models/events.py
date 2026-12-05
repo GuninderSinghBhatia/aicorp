@@ -86,6 +86,11 @@ class EventType(StrEnum):
     # GitHub backup (2026-12-03): AI Corp uploads the project to the owner's GitHub
     BACKUP_PUSHED = "backup.pushed"  # payload: repo, url, reason, sha, owner
     BACKUP_FAILED = "backup.failed"  # payload: repo, reason, error (scrubbed)
+    # Observability traces (2026-12-04, docs/observability.md): one unit of work by one
+    # agent. The span id is the span.started event's id; events written inside the span
+    # carry it in parent_event_id, and a nested span.started carries its parent span's id.
+    SPAN_STARTED = "span.started"  # payload: name, agent_name, role, team, manager_id, ...
+    SPAN_ENDED = "span.ended"  # parent_event_id = span id; payload: name, status, duration_ms
 
 
 class Event(BaseModel):

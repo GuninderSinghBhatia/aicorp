@@ -134,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
     me = sub.add_parser("metrics", help="tokens, dollars and outcomes per agent, team and run")
     me.add_argument("run_id", nargs="?", default=None)
     me.add_argument("--json", action="store_true")
+    tr = sub.add_parser("trace", help="who did what, managed whom, handed off to whom, "
+                                      "cost and failures in one run")
+    tr.add_argument("run_id")
+    tr.add_argument("--agent", default=None, help="one agent's activity (name or id)")
+    tr.add_argument("--json", action="store_true")
     rs = sub.add_parser("resume", help="continue a run from its checkpoint after a restart")
     rs.add_argument("run_id")
     rs.add_argument("--fake", action="store_true", help="use the scripted fake LLM")
@@ -247,6 +252,7 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> int:
         "replay": _cmd_replay,
         "audit": _cmd_audit,
         "metrics": _cmd_metrics,
+        "trace": _cmd_trace,
         "resume": _cmd_resume,
         "submit": _cmd_v6,
         "worker": _cmd_v6,
@@ -302,6 +308,12 @@ def _cmd_metrics(args: argparse.Namespace, settings: Settings) -> int:
     return cmd_metrics(args, settings)
 
 
+def _cmd_trace(args: argparse.Namespace, settings: Settings) -> int:
+    from aicorp.observability.trace import cmd_trace
+
+    return cmd_trace(args, settings)
+
+
 def _cmd_resume(args: argparse.Namespace, settings: Settings) -> int:
     from aicorp.runtime.resume import cmd_resume
 
@@ -314,7 +326,8 @@ LOG_FILE_NAME = "aicorp.log"
 
 
 class JsonLogFormatter(logging.Formatter):
-    """One JSON object per line: ts, level, logger, msg, run_id (from `extra`), exc.
+    """One JSON object per line: ts, level, logger, msg, run_id (from `extra`), trace_id /
+    span_id / span / agent_id (from the open work span), exc.
     Everything textual goes through aicorp.redact.redact."""
 
     def format(self, record: logging.LogRecord) -> str:
@@ -327,6 +340,18 @@ class JsonLogFormatter(logging.Formatter):
         run_id = getattr(record, "run_id", None)
         if run_id:
             data["run_id"] = str(run_id)
+        # Observability: the open work span of this thread names the trace, span and agent,
+        # so no caller passes ids by hand (docs/observability.md section 4).
+        from aicorp.observability.spans import current as current_span
+
+        span = current_span()
+        if span is not None and span.id:
+            data.setdefault("run_id", span.run_id)
+            data.update(trace_id=data["run_id"], span_id=span.id, span=span.name)
+            if span.agent_id:
+                data["agent_id"] = span.agent_id
+        elif run_id:
+            data["trace_id"] = str(run_id)
         if record.exc_info:
             data["exc"] = redact_text(self.formatException(record.exc_info))
         return json.dumps(data, default=str)

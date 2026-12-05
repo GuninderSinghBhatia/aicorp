@@ -13,6 +13,7 @@ from aicorp.config import Settings
 from aicorp.errors import Halted, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.org import OWNER, AgentSpec
+from aicorp.observability import spans
 from aicorp.runtime.llm import content_text, governed_call
 
 if TYPE_CHECKING:
@@ -145,15 +146,18 @@ def maybe_payroll_report(services: "Services", run_id: str, superstep: int, *,
         return None
     numbers = payroll_numbers(services, run_id)
     text = ""
-    try:
-        resp = governed_call(services, hr, _report_messages(hr, numbers), [])
-        content = resp.message.content
-        text = content_text(content).strip()
-    except (Halted, TurnAborted) as exc:
-        # Out of budget (or killed): the numbers still go out, without prose.
-        _log.info("hr report without text for run %s: %s", run_id, exc.reason)
-    services.store.events.emit(
-        run_id, EventType.HR_REPORT, hr.id, target_id=OWNER,
-        payload={"superstep": superstep, "final": final, "numbers": numbers, "text": text},
-    )
+    with spans.work_span(services.store.events, run_id, "hr_payroll", agent=hr,
+                         superstep=superstep) as span:
+        try:
+            resp = governed_call(services, hr, _report_messages(hr, numbers), [])
+            content = resp.message.content
+            text = content_text(content).strip()
+        except (Halted, TurnAborted) as exc:
+            # Out of budget (or killed): the numbers still go out, without prose.
+            _log.info("hr report without text for run %s: %s", run_id, exc.reason)
+            span.fail("aborted", outcome=f"numbers only ({exc.reason})")
+        services.store.events.emit(
+            run_id, EventType.HR_REPORT, hr.id, target_id=OWNER,
+            payload={"superstep": superstep, "final": final, "numbers": numbers, "text": text},
+        )
     return text

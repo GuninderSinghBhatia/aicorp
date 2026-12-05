@@ -79,6 +79,9 @@
     <button class="rail-btn" id="rail-memos" type="button" data-panel="memos" aria-pressed="false" aria-controls="drawer" title="Memos">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M2 2h8v8H2zM3 3v1h6V3zM3 5v1h6V5zM3 7v1h4V7z" fill-rule="evenodd"/></svg></span><span class="rail-label">Memos</span><span class="rail-badge" id="rail-memos-badge" hidden></span>
     </button>
+    <button class="rail-btn" id="rail-trace" type="button" data-panel="trace" aria-pressed="false" aria-controls="drawer" title="Trace: who did what, who managed and handed off to whom, cost and failures">
+      <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 1h4v2H1zM3 3h1v2H3zM3 5h5v2H3zM7 7h1v2H7zM7 9h4v2H7zM1 10h4v1H1z"/></svg></span><span class="rail-label">Trace</span><span class="rail-badge" id="rail-trace-badge" hidden></span>
+    </button>
     <button class="rail-btn" id="rail-sandbox" type="button" data-panel="sandbox" hidden aria-pressed="false" aria-controls="drawer" title="Sandbox">
       <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" width="24" height="24" fill="currentColor"><path d="M1 3h10v1H1zM1 3h1v7H1zM10 3h1v7h-1zM1 9h10v1H1zM3 1h6v1H3zM4 5h4v3H4z"/></svg></span><span class="rail-label">Sandbox</span><span class="rail-badge" id="rail-sandbox-badge" hidden></span>
     </button>
@@ -274,6 +277,7 @@
       </section>
         <section class="panel" id="panel-org" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-memos" hidden aria-labelledby="drawer-title"></section>
+        <section class="panel panel-trace" id="panel-trace" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-sandbox" hidden aria-labelledby="drawer-title"></section>
         <section class="panel" id="panel-repo" hidden aria-labelledby="drawer-title"></section>
         <section class="panel verdict" id="verdict" hidden aria-label="Verdict"></section>

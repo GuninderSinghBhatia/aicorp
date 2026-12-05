@@ -15,8 +15,6 @@ from aicorp.models.run import Run
 
 @pytest.fixture
 def client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("AICORP_SANDBOX", "subprocess")
-    settings.sandbox = "subprocess"
     app = create_app(settings, fake=True, demo="todo", poll_interval_s=0.02)
     with TestClient(app, base_url="http://127.0.0.1") as c:
         yield c
