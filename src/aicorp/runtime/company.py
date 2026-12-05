@@ -18,6 +18,8 @@ from aicorp.models.org import SYSTEM, OrgProposal
 from aicorp.models.run import Run, RunStatus, Verdict
 from aicorp.roles import ceo as ceo_role
 from aicorp.runtime import modes
+
+from aicorp.roles import personas
 from aicorp.runtime.graph import build_graph, graph_config
 from aicorp.runtime.run_ops import end_run, latest_event, run_settings
 from aicorp.services import Services
@@ -75,7 +77,7 @@ class Company:
         modes.record_mode(s, run.id, wm)
         ceo = ceo_role.ceo_agent_spec(run.id, run_settings(s.settings, run))
         ceo = ceo.model_copy(update={"tools": modes.tools_for_mode(ceo.role, ceo.tools, wm)})
-        s.store.add_agent(ceo, actor_id=SYSTEM)
+        personas.hire(s.store, ceo, actor_id=SYSTEM)
         s.workspaces.create(run.id)
         initial: dict[str, Any] = {
             "run_id": run.id,

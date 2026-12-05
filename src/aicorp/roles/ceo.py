@@ -268,7 +268,10 @@ def build_plan_messages(goal: str, template: dict[str, Any], *, mode: str = "pro
         f"{lim['max_depth']} (you are depth 0, your seats depth 1, their hires depth 2), "
         f"at most {lim['max_agents']} agents in the company (counting you, the tester and "
         f"HR), at most {lim['max_children_per_agent']} sub-agents per seat. Give can_hire "
-        "only to seats whose work may need help, and give them budget for it."
+        "only to seats whose work may need help, and give them budget for it.\n\n"
+        "Personas: give each seat a persona (a first name, a voice in a few words, at most "
+        "two small quirks, a tone with colleagues and one with the owner). Make every seat "
+        "sound different. A persona is style only: it never changes the work."
     )
     human = (
         f"Owner's goal:\n{goal}\n\n"
@@ -699,5 +702,6 @@ def team_agent_specs(
             can_hire=r.can_hire,
             max_children=r.max_children,
             depth=1,
+            persona=r.persona,
         ))
     return specs

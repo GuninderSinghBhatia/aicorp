@@ -6,7 +6,8 @@ export const PREF_DEFAULTS = Object.freeze({
   names: true, // name tags under people
   bubbles: true, // speech bubbles
   pet: true, // the office cat
-  sounds: false, // soft chimes for memos, "needs you" and the run ending
+  sounds: false, // soft chimes: a decision for you, a budget block, the run ending
+  voice: false, // read an open meeting room aloud (never without opening a room)
   idleLife: true, // break-room people sip coffee and chat
   workMode: "project", // prompt bar: "project" (build a project) or "tasks" (complete tasks)
   workStyle: "one_shot", // projects: "one_shot" or "versions"

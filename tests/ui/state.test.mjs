@@ -26,7 +26,7 @@ const SNAPSHOT_KEYS = [
 ];
 const AGENT_KEYS = [
   "id", "name", "role", "team", "parent_id", "reports_to", "protected", "budget_usd", "spent_usd",
-  "status", "unread", "last_active_seq", "blocked_seq", "activity",
+  "status", "unread", "last_active_seq", "blocked_seq", "activity", "persona",
 ];
 const MEMO_KEYS = ["id", "seq", "kind", "from_id", "to_id", "subject", "body", "artifact_refs", "thread_id", "read"];
 const TRANSCRIPT_KEYS = ["seq", "round", "speaker", "text"];
@@ -336,7 +336,7 @@ test("edge cases: missing keys, no seq, re-hire in place, reparent, rejected run
   assert.deepEqual(
     { ...s.agents.c },
     { id: "c", name: "", role: "", team: "", parent_id: null, reports_to: "", protected: false, budget_usd: 0,
-      spent_usd: 0, status: "active", unread: 0, last_active_seq: 0, blocked_seq: 0, activity: "idle" },
+      spent_usd: 0, status: "active", unread: 0, last_active_seq: 0, blocked_seq: 0, activity: "idle", persona: null },
   );
   assert.equal(s.event_count, 5);
 

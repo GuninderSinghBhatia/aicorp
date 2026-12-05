@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS agents (
     created_at     TEXT NOT NULL,
     last_active_at TEXT NOT NULL,
     last_active_superstep INTEGER NOT NULL DEFAULT 0,
+    persona_json   TEXT,
     UNIQUE (run_id, name)
 );
 

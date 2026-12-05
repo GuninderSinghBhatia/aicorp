@@ -1137,3 +1137,21 @@ body.replaying .agent-card { bottom: 168px; }
 .tk-col[data-col="passed"] { background: #dfe9fb; }
 .tk-col[data-col="failed"] { background: #f6d6d2; }
 .tk-fail { font-size: 12px; color: var(--blocked-ink); }
+
+/* ---- listening in and personas (docs/agent-voice-and-meetings.md) ---- */
+.live-dot {
+  display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: middle;
+  background: var(--working); box-shadow: 0 0 0 2px var(--working-soft);
+  animation: live-pulse 1.6s steps(2, end) infinite;
+}
+@keyframes live-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.room-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.room-tab { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.room-tab[aria-selected="true"] { background: var(--owner-soft); }
+.room-tab .chip { margin-left: 4px; }
+.ac-persona { margin: 4px 0 0; font-size: 12px; }
+.persona-dialog { width: min(440px, calc(100vw - 24px)); }
+.persona-dialog .field { display: grid; gap: 2px; margin: 6px 0; font-size: 13px; }
+.persona-dialog .field input { font: inherit; padding: 4px 6px; border: 2px solid var(--ink); background: #fffbf1; }
+.persona-dialog .field input[type="number"] { width: 5em; display: inline-block; }

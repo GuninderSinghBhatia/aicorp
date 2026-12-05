@@ -165,4 +165,9 @@ def build_turn_messages(
         files_text += f"\n... and {more} more"
     if UNTRUSTED_RULE:
         lines.append(UNTRUSTED_RULE)
+    if agent.persona is not None and "send_memo" in agent.tools:
+        # Style for the `say` line only; the work above stays as written.
+        from aicorp.roles.personas import style_block
+
+        lines += ["", style_block(agent.persona)]
     return [SystemMessage(content="\n".join(lines)), HumanMessage(content=f"{inbox_text}\n\n{files_text}")]

@@ -34,7 +34,10 @@ from aicorp.api.schemas import (
 )
 from aicorp.desktop import is_desktop
 from aicorp.errors import AicorpError, NotFound
+from aicorp.meetings import rooms
 from aicorp.models.events import Event
+from aicorp.models.org import AgentSpec
+from aicorp.models.persona import Persona
 
 if TYPE_CHECKING:
     from aicorp.api.contracts import RunController
@@ -70,7 +73,8 @@ def _resume_seq(after_seq: int, last_event_id: str | None) -> int:
 
 async def event_stream(store: Store, run_id: str, after_seq: int,
                        poll_interval_s: float,
-                       busy: Callable[[str], bool] | None = None) -> AsyncIterator[str]:
+                       busy: Callable[[str], bool] | None = None,
+                       shape: Callable[[Event], Event] | None = None) -> AsyncIterator[str]:
     """Yield SSE frames for the run's events after after_seq, in seq order; ping while idle;
     `end` once the run is over and its terminal event (run.finished / run.failed) has been
     sent. A few events (e.g. the final hr.report) follow the terminal event while the
@@ -83,7 +87,8 @@ async def event_stream(store: Store, run_id: str, after_seq: int,
         batch = await asyncio.to_thread(store.events.query, run_id, after_seq=last)
         for event in batch:
             last = event.seq or last
-            yield sse_frame(str(event.type), json.dumps(event_json(event)), last)
+            shown = shape(event) if shape is not None else event
+            yield sse_frame(str(event.type), json.dumps(event_json(shown)), last)
         if batch:
             last_sent = last_event_at = time.monotonic()
             continue  # drain everything already written before deciding to end
@@ -254,8 +259,8 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     def get_events(run_id: str, after_seq: int = Query(0, ge=0),
                    limit: int = Query(5000, ge=1, le=50000)) -> list[dict[str, Any]]:
         _known(run_id)
-        return [event_json(e) for e in store.events.query(run_id, after_seq=after_seq,
-                                                          limit=limit)]
+        events = store.events.query(run_id, after_seq=after_seq, limit=limit)
+        return [event_json(e) for e in rooms.for_office(events, settings)]
 
     @app.get("/api/runs/{run_id}/stream")
     def stream(run_id: str, after_seq: int = Query(0, ge=0),
@@ -263,7 +268,8 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         _known(run_id)
         start = _resume_seq(after_seq, last_event_id)
         return StreamingResponse(
-            event_stream(store, run_id, start, poll_interval_s, busy=ctl.busy),
+            event_stream(store, run_id, start, poll_interval_s, busy=ctl.busy,
+                         shape=None if settings.meetings_listen_default else rooms.quiet),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -284,11 +290,79 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
 
         _known(run_id)
         try:
-            snap = replay.snapshot(store.events.query(run_id), at_seq=at_seq)
+            snap = replay.snapshot(rooms.for_office(store.events.query(run_id), settings),
+                                   at_seq=at_seq)
         except NotImplementedError:
             return JSONResponse({"detail": "snapshot is not implemented yet"},
                                 status_code=501)
         return snap.model_dump(mode="json")
+
+    # ---- listening in (docs/agent-voice-and-meetings.md) ------------------------------
+    @app.get("/api/meetings/settings")
+    def meeting_settings() -> dict[str, Any]:
+        return {
+            "listen_default": settings.meetings_listen_default,
+            "stream_on_room_click": True,
+            "voice_playback": settings.meetings_voice_playback,
+            "transcript_store": True,  # the event log always keeps every line
+            "notify_human_only_on": list(settings.meetings_notify_on),
+        }
+
+    @app.get("/api/runs/{run_id}/rooms")
+    def list_rooms(run_id: str) -> list[dict[str, Any]]:
+        _known(run_id)
+        return rooms.list_rooms(store.events.query(run_id), store.get_run(run_id).status)
+
+    def _room(run_id: str, room_id: str) -> None:
+        _known(run_id)
+        if not rooms.known_room(store.events.query(run_id), room_id):
+            raise NotFound(f"room {room_id} in run {run_id}")
+
+    @app.get("/api/runs/{run_id}/rooms/{room_id}/transcript")
+    def room_transcript(run_id: str, room_id: str) -> list[dict[str, Any]]:
+        _room(run_id, room_id)
+        return rooms.room_lines(store.events.query(run_id), room_id,
+                                rooms.voices(store, run_id))
+
+    @app.get("/api/runs/{run_id}/rooms/{room_id}/stream")
+    def room_stream(run_id: str, room_id: str, after_seq: int = Query(0, ge=0),
+                    last_event_id: str | None = Header(None)) -> StreamingResponse:
+        _room(run_id, room_id)
+        start = _resume_seq(after_seq, last_event_id)
+        return StreamingResponse(
+            rooms.room_stream(store, run_id, room_id, start, poll_interval_s, busy=ctl.busy),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # ---- personas: style only, stored with the org chart; the owner may edit them ----
+    def _agent(run_id: str, agent_id: str) -> AgentSpec:
+        _known(run_id)
+        agent = store.get_agent(agent_id)
+        if agent.run_id != run_id:
+            raise NotFound(f"agent {agent_id} in run {run_id}")
+        return agent
+
+    @app.get("/api/runs/{run_id}/agents/{agent_id}/persona")
+    def get_persona(run_id: str, agent_id: str) -> dict[str, Any]:
+        agent = _agent(run_id, agent_id)
+        return {"agent": agent.name,
+                "persona": agent.persona.model_dump(mode="json") if agent.persona else None}
+
+    @app.put("/api/runs/{run_id}/agents/{agent_id}/persona")
+    def put_persona(run_id: str, agent_id: str, persona: Persona) -> dict[str, Any]:
+        from aicorp.models.org import OWNER
+        from aicorp.roles.personas import duplicate_of
+
+        agent = _agent(run_id, agent_id)
+        clash = duplicate_of(persona, [(a.name, a.persona) for a in store.list_agents(run_id)
+                                       if a.persona is not None and a.id != agent.id])
+        updated = store.set_agent_persona(agent.id, persona, actor_id=OWNER,
+                                          reason="edited by the owner")
+        return {"agent": updated.name,
+                "persona": updated.persona.model_dump(mode="json") if updated.persona else None,
+                "warning": (f"sounds a lot like {clash}; that's allowed, but they may be "
+                            "hard to tell apart") if clash else None}
 
     @app.post("/api/runs/{run_id}/approve", status_code=202, response_model=ActionAccepted)
     def approve(run_id: str, req: ApproveRequest) -> ActionAccepted:

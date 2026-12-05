@@ -43,6 +43,7 @@ class AgentView(BaseModel):
     last_active_seq: int = 0
     blocked_seq: int = 0
     activity: Activity = "idle"  # derived when the snapshot is read (docs/event-stream.md 3)
+    persona: dict[str, Any] | None = None  # style only (models/persona.py)
 
 
 class MemoView(BaseModel):
@@ -230,8 +231,19 @@ def _agent_hired(snap: CompanySnapshot, event: Event, seq: int, p: dict[str, Any
         parent_id=None if parent is None else str(parent),
         reports_to=_text(p, "reports_to"), protected=p.get("protected") is True,
         budget_usd=_num(p.get("budget_usd")), spent_usd=0.0, status="active", unread=0,
-        last_active_seq=0, blocked_seq=0,
+        last_active_seq=0, blocked_seq=0, persona=_persona(p.get("persona")),
     )
+
+
+def _persona(value: Any) -> dict[str, Any] | None:
+    return copy.deepcopy(value) if isinstance(value, dict) else None
+
+
+def _persona_updated(snap: CompanySnapshot, event: Event, seq: int,
+                     p: dict[str, Any]) -> None:
+    agent = snap.agents.get(event.target_id or "")
+    if agent is not None and isinstance(p.get("persona"), dict):
+        agent.persona = _persona(p.get("persona"))
 
 
 def _agent_status(status: Literal["active", "idle", "retired"]) -> _Handler:
@@ -370,6 +382,7 @@ _HANDLERS: dict[EventType, _Handler] = {
     EventType.BUDGET_CHARGED: _budget_charged,
     EventType.BUDGET_ALLOCATED: _budget_allocated,
     EventType.AGENT_REPARENTED: _agent_reparented,
+    EventType.PERSONA_UPDATED: _persona_updated,
     EventType.LLM_CALL: _active,
     EventType.TOOL_CALL: _active,
     EventType.TOOL_DENIED: _tool_denied,

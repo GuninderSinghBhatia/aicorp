@@ -152,9 +152,10 @@ class InMemoryStore:
         if self.get_agent_by_name(spec.run_id, spec.name):
             raise ValueError(f"duplicate agent name {spec.name}")
         self.agents[spec.id] = spec
+        from aicorp.bus.store import hired_payload
+
         self.events.emit(spec.run_id, EventType.AGENT_HIRED, actor_id, target_id=spec.id,
-                         payload=spec.model_dump(include={"name", "role", "team", "parent_id",
-                                 "reports_to", "tools", "model", "budget_usd", "depth", "protected"}))
+                         payload=hired_payload(spec))
         return spec
 
     def get_agent(self, agent_id: str) -> AgentSpec:
@@ -203,6 +204,16 @@ class InMemoryStore:
             self.agents[agent_id] = a
             self.events.emit(a.run_id, EventType.BUDGET_ALLOCATED, actor_id, target_id=agent_id,
                              payload={"name": a.name, "old": old.budget_usd, "new": budget_usd,
+                                      "reason": reason})
+        return a
+
+    def set_agent_persona(self, agent_id: str, persona: Any, *, actor_id: str,
+                          reason: str) -> AgentSpec:
+        with self._lock:
+            a = self.get_agent(agent_id).model_copy(update={"persona": persona})
+            self.agents[agent_id] = a
+            self.events.emit(a.run_id, EventType.PERSONA_UPDATED, actor_id, target_id=agent_id,
+                             payload={"name": a.name, "persona": persona.model_dump(mode="json"),
                                       "reason": reason})
         return a
 

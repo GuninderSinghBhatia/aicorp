@@ -96,6 +96,10 @@ class EventType(StrEnum):
     TASK_VERDICT = "task.verdict"  # task_id, passed, failures, attempt, commit
     TASK_FAILED = "task.failed"  # task_id, reason (out of attempts)
 
+    # Agent voice (2026-12-04, docs/agent-voice-and-meetings.md)
+    PERSONA_UPDATED = "persona.updated"  # payload: name, persona, reason (HR or the owner)
+    AGENT_SAID = "agent.said"  # a memo's short human-voice line: room, speaker, text, memo_ids
+
 
 class Event(BaseModel):
     """One immutable fact. `seq` is assigned by the store on append (monotonic per DB);

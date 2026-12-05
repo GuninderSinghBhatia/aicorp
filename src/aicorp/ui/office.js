@@ -12,6 +12,7 @@ export const EVENT_TYPES = [
   "budget.charged", "budget.warning", "budget.exceeded", "budget.allocated",
   "freeze.on", "freeze.off",
   "meeting.started", "meeting.message", "meeting.decision",
+  "persona.updated", "agent.said",
   "human.interrupt", "human.reply", "killswitch.engaged",
   "hr.report", "template.saved", "eval.hidden_tests",
   "sandbox.started", "sandbox.killed", "sandbox.closed",

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -117,6 +118,16 @@ class Settings(BaseModel):
     meeting_triggers: list[str] = Field(
         default_factory=lambda: ["after_planning", "first_build", "before_delivery"])
     meeting_max_rounds: int = 1  # work modes: one short round, agents only
+    # Listening in (docs/agent-voice-and-meetings.md). False: agents' chatter (meeting
+    # lines, memo `say` lines) never rides the office's event stream; the owner opens a room
+    # to stream it. Transcripts are always kept in the event log for replay.
+    meetings_listen_default: bool = False
+    # "opt_in": read aloud only after the owner turns it on; "off": never.
+    meetings_voice_playback: Literal["opt_in", "off"] = "opt_in"
+    # The only things that alert the owner (chime / badge): a decision they must make, a
+    # budget block or hiring freeze, and the task being done.
+    meetings_notify_on: list[str] = Field(
+        default_factory=lambda: ["decision_needed", "budget_block", "task_done"])
     # Share of the tester's acceptance tests kept hidden from the team.
     hidden_test_fraction: float = 0.5
 
@@ -230,6 +241,10 @@ class Settings(BaseModel):
                 s.role_models.pop(role, None)  # "everyone else" means the routed roles too
         if (mt := os.environ.get("AICORP_MEETINGS")) is not None:
             s.meeting_triggers = [t.strip() for t in mt.split(",") if t.strip()]
+        if (ld := os.environ.get("AICORP_MEETINGS_LISTEN_DEFAULT")) is not None:
+            s.meetings_listen_default = ld.strip().lower() in ("1", "true", "yes", "on")
+        if os.environ.get("AICORP_MEETINGS_VOICE", "").strip().lower() == "off":
+            s.meetings_voice_playback = "off"
         if url := os.environ.get("AICORP_DATABASE_URL"):
             s.database_url = url
         if fb := os.environ.get("AICORP_MODEL_FALLBACK"):
