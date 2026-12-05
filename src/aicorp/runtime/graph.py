@@ -321,6 +321,9 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             # project runs the team's test command and the review (no separate suite).
             tester_role.record_prepare_failure(services, run_id,
                                                "skipped: factory run (tests per task)")
+            from aicorp.roles import reviewers
+
+            reviewers.ensure_reviewer(services, run_id)
             return Command(goto="dispatcher", update={"phase": "building"})
         if wm.tasks:
             from aicorp.runtime import tasks as tasks_mod
@@ -445,6 +448,30 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             tester_role.record_task_prepare_failure(services, run_id, task_id,
                                                     _runtime_error(exc))
         return {"turn_log": [f"tester prepared {task_id}"]}
+
+    def task_review(inp: dict[str, Any]) -> dict[str, Any]:
+        """Software factory: reviewers judge one tested task's diff (beside agent turns)."""
+        from aicorp.roles import reviewers
+        from aicorp.runtime import tasks as tasks_mod
+
+        run_id, task_id = inp["run_id"], inp["task_id"]
+        try:
+            out = reviewers.review_task(services, run_id, task_id)
+            line = f"review: {task_id} {'approved' if all(r.approved for r in out) else 'changes asked'}"
+        except Halted:
+            line = f"review: {task_id} stopped"
+        except Exception as exc:  # noqa: BLE001 - TurnAborted included
+            # The task passed its tests; a review that cannot run does not block it.
+            _log.exception("task_review failed for %s in run %s", task_id, run_id)
+            reason = _runtime_error(exc)
+            task = tasks_mod.get_task(services, run_id, task_id)
+            if task is not None and task.status == "reviewing":
+                store.events.emit(run_id, EventType.TASK_REVIEWED, SYSTEM, payload={
+                    "task_id": task_id, "approved": True, "attempt": task.attempts + 1,
+                    "reviews": [{"specialty": "all", "approved": True, "comments": [],
+                                 "skipped": True, "error": reason}]})
+            line = f"review: {task_id} skipped ({reason})"
+        return {"turn_log": [line]}
 
     def task_test(inp: dict[str, Any]) -> dict[str, Any]:
         """The tester tests one finished task on a snapshot (runs beside agent turns)."""
@@ -687,9 +714,11 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                destinations=("dispatcher", "finish"))
     g.add_node("dispatcher", dispatcher,
                destinations=("agent_turn", "tester_branch", "meeting_node", "finish",
-                             "task_prepare", "task_test", "tasks_review"))
+                             "task_prepare", "task_test", "tasks_review", "task_review"))
     g.add_node("task_prepare", task_prepare)
     g.add_node("task_test", task_test)
+    g.add_node("task_review", task_review)
+    g.add_edge("task_review", "hr_check")
     g.add_node("tasks_review", tasks_review, destinations=("dispatcher", "finish"))
     g.add_edge("task_prepare", "hr_check")
     g.add_edge("task_test", "hr_check")

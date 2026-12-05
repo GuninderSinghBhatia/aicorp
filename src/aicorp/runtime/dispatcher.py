@@ -125,6 +125,10 @@ def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
              for tid in prepare]
     sends += [Send("task_test", {"run_id": run_id, "task_id": tid, "superstep": superstep})
               for tid in test]
+    if fac:  # software factory: review tested tasks
+        sends += [Send("task_review", {"run_id": run_id, "task_id": t.id,
+                                       "superstep": superstep})
+                  for t in board if t.status == "reviewing"]
     if not sends and not ready:
         if tasks_mod.board_complete(board) and fac:
             return _factory_done(services, run_id, board, superstep)

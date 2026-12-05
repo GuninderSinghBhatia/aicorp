@@ -146,3 +146,121 @@ def test_deps_check_off_skips(settings: Settings, monkeypatch: pytest.MonkeyPatc
 @pytest.fixture(autouse=True)
 def _no_registry_cache() -> None:
     deps_check._CACHE.clear()
+
+
+# ---- Task 7: specialist reviewers --------------------------------------------------------
+
+from typing import Any  # noqa: E402
+
+from langchain_core.messages import AIMessage  # noqa: E402
+
+from aicorp.models.budget import Usage  # noqa: E402
+from aicorp.roles import reviewers  # noqa: E402
+from aicorp.runtime.llm import LLMResponse  # noqa: E402
+
+
+class _Reviews:
+    """Answers submit_review calls from a queue; records each prompt."""
+
+    def __init__(self, *replies: dict[str, Any] | None) -> None:
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    def call(self, agent, messages, tools):  # noqa: ANN001, ANN201
+        names = [t.get("function", t)["name"] for t in tools]
+        if reviewers.SUBMIT_REVIEW in names:
+            self.prompts.append("\n".join(str(m.content) for m in messages))
+            reply = self.replies.pop(0) if self.replies else {"approved": True, "comments": []}
+            if reply is None:
+                return LLMResponse(message=AIMessage(content="looks fine"),
+                                   usage=Usage(tokens_in=1, tokens_out=1), model=agent.model)
+            return LLMResponse(message=AIMessage(content="", tool_calls=[{
+                "name": reviewers.SUBMIT_REVIEW, "args": reply, "id": "r", "type": "tool_call"}]),
+                usage=Usage(tokens_in=10, tokens_out=10), model=agent.model)
+        return LLMResponse(message=AIMessage(content="ok"), usage=Usage(tokens_in=1, tokens_out=1),
+                           model=agent.model)
+
+
+def _reviewing(settings: Settings, llm: _Reviews, size: str | None = None):  # noqa: ANN202
+    s, rid, ceo, tester, b = factory_run(settings, llm=llm)
+    if size:
+        s.store.events.emit(rid, EventType.RUN_TRIAGED, SYSTEM, payload={
+            "size": size, "reason": "r", "brief": {}})
+    _done(s, rid, b, {"app.py": "def add(a, b):\n    return a + b\n"})
+    s.store.events.emit(rid, EventType.TASK_VERDICT, tester.id, payload={
+        "task_id": "T1", "passed": True, "failures": [], "attempt": 1, "commit": "x"})
+    assert tasks_mod.get_task(s, rid, "T1").status == "reviewing"
+    return s, rid, ceo, b
+
+
+BLOCKER = {"approved": False, "comments": [
+    {"file": "app.py", "line": 2, "severity": "blocker", "text": "no input validation"}]}
+
+
+def test_specialties_by_size() -> None:
+    assert reviewers.specialties("medium") == ["all"]
+    assert reviewers.specialties("small") == ["all"]
+    assert reviewers.specialties("large") == ["security", "tests", "style", "performance"]
+
+
+def test_medium_has_one_combined_review(settings: Settings) -> None:
+    llm = _Reviews()
+    s, rid, _, _ = _reviewing(settings, llm, size="medium")
+    out = reviewers.review_task(s, rid, "T1")
+    assert [r.specialty for r in out] == ["all"] and out[0].approved
+    assert tasks_mod.get_task(s, rid, "T1").status == "merging"
+    assert "Find security problems" in llm.prompts[0] and "avoidable slowness" in llm.prompts[0]
+
+
+def test_large_has_four_specialist_reviews(settings: Settings) -> None:
+    llm = _Reviews()
+    s, rid, _, _ = _reviewing(settings, llm, size="large")
+    out = reviewers.review_task(s, rid, "T1")
+    assert [r.specialty for r in out] == ["security", "tests", "style", "performance"]
+    hand = [e.payload for e in s.store.events.query(rid, types=[EventType.HANDOFF])
+            if e.payload["schema"] == "Review"]
+    assert len(hand) == 4
+
+
+def test_blocker_rejects_and_memos_builder(settings: Settings) -> None:
+    llm = _Reviews(BLOCKER)
+    s, rid, _, b = _reviewing(settings, llm, size="medium")
+    out = reviewers.review_task(s, rid, "T1")
+    assert not out[0].approved
+    t = tasks_mod.get_task(s, rid, "T1")
+    assert (t.status, t.attempts) == ("assigned", 1)
+    assert any("app.py:2: no input validation" in f for f in t.failures)
+    memo = [m for m in s.store.unread_memos(b.id) if m.kind == "review"][-1]
+    assert "app.py:2" in memo.body and "task_done" in memo.body
+
+
+def test_minor_only_approves(settings: Settings) -> None:
+    llm = _Reviews({"approved": False, "comments": [
+        {"file": "app.py", "severity": "minor", "text": "name could be clearer"}]})
+    s, rid, _, _ = _reviewing(settings, llm, size="medium")
+    assert reviewers.review_task(s, rid, "T1")[0].approved
+    assert tasks_mod.get_task(s, rid, "T1").status == "merging"
+
+
+def test_no_tool_call_counts_as_approved(settings: Settings) -> None:
+    s, rid, _, _ = _reviewing(settings, _Reviews(None), size="medium")
+    [r] = reviewers.review_task(s, rid, "T1")
+    assert r.approved
+    [ev] = s.store.events.query(rid, types=[EventType.TASK_REVIEWED])
+    assert ev.payload["reviews"][0]["skipped"] is True
+
+
+def test_reviewer_sees_diff_as_untrusted(settings: Settings) -> None:
+    llm = _Reviews()
+    s, rid, _, _ = _reviewing(settings, llm, size="medium")
+    reviewers.review_task(s, rid, "T1")
+    p = llm.prompts[0]
+    assert "+def add(a, b):" in p and "untrusted" in p.lower()
+    assert "do one" in p  # the task spec
+
+
+def test_reviewer_seat_is_independent(settings: Settings) -> None:
+    s, rid, ceo, _ = _reviewing(settings, _Reviews(), size="medium")
+    rev = reviewers.ensure_reviewer(s, rid)
+    assert rev.role == "reviewer" and rev.protected and rev.parent_id is None
+    assert reviewers.ensure_reviewer(s, rid).id == rev.id  # one seat

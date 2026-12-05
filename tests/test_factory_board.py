@@ -250,3 +250,13 @@ def test_board_with_no_merged_task_fails_run(settings: Settings) -> None:
     assert cmd.goto == "finish"
     run = s.store.get_run(rid)
     assert (run.status, run.failure_reason) == ("failed", "no_task_passed")
+
+
+def test_dispatch_sends_reviews(settings: Settings) -> None:
+    from aicorp.runtime.dispatcher import dispatch
+
+    s, rid, _, _ = _factory_run(settings, [_plan("a")])
+    for e in _through_merge("T1")[:3]:
+        s.store.events.emit(rid, e.type, SYSTEM, payload=e.payload)
+    cmd = dispatch(s, {"run_id": rid, "superstep": 0})
+    assert [x.arg["task_id"] for x in cmd.goto if x.node == "task_review"] == ["T1"]
