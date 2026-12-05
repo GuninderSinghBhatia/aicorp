@@ -4,13 +4,16 @@ task_done for builders and fixers. Agents only get them in a tasks run
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
-from aicorp.runtime import factory as _factory
 from aicorp.errors import ToolDenied
 from aicorp.models.events import EventType
+from aicorp.models.handoffs import TaskHandoff
 from aicorp.models.memos import Memo
 from aicorp.models.org import TaskPlan
+from aicorp.runtime import factory as _factory
 from aicorp.runtime import tasks as tasks_mod
 from aicorp.tools.base import ToolContext, ToolSpec
 
@@ -28,8 +31,19 @@ class AddTasksArgs(BaseModel):
 
 
 class TaskDoneArgs(BaseModel):
+    """The TaskHandoff fields (models/handoffs.py); only task_id and summary required."""
+
     task_id: str
     summary: str = Field(description="What you built and where (paths).")
+    files_changed: list[str] = Field(default_factory=list)
+    tests_run: list[str] = Field(default_factory=list,
+                                 description="Every test command you ran and its result.")
+    confidence: Literal["low", "medium", "high"] = Field(
+        default="medium", description="How sure you are it meets the spec.")
+    assumptions: list[str] = Field(default_factory=list,
+                                   description="Choices the spec left open that you made.")
+    questions: list[str] = Field(default_factory=list,
+                                 description="Open questions for the CEO, if any.")
 
 
 def _task(ctx: ToolContext, task_id: str) -> tasks_mod.Task:
@@ -96,6 +110,9 @@ def _task_done(ctx: ToolContext, args: TaskDoneArgs) -> str:
     ctx.services.store.events.emit(ctx.run_id, EventType.TASK_DONE, ctx.agent.id, payload={
         "task_id": task.id, "agent_id": ctx.agent.id, "summary": args.summary.strip()[:1000],
         "commit": commit})
+    if _factory.is_factory(ctx.services, ctx.run_id):
+        _factory.task_done_handoff(ctx.services, ctx.run_id, ctx.agent,
+                                   TaskHandoff(**args.model_dump()))
     return f"task {task.id} handed to the tester (commit {str(commit)[:8]})"
 
 

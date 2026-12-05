@@ -179,6 +179,11 @@ class _Fold:
             self.agent(e.target_id)["status"] = "active"
         elif t == EventType.MEMO_SENT:
             self._memo(e, p)
+        elif t == EventType.HANDOFF:  # software factory: a typed hand-over
+            self.edges.append(self._edge(
+                e, "handoff", _s(p.get("from_id")) or e.actor_id,
+                _s(p.get("to_id")) or (e.target_id or ""), reason=_s(p.get("schema")),
+                task_id=_s(p.get("task_id")) or None))
         elif t == EventType.LLM_CALL:
             self._llm(e, p)
         elif t == EventType.TOOL_CALL:

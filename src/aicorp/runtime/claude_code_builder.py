@@ -85,9 +85,36 @@ folder (your current directory) with your own tools. Build the real thing.
 - End your final message with one line, exactly one of:
   STATUS: DONE
   STATUS: BLOCKED: <what you need, in one sentence>
+- Before you use a library, confirm it exists and has the API you need (`pip index
+  versions <name>`, `npm view <name> version`, or read its installed source). Never
+  invent package names or functions.
 """
 
+# Software factory (docs/software-factory.md): a builder on a factory task hands it over
+# with a typed TaskHandoff, written as one line before the STATUS line.
+FACTORY_RULES = """Software factory: you are building ONE task on its own branch.
+When the task is finished and its tests pass, end with a hand-over line, then the STATUS:
+HANDOFF {"summary": "...", "files_changed": ["..."], "tests_run": ["<command>: <result>"], "confidence": "low|medium|high", "assumptions": ["..."], "questions": ["..."]}
+STATUS: DONE
+List every test command you ran in tests_run. If the spec is unclear and you cannot make
+a safe choice, end with STATUS: BLOCKED and a line `QUESTION: <your question>` instead."""
+
+HANDOFF_RE = re.compile(r"^\s*HANDOFF\s+(\{.*\})\s*$", re.MULTILINE)
+QUESTION_RE = re.compile(r"^\s*QUESTION:\s*(.+)$", re.MULTILINE)
+
 Runner = Callable[..., Any]
+
+
+def parse_handoff(result: str) -> dict[str, Any] | None:
+    """The last `HANDOFF {json}` line of a builder's result, or None."""
+    for raw in reversed(HANDOFF_RE.findall(result or "")):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
 
 
 def applies(services: "Services", agent: AgentSpec, model: str) -> bool:
@@ -197,6 +224,10 @@ def build_prompt(services: "Services", run_id: str, agent: AgentSpec, inbox: Seq
         parts.append("New memos (from your company; follow the work they assign):\n" + memos)
     else:
         parts.append("No new memos. Continue the work and finish it.")
+    from aicorp.runtime import factory
+
+    if factory.is_factory(services, run_id) and factory.agent_task(services, run_id, agent.id):
+        parts.append(FACTORY_RULES)
     parts.append("When you finish this turn, end with the STATUS line.")
     return "\n\n".join(parts)
 
@@ -311,6 +342,8 @@ def _report(services: "Services", run_id: str, agent: AgentSpec, status: str, wh
 
     store = services.store
     body = redact(result[-RESULT_CHARS:] if len(result) > RESULT_CHARS else result)
+    if _factory_report(services, run_id, agent, status, result, body):
+        return
     if status == "DONE" and llm_router.run_size(services, run_id) == "small":
         store.declare_done(run_id, actor_id=agent.id,
                            summary=redact(f"{agent.name} finished: {body[-500:]}"))
@@ -322,6 +355,41 @@ def _report(services: "Services", run_id: str, agent: AgentSpec, status: str, wh
         status, f"{agent.name}: turn finished")
     store.send_memo(Memo(run_id=run_id, kind="status", from_id=agent.id, to_id=agent.reports_to,
                          subject=subject, body=body or "(no summary)"))
+
+
+def _factory_report(services: "Services", run_id: str, agent: AgentSpec, status: str,
+                    result: str, body: str) -> bool:
+    """A factory builder's turn on its task: DONE hands the task over (task_done with the
+    HANDOFF block, or the result's tail as the summary); BLOCKED with a QUESTION asks the
+    CEO. True when handled here."""
+    from aicorp.runtime import factory
+    from aicorp.tools.base import ToolContext
+
+    if status not in ("DONE", "BLOCKED") or not factory.is_factory(services, run_id):
+        return False
+    task = factory.agent_task(services, run_id, agent.id)
+    if task is None or task.status != "assigned":
+        return False
+    ctx = ToolContext(services=services, run_id=run_id, agent=agent)
+    if status == "DONE":
+        data = parse_handoff(result) or {}
+        args = {k: v for k, v in data.items() if k in (
+            "summary", "files_changed", "tests_run", "confidence", "assumptions", "questions")}
+        if not str(args.get("summary") or "").strip():
+            args["summary"] = body[-500:] or "(no summary)"
+        if args.get("confidence") not in ("low", "medium", "high"):
+            args.pop("confidence", None)
+        res = services.tools.execute(ctx, "task_done", {"task_id": task.id, **args})
+        if not res.ok:  # e.g. a malformed field: hand over with the summary alone
+            res = services.tools.execute(ctx, "task_done", {
+                "task_id": task.id, "summary": str(args["summary"])[:1000]})
+        return res.ok
+    match = QUESTION_RE.findall(result or "")
+    if not match:
+        return False
+    res = services.tools.execute(ctx, "ask_question", {
+        "task_id": task.id, "question": match[-1].strip()[:2000]})
+    return res.ok
 
 
 def _preview(text: str, limit: int = 500) -> str:

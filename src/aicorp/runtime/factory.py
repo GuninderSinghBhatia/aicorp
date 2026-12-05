@@ -11,7 +11,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pydantic import BaseModel
+
 from aicorp.models.events import EventType
+from aicorp.models.handoffs import TaskHandoff
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec
 
@@ -159,6 +162,43 @@ def auto_assign(services: Services, run_id: str) -> list[str]:
             return out
         assign(services, run_id, ready[0], free[0])
         out.append(ready[0].id)
+
+
+def handoff(services: Services, run_id: str, model: BaseModel, *, from_id: str,
+            to_id: str) -> None:
+    """Log a typed hand-over (models/handoffs.py) as a `handoff` event."""
+    data = model.model_dump(mode="json")
+    services.store.events.emit(run_id, EventType.HANDOFF, from_id, target_id=to_id,
+                               payload={"schema": type(model).__name__, "from_id": from_id,
+                                        "to_id": to_id, "task_id": data.get("task_id"),
+                                        "data": data})
+
+
+def _role_id(services: Services, run_id: str, role: str) -> str:
+    agent = next((a for a in services.store.list_agents(run_id) if a.role == role), None)
+    return agent.id if agent else SYSTEM
+
+
+def task_done_handoff(services: Services, run_id: str, builder: AgentSpec,
+                      h: TaskHandoff) -> None:
+    """The builder's TaskHandoff to the tester. Low confidence or open questions also
+    reach the CEO now, while the test runs (the test is not delayed)."""
+    handoff(services, run_id, h, from_id=builder.id, to_id=_role_id(services, run_id, "tester"))
+    if h.confidence == "low" or h.questions:
+        ceo = _role_id(services, run_id, "ceo")
+        if ceo != SYSTEM:
+            lines = [f"{builder.name} handed over task {h.task_id} with "
+                     f"{h.confidence} confidence."]
+            if h.assumptions:
+                lines.append("Assumptions:\n" + "\n".join(f"- {a}" for a in h.assumptions))
+            if h.questions:
+                lines.append("Questions:\n" + "\n".join(f"- {q}" for q in h.questions))
+            lines.append("The tester is testing it now. If an assumption is wrong, answer "
+                         "with answer_question (update_spec=true changes the task's spec).")
+            services.store.send_memo(Memo(
+                run_id=run_id, kind="question", from_id=builder.id, to_id=ceo,
+                subject=f"Check task {h.task_id}: {h.confidence} confidence"[:200],
+                body="\n\n".join(lines)))
 
 
 def factory_brief(goal: str, board_lines: str) -> str:
