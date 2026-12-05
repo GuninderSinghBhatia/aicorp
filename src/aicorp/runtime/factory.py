@@ -85,7 +85,7 @@ def workspace_for(services: Services, run_id: str, agent_id: str) -> Workspace:
 
 
 STOP_RULES = ("Stop and hand off when: your tests pass (call task_done), you are blocked "
-              "(ask the CEO), or you have tried the same fix twice.")
+              "(ask_question), or you have tried the same fix twice.")
 
 
 def task_memo_body(task: Task, *, branch: str, note: str = "", by: str = "") -> str:
@@ -394,3 +394,106 @@ def merge_failed(services: Services, run_id: str, task_id: str, reason: str) -> 
     if task is not None and task.status == "merging":
         _send_to_fixer(services, run_id, task, [f"(merge error: {reason[:200]})"],
                        "the merge failed")
+
+
+# -- Loops (Task 9): a repeat detector and a turn cap escalate a stuck task --
+
+ESCALATION_LEVELS = ("ceo", "owner")
+_HEX = re.compile(r"\b(0x)?[0-9a-f]{7,}\b", re.I)
+_NUM = re.compile(r"\d+")
+
+
+def fingerprint(failures: list[str]) -> str:
+    """The same failure modulo line numbers, counts and hex ids."""
+    import hashlib
+
+    norm = sorted(_NUM.sub("N", _HEX.sub("H", str(f).strip())) for f in failures)
+    return hashlib.sha1("\n".join(norm).encode("utf-8")).hexdigest()[:12]
+
+
+def _failure_events(services: Services, run_id: str, task_id: str) -> list[tuple[int, str]]:
+    """(seq, fingerprint) of the task's failed verdicts and rejected reviews, in order."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    out = []
+    for e in services.store.events.query(run_id, types=[EventType.TASK_VERDICT,
+                                                         EventType.TASK_REVIEWED]):
+        p = e.payload or {}
+        if p.get("task_id") != task_id:
+            continue
+        if e.type == EventType.TASK_VERDICT and not p.get("passed"):
+            out.append((e.seq or 0, fingerprint([str(f) for f in p.get("failures") or []])))
+        elif e.type == EventType.TASK_REVIEWED and not p.get("approved"):
+            out.append((e.seq or 0, fingerprint(tasks_mod._blockers(
+                [dict(r) for r in p.get("reviews") or []]))))
+    return out
+
+
+def _turns_since(services: Services, run_id: str, agent_id: str, after_seq: int) -> int:
+    return sum(1 for e in services.store.events.query(run_id, types=[EventType.LLM_CALL],
+                                                      after_seq=after_seq)
+               if e.actor_id == agent_id)
+
+
+def _escalate(services: Services, run_id: str, task: Task, level: str, reason: str,
+              fp: str) -> None:
+    services.store.events.emit(run_id, EventType.TASK_ESCALATED, SYSTEM, payload={
+        "task_id": task.id, "level": level, "reason": reason, "fingerprint": fp})
+    failures = "\n".join(f"- {f}" for f in task.failures) or "- (none recorded)"
+    last = [e.payload.get("data") or {} for e in services.store.events.query(
+        run_id, types=[EventType.HANDOFF]) if e.payload.get("schema") == "TaskHandoff"
+        and e.payload.get("task_id") == task.id]
+    handed = (f"\n\nThe builder's last hand-over: {last[-1].get('summary', '')}"
+              if last else "")
+    if level == "ceo":
+        ceo = _role_id(services, run_id, "ceo")
+        if ceo == SYSTEM:
+            return
+        services.store.send_memo(Memo(
+            run_id=run_id, kind="status", from_id=SYSTEM, to_id=ceo,
+            subject=f"Task {task.id} is stuck"[:200],
+            body=(f"Task {task.id} ({task.title}), built by {task.assignee_name or '?'}, is "
+                  f"stuck: {reason}.\n\nLatest failures:\n{failures}{handed}\n\nDo one of: "
+                  f"assign_task it to another builder, add_tasks to split it into smaller "
+                  f"tasks, or answer the builder with what it is missing.")[:4000]))
+    else:
+        services.store.events.emit(run_id, EventType.ALERT_RAISED, SYSTEM, payload={
+            "kind": "task_escalated", "task_id": task.id, "reason": reason,
+            "message": f"Task {task.id} ({task.title}) is still stuck after the CEO was "
+                       f"told: {reason}. The team keeps working on other tasks."})
+
+
+def check_loops(services: Services, run_id: str) -> list[str]:
+    """Escalate in-progress tasks that repeat the same failure or use too many builder
+    turns, one level up each time the problem comes back (CEO, then the owner). Returns
+    the task ids escalated now."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    cap = int(services.settings.factory_max_turns_per_task)
+    out: list[str] = []
+    for task in tasks_mod.board(services, run_id):
+        if task.status not in tasks_mod.IN_PROGRESS:
+            continue
+        nxt = next((lv for lv in ESCALATION_LEVELS if lv not in task.escalations), None)
+        if nxt is None:
+            continue
+        escalated = [e.seq or 0 for e in services.store.events.query(
+            run_id, types=[EventType.TASK_ESCALATED]) if e.payload.get("task_id") == task.id]
+        since = escalated[-1] if escalated else 0
+        fails = _failure_events(services, run_id, task.id)
+        repeat = next((fp for (s0, f0), (s1, fp) in zip(fails, fails[1:])
+                       if f0 == fp and s1 > since), None)
+        if repeat is not None:
+            _escalate(services, run_id, task, nxt, "the same failure came back", repeat)
+            out.append(task.id)
+            continue
+        if task.assignee_id:
+            assigned = [e.seq or 0 for e in services.store.events.query(
+                run_id, types=[EventType.TASK_ASSIGNED]) if e.payload.get("task_id") == task.id]
+            start = max([since, *assigned[-1:]])
+            turns = _turns_since(services, run_id, task.assignee_id, start)
+            if turns > cap:
+                _escalate(services, run_id, task, nxt, f"{turns} builder turns without "
+                          f"finishing (limit {cap})", "")
+                out.append(task.id)
+    return out
