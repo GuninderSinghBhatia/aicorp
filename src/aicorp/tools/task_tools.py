@@ -85,12 +85,23 @@ def _assign_task(ctx: ToolContext, args: AssignTaskArgs) -> str:
 
 def _add_tasks(ctx: ToolContext, args: AddTasksArgs) -> str:
     ids = []
+    # Software factory: added tasks are tested, reviewed and merged like planned ones.
+    factory_run = _factory.is_factory(ctx.services, ctx.run_id)
+    known = {t.id for t in tasks_mod.board(ctx.services, ctx.run_id)}
     for plan in args.tasks:
         if not plan.title.strip() or not plan.spec.strip():
             raise ToolDenied("every task needs a title and a spec")
+    for plan in args.tasks:  # a dependency must already be on the board (no forever-wait)
+        unknown = [d.strip() for d in plan.depends_on if d.strip() and d.strip() not in known]
+        if unknown:
+            raise ToolDenied(f"{plan.title.strip()[:60]} depends on {', '.join(unknown)}, "
+                             f"which is not on the task board (tasks: "
+                             f"{', '.join(sorted(known)) or 'none'}); nothing was added")
+    for plan in args.tasks:
         try:
             ids.append(tasks_mod.add_task(ctx.services, ctx.run_id, plan,
-                                          actor_id=ctx.agent.id, added_by=ctx.agent.name))
+                                          actor_id=ctx.agent.id, added_by=ctx.agent.name,
+                                          factory=factory_run))
         except ValueError as exc:
             raise ToolDenied(str(exc)) from exc
     return f"added {', '.join(ids)}; assign them with assign_task"

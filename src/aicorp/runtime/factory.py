@@ -241,9 +241,14 @@ def ensure_main_branch(services: Services, run_id: str) -> None:
         ws.rename_branch("main")
 
 
-def _with_markers(ws: Workspace, ref: str) -> list[str]:
+def _with_markers(ws: Workspace, ref: str, base: str | None = None) -> list[str]:
+    """Files with conflict markers in `ref`; with `base`, only files `ref` changed since
+    it left `base` (a fixture about merges already on main never blocks a task)."""
+    changed = set(ws.changed_files(base, ref)) if base else None
     files = []
     for path, text in ws.tree_blobs(ref):
+        if changed is not None and path not in changed:
+            continue
         if _MARKER.search(text) and re.search(r"^>{7}( |$)", text, re.M):
             files.append(path)
     return sorted(files)
@@ -367,12 +372,15 @@ def merge_task(services: Services, run_id: str, task_id: str) -> MergeReport | N
         main = services.workspaces.get(run_id)
         wt = task_workspace(services, run_id, task.id)
         wt.commit("work in progress", author="system")
-        markers = _with_markers(main, f"refs/heads/{branch}")
+        # Merge exactly what was tested and reviewed: later edits in the worktree (e.g.
+        # after a memo while the task was in review) stay on the branch, unmerged.
+        target = task.commit or f"refs/heads/{branch}"
+        markers = _with_markers(main, target, main.current_branch() or "main")
         if markers:
             _send_to_fixer(services, run_id, task, markers, "conflict markers are left in")
             return MergeReport(task_id=task.id, merged=False, conflicts=markers,
                                note="conflict markers left in the branch")
-        res = main.merge(branch, author="factory", message=f"Merge {task.id}: {task.title}")
+        res = main.merge(target, author="factory", message=f"Merge {task.id}: {task.title}")
         if res.sha is None and res.conflicts:
             wt.merge_into_worktree(main.current_branch() or "main")
             _send_to_fixer(services, run_id, task, res.conflicts,
@@ -468,6 +476,14 @@ def _escalate(services: Services, run_id: str, task: Task, level: str, reason: s
             "kind": "task_escalated", "task_id": task.id, "reason": reason,
             "message": f"Task {task.id} ({task.title}) is still stuck after the CEO was "
                        f"told: {reason}. The team keeps working on other tasks."})
+
+
+def alert_review_skipped(services: Services, run_id: str, task_id: str, reason: str) -> None:
+    """A review that could not run lets the task through (it passed its tests); the owner
+    is told, so an unreviewed merge is never silent."""
+    services.store.events.emit(run_id, EventType.ALERT_RAISED, SYSTEM, payload={
+        "kind": "review_skipped", "task_id": task_id, "reason": reason[:300],
+        "message": f"Task {task_id} merges without a code review: {reason[:200]}."})
 
 
 def check_loops(services: Services, run_id: str) -> list[str]:

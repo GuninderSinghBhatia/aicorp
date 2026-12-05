@@ -129,6 +129,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                                                  wm.style)
                     break
                 except ValueError as exc:
+                    proposal = None  # an invalid plan (e.g. a task cycle) is never proposed
                     messages = [
                         *base,
                         HumanMessage(
@@ -471,6 +472,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                     "task_id": task_id, "approved": True, "attempt": task.attempts + 1,
                     "reviews": [{"specialty": "all", "approved": True, "comments": [],
                                  "skipped": True, "error": reason}]})
+                factory.alert_review_skipped(services, run_id, task_id, reason)
             line = f"review: {task_id} skipped ({reason})"
         return {"turn_log": [line]}
 

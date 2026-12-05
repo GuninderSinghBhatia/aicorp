@@ -57,6 +57,7 @@ class Task(BaseModel):
     escalations: list[str] = Field(default_factory=list)  # levels reached: ceo, owner
     merge_requested: bool = False  # waiting for the owner's merge approval
     merge_approved: bool = False
+    conflicts: int = 0  # merge conflicts so far; max_attempts of them fail the task
 
 
 def task_board(events: Iterable[Event], max_attempts: int) -> list[Task]:
@@ -105,6 +106,9 @@ def task_board(events: Iterable[Event], max_attempts: int) -> list[Task]:
             t.assignee_id = str(p.get("fixer_id") or "") or t.assignee_id
             t.assignee_name = str(p.get("fixer_name") or "") or t.assignee_name
             t.failures = [f"merge conflict: {f}" for f in p.get("files") or []]
+            t.conflicts += 1  # not the builder's attempt, but a conflict that keeps
+            if t.conflicts >= max_attempts:  # coming back must end, not loop forever
+                t.status = "failed"
         elif e.type == EventType.TASK_MERGE_REQUESTED and t.status == "merging":
             t.merge_requested = True
         elif e.type == EventType.TASK_MERGE_DECIDED and t.status == "merging":

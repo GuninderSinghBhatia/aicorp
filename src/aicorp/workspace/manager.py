@@ -545,6 +545,12 @@ class Workspace:
                 raise RuntimeError(f"git merge {branch_from} failed: {detail}")
             return conflicts
 
+    def changed_files(self, base: str, head: str) -> list[str]:
+        """Paths `head` changed since it left `base` (`git diff --name-only base...head`)."""
+        with _commit_lock(self.root):
+            out = _git(self.root, self.git_dir, "diff", "--name-only", "-z", f"{base}...{head}")
+        return sorted(p for p in out.split("\0") if p)
+
     def diff(self, base: str, head: str, *, max_chars: int = 60_000) -> str:
         """`git diff base...head` (what head changed since it left base), truncated."""
         with _commit_lock(self.root):

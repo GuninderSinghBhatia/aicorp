@@ -161,6 +161,9 @@ def review_task(services: Services, run_id: str, task_id: str) -> list[Review]:
         factory.handoff(services, run_id, review, from_id=reviewer.id,
                         to_id=task.assignee_id or SYSTEM)
     approved = all(r.approved for r in reviews)
+    if approved and any(skipped):
+        factory.alert_review_skipped(services, run_id, task.id,
+                                     "the reviewer gave no usable verdict")
     attempt = task.attempts + 1
     services.store.events.emit(run_id, EventType.TASK_REVIEWED, reviewer.id, payload={
         "task_id": task.id, "approved": approved, "attempt": attempt,
