@@ -18,13 +18,19 @@ import {
 import { loadPrefs, savePrefs } from "./prefs.js";
 import { currentPhase, lightFor, msToNextCheck } from "./iso/ambience.js";
 import { chime } from "./sound.js";
+import {
+  initialWork, modeLabel, noteSections, reduceWork, reviewCopy, startBody, taskColumns, TASK_COLUMNS,
+} from "./workmode.js";
 
 const $ = (id) => document.getElementById(id);
 let prefs = loadPrefs(); // display-only choices from the Settings panel (this browser)
 const route = parseRoute(location.search);
 
 let snap = initialState(); // raw reducer state; view(snap) is what we draw
-let extras = initialExtras(); // feed.js fold of the same events
+// feed.js fold of the same events, plus the work-mode fold (mode, stage, task board, notes)
+const freshExtras = () => ({ ...initialExtras(), work: initialWork() });
+const foldExtras = (x, ev) => ({ ...reduceExtras(x, ev), work: reduceWork(x.work, ev) });
+let extras = freshExtras();
 let frames = null; // replay: frames[k] = state after the first k events
 let extraFrames = null;
 let replayEvents = [];
@@ -96,6 +102,7 @@ async function loadRuns() {
         <div class="run-main">
           <a class="run-goal" href="?run=${id}"${r.run_id === route.runId ? ' aria-current="page"' : ""}>${esc(r.goal)}</a>
           <p class="run-meta"><span class="chip" data-status="${esc(st)}">${esc(statusLabel(r.status, r.killed))}</span>
+          <span class="chip chip-line">${esc(modeLabel(r.mode, r.style))}</span>
           <span>${esc(words(r.template))}</span><span>${esc(when)}</span></p>
         </div>
         <div class="run-actions">
@@ -537,21 +544,54 @@ function canMessageCeo() {
     && Object.values(v.agents).some((a) => a.role === "ceo" && a.status !== "retired");
 }
 
+/** In a "complete tasks" run the message mode adds tasks instead of messaging the CEO. */
+const tasksRun = () => route.mode === "live" && extras.work.mode === "tasks";
+
+/** The work-mode choices (Build a project | Complete tasks; One shot | In versions). */
+function syncWorkChoices() {
+  const tasks = prefs.workMode === "tasks";
+  $("pb-project").setAttribute("aria-checked", String(!tasks));
+  $("pb-tasks").setAttribute("aria-checked", String(tasks));
+  $("pb-oneshot").setAttribute("aria-checked", String(prefs.workStyle !== "versions"));
+  $("pb-versions").setAttribute("aria-checked", String(prefs.workStyle === "versions"));
+  $("pb-style").hidden = tasks;
+  $("pb-work").hidden = promptMode !== "new";
+}
+
+function placeholderText() {
+  if (promptMode === "msg") {
+    return tasksRun() ? "New tasks for the team, one per line" : "Tell the CEO something; it reads it on its next turn";
+  }
+  if (prefs.workMode === "tasks") return "One task per line, e.g.\nAdd a slugify() helper with tests\nFix the date parsing bug in report.py";
+  return prefs.workStyle === "versions"
+    ? "Describe the full project; the team builds a basic version first, e.g. A habit tracker web app"
+    : "Give the CEO a goal, e.g. Build a URL shortener API with tests";
+}
+
+function setWorkChoice(key, value) {
+  prefs = { ...prefs, [key]: value };
+  savePrefs(prefs);
+  syncWorkChoices();
+  $("pb-text").placeholder = placeholderText();
+}
+
 function setPromptMode(mode) {
   promptMode = mode === "msg" && canMessageCeo() ? "msg" : "new";
   $("pb-new").setAttribute("aria-checked", String(promptMode === "new"));
   $("pb-msg").setAttribute("aria-checked", String(promptMode === "msg"));
   $("pb-opts").hidden = promptMode !== "new";
-  $("pb-text").placeholder = promptMode === "new"
-    ? "Give the CEO a goal, e.g. Build a URL shortener API with tests"
-    : "Tell the CEO something; it reads it on its next turn";
+  syncWorkChoices();
+  $("pb-text").placeholder = placeholderText();
   syncPromptBar();
 }
 
 function syncPromptBar() {
   const canMsg = canMessageCeo();
   $("pb-msg").disabled = !canMsg;
-  $("pb-msg").title = canMsg ? "Send a message to this project's CEO" : "Open a project whose team is working to message its CEO";
+  $("pb-msg").textContent = tasksRun() ? "Add tasks" : "Message the CEO";
+  $("pb-msg").title = !canMsg ? "Open a project whose team is working to message its CEO"
+    : tasksRun() ? "Give the team more tasks" : "Send a message to this project's CEO";
+  if (promptMode === "msg") $("pb-text").placeholder = placeholderText();
   if (promptMode === "msg" && !canMsg) {
     promptMode = "new";
     setPromptMode("new");
@@ -583,6 +623,10 @@ function bindPromptBar() {
   });
   $("pb-new").addEventListener("click", () => { setPromptMode("new"); text.focus(); });
   $("pb-msg").addEventListener("click", () => { setPromptMode("msg"); text.focus(); });
+  $("pb-project").addEventListener("click", () => setWorkChoice("workMode", "project"));
+  $("pb-tasks").addEventListener("click", () => setWorkChoice("workMode", "tasks"));
+  $("pb-oneshot").addEventListener("click", () => setWorkChoice("workStyle", "one_shot"));
+  $("pb-versions").addEventListener("click", () => setWorkChoice("workStyle", "versions"));
   $("prompt-bar").addEventListener("submit", async (e) => {
     e.preventDefault();
     const words_ = text.value.trim();
@@ -590,13 +634,19 @@ function bindPromptBar() {
     const btn = $("pb-send");
     btn.disabled = true;
     try {
-      if (promptMode === "msg") {
+      if (promptMode === "msg" && tasksRun()) {
+        await api.addTasks(route.runId, words_);
+        text.value = "";
+        grow();
+        toast("Sent. The CEO adds them to the task board.");
+      } else if (promptMode === "msg") {
         await api.message(route.runId, words_);
         text.value = "";
         grow();
         toast("Sent to the CEO. It reads it on its next turn.");
       } else {
-        const res = await api.startRun(words_, $("pb-template").value);
+        const body = startBody(words_, $("pb-template").value, prefs.workMode, prefs.workStyle);
+        const res = await api.start(body);
         location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
         return;
       }
@@ -650,8 +700,16 @@ function renderAll() {
   renderRail(v);
   flyMail(v);
   syncApproval(v);
+  syncReview(v);
   if (route.mode === "replay") renderReplayBar();
 }
+
+const PENDING_TITLE = {
+  org_approval: "Approve the CEO's org", version_review: "A version is ready: build the next or stop",
+  tasks_review: "Every task is finished: add more or finish", meeting: "Your turn in the meeting",
+};
+const PENDING_SHORT = { org_approval: "Approve the org", version_review: "Version ready", tasks_review: "Tasks done" };
+const PENDING_CHIP = { version_review: "Version ready", tasks_review: "Tasks done" };
 
 function ownerPending(v) {
   return route.mode === "live" && v.pending && !isEnded(v.status) ? v.pending : null;
@@ -671,7 +729,9 @@ function renderBar(v) {
     $("bar-backup").hidden = true;
     return;
   }
-  $("bar-goal").textContent = v.goal || "Connecting to the run…";
+  const w = extras.work;
+  const stage = w.style === "versions" && w.stageName ? ` · version ${w.stage + 1}: ${w.stageName}` : "";
+  $("bar-goal").textContent = v.goal ? `${v.goal}${stage}` : "Connecting to the run…";
   $("bar-goal").title = v.goal;
   const st = $("bar-status");
   st.textContent = statusLabel(v.status, v.killed);
@@ -696,8 +756,9 @@ function renderBar(v) {
 
   const pend = ownerPending(v);
   $("tb-items").hidden = !pend;
-  $("tb-items-n").textContent = pend ? "1" : "0";
-  $("tb-items").title = pend ? (pend.kind === "org_approval" ? "Approve the CEO's org" : "Your turn in the meeting") : "";
+  $("tb-items").innerHTML = pend && PENDING_CHIP[pend.kind]
+    ? esc(PENDING_CHIP[pend.kind]) : `Action items · <span id="tb-items-n">${pend ? 1 : 0}</span>`;
+  $("tb-items").title = pend ? PENDING_TITLE[pend.kind] || "Your turn in the meeting" : "";
 
   const rep = $("tb-replay");
   const id = encodeURIComponent(route.runId);
@@ -727,6 +788,11 @@ function renderBar(v) {
     banner.dataset.kind = "owner";
     banner.innerHTML = `The CEO's org proposal is waiting for you. <button class="linkish" id="banner-review" type="button">Review it</button>`;
     $("banner-review").onclick = reopenApproval;
+  } else if (route.mode === "live" && isReview(p) && reviewHiddenSeq === p.seq && !isEnded(v.status)) {
+    banner.hidden = false;
+    banner.dataset.kind = "owner";
+    banner.innerHTML = `${p.kind === "version_review" ? "A version is ready for you to look at." : "The task board is finished."} <button class="linkish" id="banner-review" type="button">Open it</button>`;
+    $("banner-review").onclick = reopenReview;
   } else if (v.status === "failed" || v.status === "halted") {
     banner.hidden = false;
     banner.dataset.kind = "alert";
@@ -776,7 +842,7 @@ function deskHtml(a, v, bubbles, inMeeting, { ceo = false, cubicle = false, lamp
 
 function ownerDeskHtml(v, bubbles, inMeeting, meeting) {
   const pend = ownerPending(v);
-  const what = !pend ? "Watching" : pend.kind === "org_approval" ? "Approve the org" : "Your turn";
+  const what = !pend ? "Watching" : PENDING_SHORT[pend.kind] || "Your turn";
   const away = meeting && meeting.open;
   const art = workstationSvg(away ? "meeting" : "working", { seed: "owner", shirt: OWNER.shirt, owner: true, waiting: Boolean(pend), delay: 0.7 });
   return `<button type="button" class="desk owner" id="owner-desk" data-waiting="${pend ? "yes" : "no"}" aria-label="Your seat: ${esc(what)}">
@@ -819,7 +885,8 @@ function loungeHtml(v, meeting) {
       const a = byName.get(n);
       people.push({ seed: a ? a.id : n, shirt: swatchOf(a).shirt, name: n });
     }
-    people.push({ seed: "owner", shirt: OWNER.shirt, name: "You" });
+    // Meetings are agents only; a run parked at an old-style owner seat still shows you.
+    if (v.pending && v.pending.kind === "meeting") people.push({ seed: "owner", shirt: OWNER.shirt, name: "You" });
   }
   const seats = Math.max(6, Math.min(10, people.length));
   const colors = ["#d7303a", "#2c7d99", "#e2b13c", "#5d8a2e", "#8e44ad", "#e67e22", "#3d6ee6", "#2f8f7f", "#b2533f", "#6a4bab"];
@@ -846,7 +913,7 @@ function loungeHtml(v, meeting) {
         ${last ? `<span class="bubble lounge-bubble"><span class="bubble-to">${esc(last.speaker === "owner" ? "You" : last.speaker)}</span>${esc(last.text)}</span>` : ""}
       </div>
       <p class="zone-note">${esc(status)}</p>
-      <button type="button" class="pxbtn small" id="lounge-open">${ownerPending(v) && v.pending.kind === "meeting" ? "Take your turn" : "Open transcript"}</button>
+      <button type="button" class="pxbtn small" id="lounge-open">${ownerPending(v) && v.pending.kind === "meeting" ? "Take your turn" : meeting && !open ? "Open notes" : "Open transcript"}</button>
     </div>`;
 }
 
@@ -1030,7 +1097,7 @@ function renderMeeting(v) {
     lastMeetingKey = key;
     const body = $("meeting-body");
     if (!m) {
-      body.innerHTML = `<p class="empty">No meeting yet. The CEO calls meetings after planning, at the first working build and before delivery; you get a seat in each.</p>`;
+      body.innerHTML = `<p class="empty">No meeting yet. The CEO calls short team meetings after planning, at the first working build and before delivery; their notes show here.</p>`;
     } else {
       const round = m.transcript.length ? m.transcript[m.transcript.length - 1].round : 0;
       const byName = new Map(Object.values(v.agents).map((a) => [a.name, a]));
@@ -1039,12 +1106,19 @@ function renderMeeting(v) {
         const a = byName.get(l.speaker);
         return `<li class="line ${me ? "me" : ""}"><span class="line-face">${portraitSvg(me ? "owner" : a ? a.id : l.speaker, me ? OWNER.shirt : swatchOf(a).shirt)}</span><span class="line-main"><span class="who">${me ? "You" : esc(l.speaker)}</span><p>${esc(l.text)}</p></span></li>`;
       }).join("");
-      const decision = m.decision ? `<div class="decision"><h4>Decision</h4><p>${esc(m.decision)}</p></div>` : "";
+      // Closed meetings lead with the notes card (Decided / Who / Cut / Risks); the full
+      // transcript sits under "Show full transcript".
+      const sections = noteSections(extras.work.notes[m.id]);
+      const notes = !m.open && sections.length
+        ? `<div class="notes-card">${sections.map(([label, items]) => `<h4>${esc(label)}</h4><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join("")}</div>`
+        : !m.open && m.decision ? `<div class="decision"><h4>Decision</h4><p>${esc(m.decision)}</p></div>` : "";
+      const ownerSpoke = m.transcript.some((l) => l.speaker === "owner") || seatOpen;
+      const transcript = `<ol class="transcript">${lines || `<li class="empty">Waiting for the first speaker.</li>`}</ol>`;
       body.innerHTML = `<header class="meeting-head">
           <h3>${esc(m.agenda || words(m.trigger))}</h3>
-          <p class="meta">${esc(words(m.trigger))}, ${m.open ? `round ${round || 1} of ${m.max_rounds || "?"}` : "closed"}. With ${esc(m.participant_names.join(", "))} and you.</p>
+          <p class="meta">${esc(words(m.trigger))}, ${m.open ? `round ${round || 1} of ${m.max_rounds || "?"}` : "closed"}. With ${esc(m.participant_names.join(", "))}${ownerSpoke ? " and you" : ""}.</p>
         </header>
-        <ol class="transcript">${lines || `<li class="empty">Waiting for the first speaker.</li>`}</ol>${decision}`;
+        ${m.open ? transcript : `${notes}<details class="transcript-more"${notes ? "" : " open"}><summary>Show full transcript</summary>${transcript}</details>`}`;
       const list = body.querySelector(".transcript");
       list.scrollTop = list.scrollHeight;
     }
@@ -1125,11 +1199,21 @@ function syncApproval(v) {
   shownApprovalSeq = pend.seq;
   const p = v.proposal || {};
   const roles = Array.isArray(p.roles) ? p.roles : [];
+  const versions = Array.isArray(p.versions) ? p.versions : [];
+  const tasks = Array.isArray(p.tasks) ? p.tasks : [];
+  const plan = versions.length
+    ? `<h3>Roadmap (${versions.length} versions, you say when to build the next)</h3><ol class="roadmap">${versions.map((x) =>
+      `<li><strong>${esc(x.name)}</strong> <span>${esc(x.goal)}</span></li>`).join("")}</ol>`
+    : tasks.length
+      ? `<h3>Tasks (${tasks.length}, each built and tested on its own)</h3><ol class="roadmap">${tasks.map((x) =>
+        `<li><strong>${esc(x.title)}</strong>${x.spec ? ` <span>${esc(x.spec)}</span>` : ""}</li>`).join("")}</ol>`
+      : "";
   $("approval-body").innerHTML = `
     <h3>Seats (${roles.length})</h3>
     <div class="table-scroll"><table class="roles"><thead><tr><th scope="col">Seat</th><th scope="col">Team</th><th scope="col">Tools</th></tr></thead>
       <tbody>${roles.map((r) => `<tr><th scope="row">${esc(r.name)}<span>${esc(words(r.role))}${r.can_hire ? ", can hire" : ""}</span></th>
         <td>${esc(words(r.team))}</td><td class="tools">${esc((r.tools || []).join(", "))}</td></tr>`).join("")}</tbody></table></div>
+    ${plan}
     <h3>Spec</h3><p class="spec">${esc(p.spec || "No spec given.")}</p>
     <h3>Acceptance criteria</h3>${listHtml(p.acceptance_criteria)}
     ${Array.isArray(p.rubric) && p.rubric.length ? `<h3>Rubric</h3>${listHtml(p.rubric)}` : ""}
@@ -1138,6 +1222,86 @@ function syncApproval(v) {
   dlg.hidden = false;
   dlg.querySelector(".window-body").scrollTop = 0;
   $("approve-btn").focus({ preventScroll: true });
+}
+
+// "Version ready" (version_review) and "tasks done" (tasks_review): work modes.
+let reviewHiddenSeq = -1; // pending seq the owner chose to "look later"
+let shownReviewSeq = -1;
+const isReview = (p) => Boolean(p && (p.kind === "version_review" || p.kind === "tasks_review"));
+
+function syncReview(v) {
+  const pend = v.pending;
+  const want = route.mode === "live" && isReview(pend) && !isEnded(v.status) && reviewHiddenSeq !== pend.seq;
+  const dlg = $("review");
+  if (!want) {
+    dlg.hidden = true;
+    shownReviewSeq = -1;
+    return;
+  }
+  if (shownReviewSeq === pend.seq) return;
+  shownReviewSeq = pend.seq;
+  const c = reviewCopy(pend);
+  const version = pend.kind === "version_review";
+  $("review-h").textContent = c.title;
+  if (version) {
+    const checks = Object.entries(c.checks);
+    const last = !pend.payload.next_name;
+    $("review-body").innerHTML = `
+      ${c.summary ? `<h3>What was built</h3><p class="spec">${esc(c.summary)}</p>` : ""}
+      ${checks.length ? `<p class="meta review-checks">Tests: ${checks.map(([k, n]) => `${esc(words(k))} ${n === 0 ? "ok" : `${esc(n)} failing`}`).join(", ")}</p>` : ""}
+      ${!last && c.nextGoal ? `<p class="review-next">Next: ${esc(c.nextGoal)}</p>` : ""}`;
+    $("review-label").textContent = "Feedback for the next version (optional)";
+    $("review-label").hidden = $("review-text").hidden = last;
+    $("review-go").textContent = last ? "Finish" : c.next;
+    $("review-stop").textContent = "Stop here";
+    $("review-stop").hidden = last;
+  } else {
+    $("review-body").innerHTML = c.tasks.length
+      ? `<ul class="review-tasks">${c.tasks.map((t) => `<li><span class="chip" data-status="${t.status === "passed" ? "finished" : "failed"}">${t.status === "passed" ? "Done" : "Failed"}</span>${esc(t.title)}</li>`).join("")}</ul>` : "";
+    $("review-label").textContent = "More tasks, one per line (optional)";
+    $("review-label").hidden = $("review-text").hidden = false;
+    $("review-go").textContent = "Add tasks";
+    $("review-stop").textContent = "Finish";
+    $("review-stop").hidden = false;
+  }
+  $("review-text").value = "";
+  dlg.hidden = false;
+  dlg.querySelector(".window-body").scrollTop = 0;
+  $("review-go").focus({ preventScroll: true });
+}
+
+async function answerReview(go) {
+  const pend = snap.pending;
+  if (!isReview(pend)) return;
+  const text = $("review-text").value.trim();
+  let action;
+  let okText;
+  if (pend.kind === "version_review") {
+    const last = !pend.payload.next_name;
+    action = go && !last ? "continue" : "stop";
+    okText = action === "continue" ? "The team starts the next version." : "Stopped here. The run wraps up.";
+  } else {
+    if (go && !text) {
+      toast("Write the new tasks first, one per line.", "error");
+      $("review-text").focus();
+      return;
+    }
+    action = go ? "add" : "finish";
+    okText = go ? "The CEO adds them to the board." : "Finished.";
+  }
+  $("review-go").disabled = $("review-stop").disabled = true;
+  const ok = await act(() => api.review(route.runId, action, { note: action === "continue" ? text : "", text: action === "add" ? text : "" }), okText);
+  $("review-go").disabled = $("review-stop").disabled = false;
+  if (ok) {
+    reviewHiddenSeq = pend.seq;
+    $("review").hidden = true;
+  }
+}
+
+function reopenReview() {
+  reviewHiddenSeq = -1;
+  shownReviewSeq = -1;
+  scheduleRender();
 }
 
 // ---------------------------------------------------------------- tabs, selection, shortcuts
@@ -1352,8 +1516,14 @@ function renderRail(v) {
   const pend = ownerPending(v);
   badge("meeting", pend && pend.kind === "meeting" ? "!" : "", "attention");
   badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
-  const k = kanban(v);
-  badge("tasks", k.doing.length + k.review.length ? String(k.doing.length + k.review.length) : "");
+  if (extras.work.mode === "tasks") {
+    const cols = taskColumns(extras.work);
+    const busy = cols.assigned.length + cols.testing.length;
+    badge("tasks", busy ? String(busy) : "");
+  } else {
+    const k = kanban(v);
+    badge("tasks", k.doing.length + k.review.length ? String(k.doing.length + k.review.length) : "");
+  }
   const sbs = Object.values(extras.sandbox || {});
   const repo = extras.repo;
   const hasSandbox = sbs.length > 0;
@@ -1386,6 +1556,7 @@ function openActionItem() {
   const v = snap;
   if (!v.pending || isEnded(v.status)) return;
   if (v.pending.kind === "org_approval") reopenApproval();
+  else if (isReview(v.pending)) reopenReview();
   else {
     selectTab("meeting");
     $("say-text").focus();
@@ -1485,7 +1656,37 @@ function bindOfficeControls() {
 
 // ---------------------------------------------------------------- task board
 
+const TASK_HINT = {
+  todo: "Nothing waiting.", assigned: "Nobody is building a task.", testing: "Nothing being tested.",
+  passed: "A task is done when its own tests pass.", failed: "Nothing has failed.",
+};
+
+/** Tasks-mode runs: the event-sourced task board (task.* events), one column per status. */
+function renderTaskBoard(v) {
+  const w = extras.work;
+  const cols = taskColumns(w);
+  const byName = new Map(Object.values(v.agents).map((a) => [a.name, a]));
+  const col = ([key, title]) => `<section class="tk-col" data-col="${key}" aria-label="${title}: ${cols[key].length}">
+      <h3 class="tk-head"><span>${title}</span><span class="num">${cols[key].length}</span></h3>
+      ${cols[key].length ? `<ul>${cols[key].map((t) => {
+        const who = byName.get(t.assignee);
+        const face = who ? `<span class="tk-face">${portraitSvg(who.id, swatchOf(who).shirt)}</span>` : "";
+        const tip = [t.title, t.spec, ...t.failures.map((f) => `Failed: ${f}`)].filter(Boolean).join("\n");
+        return `<li><button type="button" class="tk-card" ${who ? `data-agent="${esc(who.id)}"` : ""} title="${esc(tip)}">
+          <span class="tk-title">${esc(t.id)} · ${esc(t.title)}</span>
+          ${t.assignee ? `<span class="tk-who">${face}${esc(t.assignee)}</span>` : ""}
+          ${t.attempts && key !== "passed" ? `<span class="tk-fail">${esc(t.attempts)} failed test${t.attempts === 1 ? "" : "s"}</span>` : ""}
+        </button></li>`;
+      }).join("")}</ul>` : `<p class="tk-empty">${TASK_HINT[key]}</p>`}
+    </section>`;
+  $("panel-tasks").innerHTML = w.tasks.length
+    ? `<div class="tk-board" data-mode="tasks">${TASK_COLUMNS.map(col).join("")}</div>
+      <p class="hint">Each task is built by one person and tested on its own: a failed test sends it back to the builder. Add more tasks with <em>Add tasks</em> in the bar below.</p>`
+    : `<p class="empty">No tasks yet. The CEO puts your tasks on the board once you approve the team.</p>`;
+}
+
 function renderTasks(v) {
+  if (extras.work.mode === "tasks") return renderTaskBoard(v);
   const k = kanban(v);
   const total = k.todo.length + k.doing.length + k.review.length + k.done.length;
   const col = (key, title, hint) => `<section class="tk-col" data-col="${key}" aria-label="${title}: ${k[key].length}">
@@ -1801,7 +2002,7 @@ function initLive() {
   stream = openStream(route.runId, 0, {
     onEvent(ev) {
       snap = reduce(snap, ev);
-      extras = reduceExtras(extras, ev);
+      extras = foldExtras(extras, ev);
       speakNew();
       markQuiet();
       scheduleRender();
@@ -1836,6 +2037,14 @@ function initLive() {
   $("approval-later").addEventListener("click", () => {
     approvalHiddenSeq = snap.pending ? snap.pending.seq : -1;
     $("approval").hidden = true;
+    scheduleRender();
+  });
+
+  $("review-go").addEventListener("click", () => answerReview(true));
+  $("review-stop").addEventListener("click", () => answerReview(false));
+  $("review-later").addEventListener("click", () => {
+    reviewHiddenSeq = snap.pending ? snap.pending.seq : -1;
+    $("review").hidden = true;
     scheduleRender();
   });
 
@@ -1916,10 +2125,10 @@ async function initReplay() {
   }
   // frames[k] = fold of the first k events; reduce() shares structure, so this is cheap.
   frames = [initialState()];
-  extraFrames = [initialExtras()];
+  extraFrames = [freshExtras()];
   for (const ev of replayEvents) {
     frames.push(reduce(frames[frames.length - 1], ev));
-    extraFrames.push(reduceExtras(extraFrames[extraFrames.length - 1], ev));
+    extraFrames.push(foldExtras(extraFrames[extraFrames.length - 1], ev));
   }
   seek(replayEvents.length);
   $("replay-range").addEventListener("input", (e) => {

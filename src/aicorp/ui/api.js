@@ -36,6 +36,13 @@ export const api = {
   // No budget is sent: the server applies its own default cap.
   startRun: (goal, template) =>
     call("POST", "/api/runs", template ? { goal, template } : { goal }),
+  // Work modes: body from workmode.startBody (goal, template, mode, style).
+  start: (body) => call("POST", "/api/runs", body),
+  // Answer "version ready" (continue / stop) or "tasks done" (add / finish).
+  review: (id, action, { note = "", text = "" } = {}) =>
+    call("POST", `${run(id)}/review`, { action, note, text }),
+  addTasks: (id, text) => call("POST", `${run(id)}/tasks`, { text }),
+  tasks: (id) => call("GET", `${run(id)}/tasks`),
   // V6: company library (template library + handbook lessons).
   templates: () => call("GET", "/api/templates"),
   handbook: () => call("GET", "/api/handbook"),

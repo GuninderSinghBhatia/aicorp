@@ -1113,3 +1113,27 @@ body.replaying .agent-card { bottom: 168px; }
 @media (prefers-reduced-motion: reduce) {
   .tk-card:active { transform: none; }
 }
+
+/* ---- work modes (2026-12-04): prompt-bar choices, review dialog, meeting notes, task board ---- */
+.pb-work { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.pb-work[hidden], .pb-seg[hidden] { display: none; }
+.pb-seg { display: flex; border: var(--line); }
+.pb-seg .pb-mode { font-size: 13px; padding: 3px 10px; }
+.review-checks { margin: 0 0 8px; }
+.review-next { margin: 0 0 10px; color: var(--ink-soft); }
+.review-tasks { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.review-tasks li { display: flex; gap: 8px; align-items: baseline; }
+.roadmap { margin: 0 0 8px; padding-left: 22px; }
+.roadmap li { margin-bottom: 4px; }
+.roadmap li span { color: var(--ink-soft); }
+.notes-card { background: var(--working-soft); border: 2px solid var(--working-ink); padding: 8px 10px; margin-bottom: 10px; }
+.notes-card h4 { font-size: 13px; text-transform: uppercase; color: var(--working-ink); margin: 6px 0 2px; }
+.notes-card h4:first-child { margin-top: 0; }
+.notes-card ul { margin: 0; padding-left: 18px; }
+.transcript-more > summary { cursor: pointer; font-weight: 700; margin-bottom: 6px; }
+.tk-board[data-mode="tasks"] { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.tk-col[data-col="assigned"] { background: var(--working-soft); }
+.tk-col[data-col="testing"] { background: var(--blocked-soft); }
+.tk-col[data-col="passed"] { background: #dfe9fb; }
+.tk-col[data-col="failed"] { background: #f6d6d2; }
+.tk-fail { font-size: 12px; color: var(--blocked-ink); }

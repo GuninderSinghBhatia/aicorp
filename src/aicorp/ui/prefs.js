@@ -8,10 +8,13 @@ export const PREF_DEFAULTS = Object.freeze({
   pet: true, // the office cat
   sounds: false, // soft chimes for memos, "needs you" and the run ending
   idleLife: true, // break-room people sip coffee and chat
+  workMode: "project", // prompt bar: "project" (build a project) or "tasks" (complete tasks)
+  workStyle: "one_shot", // projects: "one_shot" or "versions"
 });
 
 const KEY = "aicorp.prefs.v1";
 const LIGHTS = new Set(["auto", "dawn", "day", "dusk", "night"]);
+const CHOICES = { workMode: new Set(["project", "tasks"]), workStyle: new Set(["one_shot", "versions"]) };
 
 /** Keep only known keys with values of the right type; anything else gets its default. */
 export function cleanPrefs(raw) {
@@ -21,6 +24,8 @@ export function cleanPrefs(raw) {
     const v = raw[k];
     if (k === "light") {
       if (LIGHTS.has(v)) out.light = v;
+    } else if (CHOICES[k]) {
+      if (CHOICES[k].has(v)) out[k] = v;
     } else if (typeof v === typeof def) {
       out[k] = v;
     }

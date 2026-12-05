@@ -106,6 +106,16 @@
         <div class="floor" id="floor"></div>
       </div>
       <form class="prompt-bar" id="prompt-bar" autocomplete="off">
+        <div class="pb-work" id="pb-work">
+          <div class="pb-seg" role="radiogroup" aria-label="What the company does">
+            <button class="pb-mode" type="button" id="pb-project" role="radio" aria-checked="true" title="The CEO builds a team and the team builds one project">Build a project</button>
+            <button class="pb-mode" type="button" id="pb-tasks" role="radio" aria-checked="false" title="Give many separate tasks at once; each is built and tested on its own">Complete tasks</button>
+          </div>
+          <div class="pb-seg" id="pb-style" role="radiogroup" aria-label="How to build the project">
+            <button class="pb-mode" type="button" id="pb-oneshot" role="radio" aria-checked="true" title="Build the full, advanced project in one go">One shot</button>
+            <button class="pb-mode" type="button" id="pb-versions" role="radio" aria-checked="false" title="Basic version first; you see each version and say when to build the next">In versions</button>
+          </div>
+        </div>
         <div class="pb-modes" role="radiogroup" aria-label="What the prompt does">
           <button class="pb-mode" type="button" id="pb-new" role="radio" aria-checked="true">New project</button>
           <button class="pb-mode" type="button" id="pb-msg" role="radio" aria-checked="false" disabled>Message the CEO</button>
@@ -303,6 +313,22 @@
           <button class="pxbtn primary" type="button" id="approve-btn">Approve and hire</button>
           <button class="pxbtn danger" type="button" id="reject-btn">Reject</button>
           <button class="pxbtn" type="button" id="approval-later">Review later</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrim" id="review" hidden>
+    <div class="dialog window" role="dialog" aria-modal="true" aria-labelledby="review-h">
+      <h2 class="window-title" id="review-h">Ready for you</h2>
+      <div class="window-body">
+        <div id="review-body"></div>
+        <label for="review-text" id="review-label">Feedback for the next version (optional)</label>
+        <textarea id="review-text" rows="2" maxlength="4000"></textarea>
+        <div class="row wrap">
+          <button class="pxbtn primary" type="button" id="review-go">Build the next version</button>
+          <button class="pxbtn" type="button" id="review-stop">Stop here</button>
+          <button class="pxbtn" type="button" id="review-later">Look later</button>
         </div>
       </div>
     </div>
