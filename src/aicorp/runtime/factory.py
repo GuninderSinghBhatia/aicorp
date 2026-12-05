@@ -12,7 +12,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from aicorp.models.events import EventType
-from aicorp.models.org import SYSTEM
+from aicorp.models.memos import Memo
+from aicorp.models.org import SYSTEM, AgentSpec
 
 if TYPE_CHECKING:
     from aicorp.runtime.modes import WorkMode
@@ -75,6 +76,89 @@ def workspace_for(services: Services, run_id: str, agent_id: str) -> Workspace:
         if task is not None:
             return task_workspace(services, run_id, task.id)
     return services.workspaces.get(run_id)
+
+
+STOP_RULES = ("Stop and hand off when: your tests pass (call task_done), you are blocked "
+              "(ask the CEO), or you have tried the same fix twice.")
+
+
+def task_memo_body(task: Task, *, branch: str, note: str = "", by: str = "") -> str:
+    criteria = "\n".join(f"- {c}" for c in task.acceptance_criteria) or "- (none given)"
+    files = ", ".join(task.files) or "(not listed: keep to this task's scope)"
+    body = (f"Task {task.id}: {task.title}\n\n{task.spec}\n\nAcceptance criteria:\n{criteria}"
+            f"\n\nYou are on branch {branch} in your own copy of the project; only change "
+            f"this task's files: {files}. Build it with tests and run them, then call "
+            f"task_done(task_id=\"{task.id}\", summary=...). The independent tester tests "
+            f"it, reviewers check the change, and the factory merges it.\n\n{STOP_RULES}")
+    if note.strip():
+        body += f"\n\nNote from {by or 'the CEO'}: {note.strip()}"
+    return body
+
+
+def _busy_builders(board: list[Task]) -> set[str]:
+    from aicorp.runtime import tasks as tasks_mod
+
+    return {t.assignee_id for t in board if t.status in tasks_mod.IN_PROGRESS
+            and t.assignee_id}
+
+
+def assign(services: Services, run_id: str, task: Task, target: AgentSpec, *,
+           by: AgentSpec | None = None, note: str = "") -> None:
+    """Give `task` to `target`: a todo task only when it is ready and the worker pool has
+    room; a task already being built can be handed to another builder (the branch and
+    its work stay). Creates the worktree and sends the task memo. ValueError says why
+    not."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    board = tasks_mod.board(services, run_id)
+    if task.status == "todo":
+        reason = tasks_mod.blocked_reason(board, task.id)
+        if reason:
+            raise ValueError(f"task {task.id} cannot start yet: {reason}")
+        busy = sum(1 for t in board if t.status in tasks_mod.IN_PROGRESS)
+        limit = int(services.settings.factory_max_parallel)
+        if busy >= limit:
+            raise ValueError(f"the worker pool is full ({busy} in progress)")
+    elif task.status != "assigned":
+        raise ValueError(f"task {task.id} is {task.status}; it cannot be assigned now")
+    if target.id in _busy_builders(board) and task.assignee_id != target.id:
+        raise ValueError(f"{target.name} is already working on another task")
+    branch = f"task/{task.id}"
+    task_workspace(services, run_id, task.id)
+    services.store.events.emit(run_id, EventType.TASK_ASSIGNED, by.id if by else SYSTEM,
+                               payload={"task_id": task.id, "agent_id": target.id,
+                                        "agent_name": target.name, "branch": branch,
+                                        "by": by.name if by else "factory"})
+    services.store.send_memo(Memo(
+        run_id=run_id, kind="task", from_id=by.id if by else SYSTEM, to_id=target.id,
+        subject=f"Task {task.id}: {task.title}"[:200],
+        body=task_memo_body(task, branch=branch, note=note, by=by.name if by else "")))
+
+
+def idle_builders(services: Services, run_id: str, board: list[Task]) -> list[AgentSpec]:
+    busy = _busy_builders(board)
+    return [a for a in services.store.list_agents(run_id)
+            if a.status != "retired" and not a.protected and a.role in ("builder", "fixer")
+            and "task_done" in a.tools and a.id not in busy]
+
+
+def auto_assign(services: Services, run_id: str) -> list[str]:
+    """Hand ready tasks to free builders while the worker pool has room. Returns the task
+    ids assigned, in board order."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    out: list[str] = []
+    while True:
+        board = tasks_mod.board(services, run_id)
+        busy = sum(1 for t in board if t.status in tasks_mod.IN_PROGRESS)
+        if busy >= int(services.settings.factory_max_parallel):
+            return out
+        ready = tasks_mod.ready_tasks(board)
+        free = idle_builders(services, run_id, board)
+        if not ready or not free:
+            return out
+        assign(services, run_id, ready[0], free[0])
+        out.append(ready[0].id)
 
 
 def factory_brief(goal: str, board_lines: str) -> str:

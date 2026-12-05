@@ -48,6 +48,13 @@ def _assign_task(ctx: ToolContext, args: AssignTaskArgs) -> str:
     if (target is None or target.protected or target.status == "retired"
             or target.role not in _ASSIGNABLE_ROLES or "task_done" not in target.tools):
         raise ToolDenied(f"{args.agent!r} is not a builder who can take tasks")
+    if _factory.is_factory(ctx.services, ctx.run_id):
+        try:
+            _factory.assign(ctx.services, ctx.run_id, task, target, by=ctx.agent,
+                            note=args.note)
+        except ValueError as exc:
+            raise ToolDenied(str(exc)) from exc
+        return f"assigned {task.id} to {target.name}"
     store.events.emit(ctx.run_id, EventType.TASK_ASSIGNED, ctx.agent.id, payload={
         "task_id": task.id, "agent_id": target.id, "agent_name": target.name})
     criteria = "\n".join(f"- {c}" for c in task.acceptance_criteria) or "- (none given)"

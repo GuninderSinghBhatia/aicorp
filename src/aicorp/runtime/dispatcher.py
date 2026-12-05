@@ -31,7 +31,7 @@ from aicorp.errors import Halted, TurnAborted
 from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM
-from aicorp.runtime import modes
+from aicorp.runtime import factory, modes
 from aicorp.runtime import tasks as tasks_mod
 from aicorp.runtime.run_ops import agent_by_role, end_run, phase_for, stop_reason
 from aicorp.runtime.state import AgentTurnInput, CompanyState
@@ -68,8 +68,9 @@ def dispatch(services: Services, state: CompanyState) -> Command:
         end_run(services, run_id, "failed", "max_supersteps_exceeded")
         return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
 
-    if modes.work_mode(services, run_id).tasks:
-        return _dispatch_tasks(services, state, run_id, superstep)
+    fac = factory.is_factory(services, run_id)
+    if fac or modes.work_mode(services, run_id).tasks:
+        return _dispatch_tasks(services, state, run_id, superstep, fac=fac)
 
     if store.get_run(run_id).done_declared:
         step = _before_delivery_step(services, run_id)
@@ -106,12 +107,14 @@ TASKS_NUDGE_BODY = (
 
 
 def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
-                    superstep: int) -> Command:
+                    superstep: int, *, fac: bool = False) -> Command:
     """Tasks mode: in one superstep, the tester prepares tests for new tasks and tests
     every task whose builder called task_done, while every agent with memos works. When the
     whole board is finished and nobody has work, the owner reviews it (tasks_review)."""
     from aicorp.roles import tester as tester_role
 
+    if fac:  # software factory: code hands ready tasks to free builders
+        factory.auto_assign(services, run_id)
     board = tasks_mod.board(services, run_id)
     prepare = [t.id for t in board if t.status not in ("passed", "failed")
                and not tester_role.task_tests_prepared(services, run_id, t.id)]
@@ -123,6 +126,8 @@ def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
     sends += [Send("task_test", {"run_id": run_id, "task_id": tid, "superstep": superstep})
               for tid in test]
     if not sends and not ready:
+        if tasks_mod.board_complete(board) and fac:
+            return _factory_done(services, run_id, board, superstep)
         if tasks_mod.board_complete(board):
             return Command(goto="tasks_review", update={"superstep": superstep,
                                                         "idle_nudges": 0, "phase": "testing"})
@@ -141,6 +146,23 @@ def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
               for a in ready]
     return Command(goto=sends, update={"superstep": superstep, "idle_nudges": nudges,
                                        "pending_agent_ids": ready, "phase": "building"})
+
+
+def _factory_done(services: Services, run_id: str, board: list, superstep: int) -> Command:
+    """Every factory task is merged or failed: the final check runs on the merged project
+    (team tests + review). No merged task: the run failed."""
+    passed = [t for t in board if t.status == "passed"]
+    if not passed:
+        end_run(services, run_id, "failed", "no_task_passed")
+        return Command(goto="finish", update={"superstep": superstep, "phase": "done"})
+    store = services.store
+    if not store.get_run(run_id).done_declared:
+        failed = [t.id for t in board if t.status == "failed"]
+        summary = (f"Factory: {len(passed)} of {len(board)} tasks merged"
+                   + (f"; failed: {', '.join(failed)}" if failed else ""))
+        store.declare_done(run_id, actor_id=SYSTEM, summary=summary)
+    return Command(goto="tester_branch", update={"superstep": superstep, "idle_nudges": 0,
+                                                 "phase": "testing"})
 
 
 def _before_delivery_step(services: Services, run_id: str) -> str | None:
