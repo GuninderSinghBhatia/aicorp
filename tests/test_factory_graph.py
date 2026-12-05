@@ -144,3 +144,52 @@ def test_decide_rules(tmp_path: Path) -> None:
     assert factory.decide(svc, None, versions) is False
     svc.settings.factory = "off"
     assert factory.decide(svc, "large", project) is False
+
+
+# -- Task 12: the Factory API --
+
+def test_factory_api_shape(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from aicorp.api.app import create_app
+    from aicorp.api.runner import ThreadRunController
+
+    svc, report, _ = _start(tmp_path, "medium")
+    rid = report.run_id
+    company = Company(svc)
+    try:
+        company.approve(rid)
+    finally:
+        company.close()
+    settings = svc.settings
+    ctl = ThreadRunController(settings, fake=True)
+    client = TestClient(create_app(settings, fake=True, controller=ctl),
+                        base_url="http://127.0.0.1")
+    r = client.get(f"/api/runs/{rid}/factory")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["factory"] is True
+    assert data["pool"]["max"] == 3 and isinstance(data["pool"]["busy"], int)
+    t1, t2, _t3 = data["tasks"]
+    assert set(t1) >= {"id", "title", "status", "depends_on", "files", "assignee_name",
+                       "attempts", "max_attempts", "branch", "blocked", "reviews",
+                       "merged_sha", "pr_number", "pr_url", "escalations", "tags", "cost_usd"}
+    assert t1["branch"] == "task/T1"
+    assert t2["depends_on"] == ["T1"] and t2["blocked"] == "waiting for T1"
+    assert set(data["totals"]) == {"todo", "in_progress", "passed", "failed", "retries",
+                                   "reviews_rejected", "escalations", "cost_usd"}
+    assert client.get("/api/runs/nope/factory").status_code == 404
+
+
+def test_factory_view_costs_follow_the_assignee(tmp_path: Path) -> None:
+    svc, report, _ = _start(tmp_path, "medium")
+    rid = report.run_id
+    company = Company(svc)
+    try:
+        company.approve(rid)
+    finally:
+        company.close()
+    view = factory.view(svc, rid)
+    busy = [t for t in view["tasks"] if t["assignee_name"]]
+    assert view["totals"]["cost_usd"] == round(sum(t["cost_usd"] for t in view["tasks"]), 6)
+    assert all(t["cost_usd"] >= 0 for t in busy)

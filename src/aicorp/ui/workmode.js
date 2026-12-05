@@ -17,7 +17,7 @@ export const TASK_COLUMNS = [
 ];
 
 export function initialWork() {
-  return { mode: "project", style: "one_shot", stage: 0, stageName: "", passed: [], tasks: [], notes: {} };
+  return { mode: "project", style: "one_shot", factory: false, stage: 0, stageName: "", passed: [], tasks: [], notes: {} };
 }
 
 function setTask(w, id, fn) {
@@ -46,7 +46,7 @@ export function reduceWork(w, ev) {
       return { ...w, passed: [...w.passed, Number.isInteger(p.index) ? p.index : 0] };
     case "task.added":
       if (!id || w.tasks.some((t) => t.id === id)) return w;
-      return { ...w, tasks: [...w.tasks, { id, title: str(p.title), spec: str(p.spec), criteria: strs(p.acceptance_criteria), status: "todo", assignee: "", attempts: 0, failures: [] }] };
+      return { ...w, tasks: [...w.tasks, { id, title: str(p.title), spec: str(p.spec), criteria: strs(p.acceptance_criteria), status: "todo", assignee: "", attempts: 0, failures: [], factory: p.factory === true }] };
     case "task.assigned": {
       const n = { ...w };
       setTask(n, id, (t) => ({ ...t, status: "assigned", assignee: str(p.agent_name) }));
@@ -62,7 +62,7 @@ export function reduceWork(w, ev) {
       setTask(n, id, (t) => {
         if (t.status !== "testing") return t;
         return p.passed === true
-          ? { ...t, status: "passed", failures: [] }
+          ? { ...t, status: t.factory ? "reviewing" : "passed", failures: [] }
           : { ...t, status: "assigned", attempts: t.attempts + 1, failures: strs(p.failures) };
       });
       return n;
@@ -70,6 +70,37 @@ export function reduceWork(w, ev) {
     case "task.failed": {
       const n = { ...w };
       setTask(n, id, (t) => ({ ...t, status: "failed" }));
+      return n;
+    }
+    // Software factory: tested -> reviewing -> merging -> passed (runtime/tasks.py).
+    case "run.factory":
+      return { ...w, factory: true };
+    case "task.reviewed": {
+      const n = { ...w };
+      setTask(n, id, (t) => {
+        if (t.status !== "reviewing") return t;
+        return p.approved === true ? { ...t, status: "merging" }
+          : { ...t, status: "assigned", attempts: t.attempts + 1, failures: ["review asked for changes"] };
+      });
+      return n;
+    }
+    case "task.merged": {
+      const n = { ...w };
+      setTask(n, id, (t) => (t.status === "merging" ? { ...t, status: "passed" } : t));
+      return n;
+    }
+    case "task.conflict": {
+      const n = { ...w };
+      setTask(n, id, (t) => (t.status === "merging"
+        ? { ...t, status: "assigned", assignee: str(p.fixer_name) || t.assignee, failures: strs(p.files).map((f) => `merge conflict: ${f}`) }
+        : t));
+      return n;
+    }
+    case "task.merge_decided": {
+      const n = { ...w };
+      setTask(n, id, (t) => (t.status === "merging" && p.approve !== true
+        ? { ...t, status: "assigned", attempts: t.attempts + 1, failures: [`owner: ${str(p.note) || "sent back"}`] }
+        : t));
       return n;
     }
     case "meeting.decision": {
@@ -98,7 +129,7 @@ export function noteSections(notes) {
 /** {todo: [...], assigned: [...], ...} for the task board columns. */
 export function taskColumns(w) {
   const cols = Object.fromEntries(TASK_COLUMNS.map(([k]) => [k, []]));
-  for (const t of w.tasks) cols[t.status].push(t);
+  for (const t of w.tasks) (cols[t.status] ||= []).push(t);
   return cols;
 }
 

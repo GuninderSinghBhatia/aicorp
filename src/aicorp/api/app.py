@@ -410,6 +410,12 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         _known(run_id)
         return ctl.tasks(run_id)
 
+    @app.get("/api/runs/{run_id}/factory")
+    def get_factory(run_id: str) -> dict[str, Any]:
+        """Software factory: worker pool, task cards (status, reviews, PR, cost), totals."""
+        _known(run_id)
+        return ctl.factory(run_id)
+
     @app.post("/api/runs/{run_id}/resume", status_code=202, response_model=ActionAccepted)
     def resume(run_id: str) -> ActionAccepted:
         ctl.resume(run_id)

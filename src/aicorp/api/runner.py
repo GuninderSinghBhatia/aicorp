@@ -350,6 +350,12 @@ class ThreadRunController:
         self.services.store.get_run(run_id)  # NotFound
         return [t.model_dump() for t in tasks_mod.board(self.services, run_id)]
 
+    def factory(self, run_id: str) -> dict[str, Any]:
+        from aicorp.runtime import factory
+
+        self.services.store.get_run(run_id)  # NotFound
+        return factory.view(self.services, run_id)
+
     def kill(self, run_id: str, reason: str) -> None:
         run = self.services.store.get_run(run_id)  # NotFound
         if run.status in TERMINAL_STATUSES:

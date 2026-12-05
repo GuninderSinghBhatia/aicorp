@@ -564,3 +564,76 @@ def review_blockers(services: Services, run_id: str, limit: int = 20) -> list[st
                     if text and text not in out:
                         out.append(text[:200])
     return out[:limit]
+
+
+# -- The Factory panel (Task 12): GET /api/runs/{run_id}/factory --
+
+def _task_costs(services: Services, run_id: str) -> dict[str, float]:
+    """llm.call cost of each task's assignees while they held it."""
+    holding: dict[str, str] = {}  # agent id -> task id
+    costs: dict[str, float] = {}
+    for e in services.store.events.query(run_id, types=[
+            EventType.TASK_ASSIGNED, EventType.TASK_CONFLICT, EventType.TASK_MERGED,
+            EventType.TASK_FAILED, EventType.LLM_CALL]):
+        p = e.payload or {}
+        tid = str(p.get("task_id") or "")
+        if e.type == EventType.TASK_ASSIGNED and p.get("agent_id"):
+            holding = {a: t for a, t in holding.items() if t != tid}
+            holding[str(p["agent_id"])] = tid
+        elif e.type == EventType.TASK_CONFLICT and p.get("fixer_id"):
+            holding = {a: t for a, t in holding.items() if t != tid}
+            holding[str(p["fixer_id"])] = tid
+        elif e.type in (EventType.TASK_MERGED, EventType.TASK_FAILED):
+            holding = {a: t for a, t in holding.items() if t != tid}
+        elif e.type == EventType.LLM_CALL and e.actor_id in holding:
+            task = holding[e.actor_id]
+            costs[task] = costs.get(task, 0.0) + float(e.cost_usd or 0.0)
+    return costs
+
+
+def view(services: Services, run_id: str) -> dict:
+    """The factory panel: the worker pool, every task card and the run's totals."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    board = tasks_mod.board(services, run_id)
+    costs = _task_costs(services, run_id)
+    prs = {str(e.payload.get("branch")): str(e.payload.get("url") or "")
+           for e in services.store.events.query(run_id, types=[EventType.REPO_PR_OPENED])}
+    rejected = sum(1 for e in services.store.events.query(run_id, types=[EventType.TASK_REVIEWED])
+                   if not (e.payload or {}).get("approved"))
+    escalations = len(services.store.events.query(run_id, types=[EventType.TASK_ESCALATED]))
+    max_attempts = tasks_mod.max_attempts(services, run_id)
+    cards = []
+    for t in board:
+        branch = f"task/{t.id}"
+        cards.append({
+            "id": t.id, "title": t.title, "status": t.status, "depends_on": t.depends_on,
+            "files": t.files, "assignee_name": t.assignee_name or "", "attempts": t.attempts,
+            "max_attempts": max_attempts, "branch": branch,
+            "blocked": tasks_mod.blocked_reason(board, t.id) if t.status == "todo" else None,
+            "reviews": [{"specialty": str(r.get("specialty", "")),
+                         "approved": bool(r.get("approved")),
+                         "blockers": sum(1 for c in r.get("comments") or []
+                                         if c.get("severity") == "blocker")}
+                        for r in t.reviews],
+            "merged_sha": t.merged_sha, "pr_number": t.pr_number,
+            "pr_url": prs.get(branch) or None, "escalations": t.escalations,
+            "tags": failure_tags(services, run_id, t.id),
+            "cost_usd": round(costs.get(t.id, 0.0), 6),
+            "failures": t.failures[:10], "merge_requested": t.merge_requested,
+        })
+    counts = tasks_mod.summary(board)
+    return {
+        "factory": is_factory(services, run_id),
+        "pool": {"max": int(services.settings.factory_max_parallel),
+                 "busy": sum(1 for t in board if t.status in tasks_mod.IN_PROGRESS)},
+        "tasks": cards,
+        "totals": {
+            "todo": counts.get("todo", 0),
+            "in_progress": sum(1 for t in board if t.status in tasks_mod.IN_PROGRESS),
+            "passed": counts.get("passed", 0), "failed": counts.get("failed", 0),
+            "retries": sum(t.attempts for t in board), "reviews_rejected": rejected,
+            "escalations": escalations,
+            "cost_usd": round(sum(c["cost_usd"] for c in cards), 6),
+        },
+    }

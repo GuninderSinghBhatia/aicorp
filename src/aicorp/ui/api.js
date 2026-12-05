@@ -59,6 +59,7 @@ export const api = {
     call("POST", `${run(id)}/review`, { action, note, text }),
   addTasks: (id, text) => call("POST", `${run(id)}/tasks`, { text }),
   tasks: (id) => call("GET", `${run(id)}/tasks`),
+  factory: (id) => call("GET", `${run(id)}/factory`),
   // V6: company library (template library + handbook lessons).
   templates: () => call("GET", "/api/templates"),
   handbook: () => call("GET", "/api/handbook"),

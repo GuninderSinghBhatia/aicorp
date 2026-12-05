@@ -73,6 +73,10 @@ class RunController(Protocol):
         """Work modes: the derived task board."""
         ...
 
+    def factory(self, run_id: str) -> dict[str, Any]:
+        """Software factory: the panel (pool, task cards, totals)."""
+        ...
+
     def resume(self, run_id: str) -> None:
         """Continue an interrupted run (RunSummary.interrupted) from its checkpoint in the
         background, like `aicorp resume`. NotFound / WrongState (not interrupted) / Busy."""

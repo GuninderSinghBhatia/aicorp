@@ -22,6 +22,7 @@ import {
   initialWork, modeLabel, noteSections, reduceWork, reviewCopy, startBody, taskColumns, TASK_COLUMNS,
 } from "./workmode.js";
 import { runActions, signInOpenOrder } from "./desktop.js";
+import { renderFactory } from "./factory.js";
 
 import { TEAM_ROOM, createRoomListener, defaultRoom, shouldSpeak, speakerLabel } from "./rooms.js";
 
@@ -2118,9 +2119,9 @@ function renderRail(v) {
   const pend = ownerPending(v);
   badge("meeting", pend && pend.kind === "meeting" ? "!" : "", "attention");
   badge("memos", v.memos && v.memos.length ? String(v.memos.length) : "");
-  if (extras.work.mode === "tasks") {
+  if (extras.work.mode === "tasks" || extras.work.factory) {
     const cols = taskColumns(extras.work);
-    const busy = cols.assigned.length + cols.testing.length;
+    const busy = ["assigned", "testing", "reviewing", "merging"].reduce((n, k) => n + (cols[k] || []).length, 0);
     badge("tasks", busy ? String(busy) : "");
   } else {
     const k = kanban(v);
@@ -2299,7 +2300,35 @@ function renderTaskBoard(v) {
     : `<p class="empty">No tasks yet. The CEO puts your tasks on the board once you approve the team.</p>`;
 }
 
+// Software factory runs: the Factory panel from GET /api/runs/{id}/factory (event-derived,
+// so replay of a finished run shows the same board). Fetched at most every FACTORY_REFRESH_MS.
+const FACTORY_REFRESH_MS = 1500;
+let factorySeq = -1;
+let factoryTimer = null;
+let factoryData = null;
+let factoryRun = null;
+
+function refreshFactory(v) {
+  if (!route.runId) return;
+  if (factoryRun !== route.runId) { factoryRun = route.runId; factoryData = null; factorySeq = -1; }
+  if (factoryTimer) return;
+  const seq = v.last_seq || 0;
+  if (seq === factorySeq && factoryData) return renderFactory($("panel-tasks"), factoryData);
+  factoryTimer = setTimeout(async () => {
+    factoryTimer = null;
+    factorySeq = seq;
+    try {
+      factoryData = await api.factory(route.runId);
+    } catch (err) {
+      $("panel-tasks").innerHTML = `<p class="hint">${esc(errorText(err))}</p>`;
+      return;
+    }
+    renderFactory($("panel-tasks"), factoryData);
+  }, factoryData ? FACTORY_REFRESH_MS : 0);
+}
+
 function renderTasks(v) {
+  if (extras.work.factory) return refreshFactory(v);
   if (extras.work.mode === "tasks") return renderTaskBoard(v);
   const k = kanban(v);
   const total = k.todo.length + k.doing.length + k.review.length + k.done.length;
