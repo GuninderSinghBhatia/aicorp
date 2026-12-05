@@ -30,11 +30,14 @@ class StartRunRequest(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    """Answer a version_review (continue / stop) or a tasks_review (add / finish)."""
+    """Answer a version_review (continue / stop), a tasks_review (add / finish) or a
+    software factory merge request (merge: task_id, approve, note)."""
 
-    action: Literal["continue", "stop", "add", "finish"]
+    action: Literal["continue", "stop", "add", "finish", "merge"]
     note: str = Field(default="", max_length=2000)  # feedback for the next version
     text: str = Field(default="", max_length=4000)  # new tasks (action "add")
+    task_id: str = Field(default="", max_length=20)  # action "merge"
+    approve: bool = False  # action "merge": False sends the task back with the note
 
 
 class TasksRequest(BaseModel):

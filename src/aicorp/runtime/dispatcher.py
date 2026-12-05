@@ -129,7 +129,14 @@ def _dispatch_tasks(services: Services, state: CompanyState, run_id: str,
         sends += [Send("task_review", {"run_id": run_id, "task_id": t.id,
                                        "superstep": superstep})
                   for t in board if t.status == "reviewing"]
+        mergeable = [t.id for t in board if t.status == "merging" and not t.merge_requested]
+        if mergeable:  # one node merges them in order: merges never race
+            sends.append(Send("task_merge", {"run_id": run_id, "task_ids": mergeable,
+                                             "superstep": superstep}))
     if not sends and not ready:
+        if fac and factory.awaiting_merge_approval(services, run_id):
+            return Command(goto="merge_gate", update={"superstep": superstep,
+                                                      "idle_nudges": 0, "phase": "building"})
         if tasks_mod.board_complete(board) and fac:
             return _factory_done(services, run_id, board, superstep)
         if tasks_mod.board_complete(board):

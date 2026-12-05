@@ -28,7 +28,8 @@ TaskStatus = Literal["todo", "assigned", "testing", "reviewing", "merging", "pas
 TASK_EVENTS = (EventType.TASK_ADDED, EventType.TASK_ASSIGNED, EventType.TASK_DONE,
                EventType.TASK_VERDICT, EventType.TASK_FAILED, EventType.TASK_REVIEWED,
                EventType.TASK_MERGED, EventType.TASK_CONFLICT, EventType.TASK_ESCALATED,
-               EventType.TASK_SPEC_UPDATED)
+               EventType.TASK_SPEC_UPDATED, EventType.TASK_MERGE_REQUESTED,
+               EventType.TASK_MERGE_DECIDED)
 # Software factory: a task counts against the worker pool in any of these.
 IN_PROGRESS = ("assigned", "testing", "reviewing", "merging")
 MAX_TASKS = 50  # per run
@@ -54,6 +55,8 @@ class Task(BaseModel):
     merged_sha: str | None = None
     pr_number: int | None = None
     escalations: list[str] = Field(default_factory=list)  # levels reached: ceo, owner
+    merge_requested: bool = False  # waiting for the owner's merge approval
+    merge_approved: bool = False
 
 
 def task_board(events: Iterable[Event], max_attempts: int) -> list[Task]:
@@ -91,6 +94,7 @@ def task_board(events: Iterable[Event], max_attempts: int) -> list[Task]:
             t.reviews = [dict(r) for r in p.get("reviews") or []]
             if p.get("approved"):
                 t.status = "merging"
+                t.merge_requested = t.merge_approved = False
             else:
                 _fail_attempt(t, _blockers(t.reviews), max_attempts)
         elif e.type == EventType.TASK_MERGED and t.status == "merging":
@@ -101,6 +105,14 @@ def task_board(events: Iterable[Event], max_attempts: int) -> list[Task]:
             t.assignee_id = str(p.get("fixer_id") or "") or t.assignee_id
             t.assignee_name = str(p.get("fixer_name") or "") or t.assignee_name
             t.failures = [f"merge conflict: {f}" for f in p.get("files") or []]
+        elif e.type == EventType.TASK_MERGE_REQUESTED and t.status == "merging":
+            t.merge_requested = True
+        elif e.type == EventType.TASK_MERGE_DECIDED and t.status == "merging":
+            t.merge_requested = False
+            if p.get("approve"):
+                t.merge_approved = True
+            else:
+                _fail_attempt(t, [f"owner: {p.get('note') or 'sent back'}"], max_attempts)
         elif e.type == EventType.TASK_ESCALATED:
             level = str(p.get("level", ""))
             if level and level not in t.escalations:

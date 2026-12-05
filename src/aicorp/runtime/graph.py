@@ -324,6 +324,7 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             from aicorp.roles import reviewers
 
             reviewers.ensure_reviewer(services, run_id)
+            factory.ensure_main_branch(services, run_id)
             return Command(goto="dispatcher", update={"phase": "building"})
         if wm.tasks:
             from aicorp.runtime import tasks as tasks_mod
@@ -472,6 +473,66 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                                  "skipped": True, "error": reason}]})
             line = f"review: {task_id} skipped ({reason})"
         return {"turn_log": [line]}
+
+    def task_merge(inp: dict[str, Any]) -> dict[str, Any]:
+        """Software factory: merge reviewed tasks one after another (one node per
+        superstep, so merges never race)."""
+        run_id = inp["run_id"]
+        lines: list[str] = []
+        for task_id in inp["task_ids"]:
+            try:
+                rep = factory.merge_task(services, run_id, task_id)
+            except Halted:
+                lines.append(f"merge: {task_id} stopped")
+                break
+            except Exception as exc:  # noqa: BLE001 - one task's merge must not kill the run
+                _log.exception("task_merge failed for %s in run %s", task_id, run_id)
+                reason = _runtime_error(exc)
+                factory.merge_failed(services, run_id, task_id, reason)
+                lines.append(f"merge: {task_id} failed ({reason})")
+                continue
+            if rep is None:
+                lines.append(f"merge: {task_id} waits for the owner")
+            elif rep.merged:
+                lines.append(f"merge: {task_id} merged")
+            else:
+                lines.append(f"merge: {task_id} conflicts in {', '.join(rep.conflicts)}")
+        return {"turn_log": lines}
+
+    def merge_gate(state: CompanyState) -> Command:
+        """Software factory with factory_merge_approval: nothing else can move until the
+        owner approves or sends back a task. Answer {"task_id", "approve", "note"}."""
+        run_id = state["run_id"]
+        waiting = factory.awaiting_merge_approval(services, run_id)
+        if not waiting:
+            return Command(goto="dispatcher")
+        from aicorp.runtime import tasks as tasks_mod
+
+        board = {t.id: t for t in tasks_mod.board(services, run_id)}
+        payload = {"kind": "merge_approval",
+                   "tasks": [{"id": tid, "title": board[tid].title,
+                              "summary": board[tid].summary} for tid in waiting]}
+        asks = [e for e in store.events.query(run_id, types=[EventType.HUMAN_INTERRUPT])
+                if e.payload.get("kind") == "merge_approval"]
+        open_ask = asks[-1] if asks and not store.events.query(
+            run_id, types=[EventType.HUMAN_REPLY], after_seq=asks[-1].seq or 0) else None
+        if open_ask is None:
+            open_ask = store.events.emit(run_id, EventType.HUMAN_INTERRUPT, SYSTEM,
+                                         target_id=OWNER, payload=payload)
+        answer = interrupt(payload)
+        answer = answer if isinstance(answer, dict) else {}
+        task_id = str(answer.get("task_id") or "")
+        approve = bool(answer.get("approve"))
+        note = str(answer.get("note") or "")[:2000]
+        if not store.events.query(run_id, types=[EventType.HUMAN_REPLY],
+                                  after_seq=open_ask.seq or 0):
+            store.events.emit(run_id, EventType.HUMAN_REPLY, OWNER, payload={
+                "kind": "merge_approval", "task_id": task_id, "approve": approve})
+        if store.is_killed(run_id):
+            return _killed(run_id)
+        if task_id in factory.awaiting_merge_approval(services, run_id):
+            factory.decide_merge(services, run_id, task_id, approve=approve, note=note)
+        return Command(goto="dispatcher", update={"phase": "building", "idle_nudges": 0})
 
     def task_test(inp: dict[str, Any]) -> dict[str, Any]:
         """The tester tests one finished task on a snapshot (runs beside agent turns)."""
@@ -714,11 +775,15 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                destinations=("dispatcher", "finish"))
     g.add_node("dispatcher", dispatcher,
                destinations=("agent_turn", "tester_branch", "meeting_node", "finish",
-                             "task_prepare", "task_test", "tasks_review", "task_review"))
+                             "task_prepare", "task_test", "tasks_review", "task_review",
+                             "task_merge", "merge_gate"))
     g.add_node("task_prepare", task_prepare)
     g.add_node("task_test", task_test)
     g.add_node("task_review", task_review)
     g.add_edge("task_review", "hr_check")
+    g.add_node("task_merge", task_merge)
+    g.add_edge("task_merge", "hr_check")
+    g.add_node("merge_gate", merge_gate, destinations=("dispatcher", "finish"))
     g.add_node("tasks_review", tasks_review, destinations=("dispatcher", "finish"))
     g.add_edge("task_prepare", "hr_check")
     g.add_edge("task_test", "hr_check")

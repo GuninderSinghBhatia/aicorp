@@ -62,14 +62,14 @@ def meeting_seat_waiting(services: Services, run_id: str) -> bool:
 
 
 def review_waiting(services: Services, run_id: str) -> str | None:
-    """"version_review" or "tasks_review" when the run's latest owner prompt is one of
-    those and is unanswered; else None."""
+    """"version_review", "tasks_review" or "merge_approval" when the run's latest owner
+    prompt is one of those and is unanswered; else None."""
     events = services.store.events.query(
         run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
     if not events or events[-1].type != EventType.HUMAN_INTERRUPT:
         return None
     kind = events[-1].payload.get("kind")
-    return kind if kind in ("version_review", "tasks_review") else None
+    return kind if kind in ("version_review", "tasks_review", "merge_approval") else None
 
 
 class ThreadRunController:
@@ -283,12 +283,26 @@ class ThreadRunController:
         _log.info("api message to the CEO of run %s", run_id, extra={"run_id": run_id})
 
     def review(self, run_id: str, req: ReviewRequest) -> None:
-        """Answer the run's version_review or tasks_review checkpoint."""
+        """Answer the run's version_review, tasks_review or merge_approval checkpoint. A
+        merge answer while the team still works is recorded at once (no checkpoint)."""
+        if req.action == "merge" and review_waiting(self.services, run_id) != "merge_approval":
+            from aicorp.runtime import factory
+
+            run = self.services.store.get_run(run_id)  # NotFound
+            if run.status in TERMINAL_STATUSES:
+                raise WrongState(f"run {run_id} is not working (status: {run.status})")
+            try:
+                factory.decide_merge(self.services, run_id, req.task_id, approve=req.approve,
+                                     note=req.note)
+            except ValueError as exc:
+                raise WrongState(str(exc)) from None
+            return
         with self._lock:
             run = self.services.store.get_run(run_id)  # NotFound
             self._reserve(run_id)
             kind = review_waiting(self.services, run_id)
-            ok = {"version_review": ("continue", "stop"), "tasks_review": ("add", "finish")}
+            ok = {"version_review": ("continue", "stop"), "tasks_review": ("add", "finish"),
+                  "merge_approval": ("merge",)}
             if run.status in TERMINAL_STATUSES or kind is None or req.action not in ok[kind]:
                 self._active.pop(run_id, None)
                 what = kind.replace("_", " ") if kind else "no review"
@@ -301,6 +315,7 @@ class ThreadRunController:
             "stop": {"continue": False},
             "add": {"add": req.text.strip()},
             "finish": {"finish": True},
+            "merge": {"task_id": req.task_id, "approve": req.approve, "note": req.note},
         }[req.action]
         _log.info("api review run %s: %s", run_id, req.action, extra={"run_id": run_id})
         self._launch(run_id, "review", lambda c: c.respond(run_id, answer),

@@ -479,6 +479,14 @@ class Workspace:
                      str(dest), base or self._rev("HEAD") or "HEAD")
         return Workspace(self.run_id, dest, wt_git)
 
+    def rename_branch(self, new: str) -> None:
+        """Rename the current branch (also before the first commit)."""
+        with _commit_lock(self.root):
+            if self._rev("HEAD") is None:
+                _git(self.root, self.git_dir, "symbolic-ref", "HEAD", f"refs/heads/{new}")
+            else:
+                _git(self.root, self.git_dir, "branch", "-m", new)
+
     def remove_worktree(self, dest: Path) -> None:
         with _commit_lock(self.root):
             try:

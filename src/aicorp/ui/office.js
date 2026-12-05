@@ -33,7 +33,7 @@ export const EVENT_TYPES = [
   "run.triaged", "builder.session",
 
   "run.factory", "task.reviewed", "task.merged", "task.conflict", "task.escalated",
-  "task.spec_updated", "handoff", "agent.tools_set",
+  "task.spec_updated", "task.merge_requested", "task.merge_decided", "handoff", "agent.tools_set",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];

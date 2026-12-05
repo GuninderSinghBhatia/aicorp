@@ -9,6 +9,8 @@ once by ceo_plan), so every later step asks `is_factory` instead of re-deciding.
 
 from __future__ import annotations
 
+import re
+import threading
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -19,6 +21,7 @@ from aicorp.models.memos import Memo
 from aicorp.models.org import SYSTEM, AgentSpec
 
 if TYPE_CHECKING:
+    from aicorp.models.handoffs import MergeReport
     from aicorp.runtime.modes import WorkMode
     from aicorp.runtime.tasks import Task
     from aicorp.services import Services
@@ -211,3 +214,183 @@ def factory_brief(goal: str, board_lines: str) -> str:
             "goal and the brief; re-assign a stuck task with assign_task, or split it with "
             "add_tasks. The project is done when every task is merged and the final test "
             "passes.")
+
+
+# -- Merge (Task 8): each reviewed task merges into the project's main branch --
+
+_MERGE_LOCKS: dict[str, threading.Lock] = {}
+_MERGE_LOCKS_GUARD = threading.Lock()
+_MARKER = re.compile(r"^<{7}( |$)", re.M)
+
+
+def _merge_lock(run_id: str) -> threading.Lock:
+    with _MERGE_LOCKS_GUARD:
+        return _MERGE_LOCKS.setdefault(run_id, threading.Lock())
+
+
+def ensure_main_branch(services: Services, run_id: str) -> None:
+    """Factory runs merge into `main`: a fresh repo still on git's old default `master`
+    is renamed (an existing `main` is left alone)."""
+    ws = services.workspaces.get(run_id)
+    if ws.current_branch() == "master" and ws.branch_sha("main") is None:
+        ws.rename_branch("main")
+
+
+def _with_markers(ws: Workspace, ref: str) -> list[str]:
+    files = []
+    for path, text in ws.tree_blobs(ref):
+        if _MARKER.search(text) and re.search(r"^>{7}( |$)", text, re.M):
+            files.append(path)
+    return sorted(files)
+
+
+def awaiting_merge_approval(services: Services, run_id: str) -> list[str]:
+    from aicorp.runtime import tasks as tasks_mod
+
+    return [t.id for t in tasks_mod.board(services, run_id)
+            if t.status == "merging" and t.merge_requested]
+
+
+def decide_merge(services: Services, run_id: str, task_id: str, *, approve: bool,
+                 note: str = "") -> None:
+    """The owner's answer to a merge request. A send-back counts as an attempt and the
+    note reaches the task's builder."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    task = tasks_mod.get_task(services, run_id, task_id)
+    if task is None or task.status != "merging" or not task.merge_requested:
+        raise ValueError(f"task {task_id} is not waiting for a merge approval")
+    note = (note or "").strip()[:2000]
+    services.store.events.emit(run_id, EventType.TASK_MERGE_DECIDED, "owner", payload={
+        "task_id": task_id, "approve": bool(approve), "note": note})
+    after = tasks_mod.get_task(services, run_id, task_id)
+    if not approve and after is not None and after.status == "assigned" and after.assignee_id:
+        services.store.send_memo(Memo(
+            run_id=run_id, kind="review", from_id=SYSTEM, to_id=after.assignee_id,
+            subject=f"Task {task_id}: the owner sent it back",
+            body=(f"The owner did not merge task {task_id}: {note or '(no note)'}\n\nChange "
+                  f"it on your branch, run the tests, then call task_done(task_id="
+                  f"\"{task_id}\", ...) again.")[:4000]))
+
+
+def _fixer(services: Services, run_id: str, task: Task) -> AgentSpec | None:
+    """An idle fixer seat, else the task's own builder."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    board = tasks_mod.board(services, run_id)
+    free = [a for a in idle_builders(services, run_id, board) if a.role == "fixer"]
+    if free:
+        return free[0]
+    return services.store.get_agent(task.assignee_id) if task.assignee_id else None
+
+
+def _send_to_fixer(services: Services, run_id: str, task: Task, files: list[str],
+                   why: str) -> None:
+    fixer = _fixer(services, run_id, task)
+    services.store.events.emit(run_id, EventType.TASK_CONFLICT, SYSTEM, payload={
+        "task_id": task.id, "files": files, "fixer_id": fixer.id if fixer else None,
+        "fixer_name": fixer.name if fixer else None})
+    if fixer is None:
+        return
+    listed = "\n".join(f"- {f}" for f in files)
+    services.store.send_memo(Memo(
+        run_id=run_id, kind="task", from_id=SYSTEM, to_id=fixer.id,
+        subject=f"Task {task.id}: resolve a merge conflict"[:200],
+        body=(f"Task {task.id} ({task.title}) cannot merge: {why}\n{listed}\n\nYou are on "
+              f"branch task/{task.id} in the task's own copy. Edit these files so both "
+              f"changes work together and no conflict markers (<<<<<<<, =======, >>>>>>>) "
+              f"are left, run the tests, then call task_done(task_id=\"{task.id}\", "
+              f"summary=...).\n\n{STOP_RULES}")[:4000]))
+
+
+def _publish(services: Services, run_id: str, task: Task, main: Workspace,
+             branch: str) -> tuple[int | None, str]:
+    """Push the task branch, open its PR, push main (GitHub then marks the PR merged).
+    (pr_number, note); errors only go in the note: the local merge stands."""
+    from aicorp.redact import find_secrets, redact
+
+    repos = services.repos
+    try:
+        if repos is None or not repos.enabled:
+            return None, ""
+        repo = repos._project_repo(run_id)
+        if not repo:
+            return None, ""
+        leaks = [p for p, text in main.tree_blobs("HEAD") if find_secrets(text)]
+        if leaks:
+            return None, f"not pushed: secret-looking content in {', '.join(leaks[:5])}"
+        backend = repos._backend()
+        git_dir = str(main._common_dir())
+        title = f"{task.id}: {task.title}"[:200]
+        body = redact(f"{task.summary}\n\n{task.spec}")[:8000]
+        sha = backend.push(repo, branch, git_dir)
+        services.store.events.emit(run_id, EventType.REPO_PUSHED, SYSTEM, payload={
+            "repo": repo, "branch": branch, "sha": sha, "by": "factory"})
+        pr = backend.open_pr(repo, branch, title, body)
+        services.store.events.emit(run_id, EventType.REPO_PR_OPENED, SYSTEM, payload={
+            "repo": repo, "pr": pr.number, "branch": branch, "head_sha": pr.head_sha,
+            "title": title, "url": pr.url})
+        main_branch = main.current_branch() or "main"
+        sha = backend.push(repo, main_branch, git_dir)
+        services.store.events.emit(run_id, EventType.REPO_PUSHED, SYSTEM, payload={
+            "repo": repo, "branch": main_branch, "sha": sha, "by": "factory"})
+        return pr.number, ""
+    except Exception as exc:  # noqa: BLE001
+        return None, f"GitHub: {redact(str(exc))[:200]}"
+
+
+def merge_task(services: Services, run_id: str, task_id: str) -> MergeReport | None:
+    """Merge one `merging` task into the project's branch. None while the owner's merge
+    approval is pending. A conflict (or conflict markers left in the branch) sends the
+    task to a fixer seat, else back to its builder. Halted when the kill switch is on."""
+    from aicorp.errors import Halted
+    from aicorp.models.handoffs import MergeReport
+    from aicorp.runtime import tasks as tasks_mod
+
+    if services.killswitch.is_engaged(run_id):
+        raise Halted("killswitch")
+    task = tasks_mod.get_task(services, run_id, task_id)
+    if task is None or task.status != "merging":
+        raise ValueError(f"task {task_id} is not waiting to merge")
+    if services.settings.factory_merge_approval and not task.merge_approved:
+        if not task.merge_requested:
+            services.store.events.emit(run_id, EventType.TASK_MERGE_REQUESTED, SYSTEM,
+                                       payload={"task_id": task_id, "title": task.title})
+        return None
+    branch = f"task/{task.id}"
+    with _merge_lock(run_id):
+        main = services.workspaces.get(run_id)
+        wt = task_workspace(services, run_id, task.id)
+        wt.commit("work in progress", author="system")
+        markers = _with_markers(main, f"refs/heads/{branch}")
+        if markers:
+            _send_to_fixer(services, run_id, task, markers, "conflict markers are left in")
+            return MergeReport(task_id=task.id, merged=False, conflicts=markers,
+                               note="conflict markers left in the branch")
+        res = main.merge(branch, author="factory", message=f"Merge {task.id}: {task.title}")
+        if res.sha is None and res.conflicts:
+            wt.merge_into_worktree(main.current_branch() or "main")
+            _send_to_fixer(services, run_id, task, res.conflicts,
+                           "it conflicts with work already merged in")
+            return MergeReport(task_id=task.id, merged=False, conflicts=res.conflicts,
+                               note="merge conflict")
+        sha = res.sha or main.head_sha()
+        pr_number, note = _publish(services, run_id, task, main, branch)
+        services.store.events.emit(run_id, EventType.TASK_MERGED, SYSTEM, payload={
+            "task_id": task.id, "sha": sha, "pr_number": pr_number, "note": note})
+        report = MergeReport(task_id=task.id, merged=True, sha=sha, pr_number=pr_number,
+                             note=note)
+        handoff(services, run_id, report, from_id=SYSTEM, to_id=_role_id(services, run_id, "ceo"))
+        main.remove_worktree(wt.root)
+        return report
+
+
+def merge_failed(services: Services, run_id: str, task_id: str, reason: str) -> None:
+    """The merge itself broke (not a conflict): the task goes back for a fix instead of
+    being retried forever."""
+    from aicorp.runtime import tasks as tasks_mod
+
+    task = tasks_mod.get_task(services, run_id, task_id)
+    if task is not None and task.status == "merging":
+        _send_to_fixer(services, run_id, task, [f"(merge error: {reason[:200]})"],
+                       "the merge failed")
