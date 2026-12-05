@@ -20,6 +20,7 @@ from aicorp.config import (
     EFFORT_LEVELS,
     Settings,
     apply_model_choices,
+    is_plan_billed,
     load_model_choices,
     save_model_choices,
 )
@@ -225,6 +226,11 @@ def set_models(settings: Settings, role_models: dict[str, str] | None,
                                            and not CHATGPT_MODEL_RE.match(m))}
         if bad:
             raise ValueError(f"unknown role or model: {sorted(bad)}")
+        if getattr(settings, "mode", "desktop") == "cloud" and any(
+                is_plan_billed(m) for m in role_models.values()):
+            from aicorp.api.queue_runner import PLAN_MESSAGE
+
+            raise ValueError(PLAN_MESSAGE)
         choices.setdefault("role_models", {}).update(role_models)
     if role_effort:
         bad = {r: e for r, e in role_effort.items()

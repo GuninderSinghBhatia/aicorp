@@ -83,8 +83,11 @@ The Claude plan and ChatGPT plan logins are personal and work only in the deskto
   runs need an API key model";
 - with an `anthropic:` model and no `ANTHROPIC_API_KEY`: HTTP 400 "cloud runs need an
   Anthropic API key: set ANTHROPIC_API_KEY in .env";
-- workers refuse plan seats too (a job fails with the first message), so a model change
-  after a job was queued cannot slip through;
+- the account panel refuses to save a plan model in cloud mode (same message);
+- workers read the saved model choices (`/data/models.json`) for every job, so a change
+  made in the UI applies to the next job without a restart; a job with a plan seat fails
+  with the first message, and a worker started with plan seats keeps running (it warns
+  and fails only those jobs) rather than crash-looping;
 - the fake model (`AICORP_FAKE=1`) needs no key, for the demo.
 
 No real cloud run happens until the owner adds a Console API key with credit.

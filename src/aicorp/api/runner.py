@@ -72,6 +72,15 @@ def review_waiting(services: Services, run_id: str) -> str | None:
     return kind if kind in ("version_review", "tasks_review", "merge_approval") else None
 
 
+def waiting_interrupt_seq(services: Services, run_id: str) -> int | None:
+    """Seq of the run's unanswered human.interrupt (the owner prompt now waiting), or None."""
+    events = services.store.events.query(
+        run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
+    if not events or events[-1].type != EventType.HUMAN_INTERRUPT:
+        return None
+    return events[-1].seq
+
+
 class ThreadRunController:
     def __init__(self, settings: Settings, *, fake: bool = False,
                  demo: str | None = None) -> None:
@@ -323,7 +332,10 @@ class ThreadRunController:
         }[req.action]
         _log.info("api review run %s: %s", run_id, req.action, extra={"run_id": run_id})
         self._launch(run_id, "review", lambda c: c.respond(run_id, answer),
-                     skip_planning=True, job=("review", {"answer": answer}))
+                     skip_planning=True,
+                     job=("review", {"answer": answer,
+                                     "interrupt_seq": waiting_interrupt_seq(self.services,
+                                                                            run_id)}))
 
     def add_tasks(self, run_id: str, text: str) -> None:
         """Tasks mode: new tasks while the team works (a memo the CEO turns into tasks), or

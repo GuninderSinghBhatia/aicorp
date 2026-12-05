@@ -43,6 +43,7 @@ def kill_key(run_id: str) -> str:
 
 class Live(Protocol):
     def publish(self, run_id: str, seq: int) -> None: ...
+    def latest(self, run_id: str) -> int: ...
     def wait(self, run_id: str, after_seq: int, timeout_s: float) -> bool: ...
     async def wait_async(self, run_id: str, after_seq: int, timeout_s: float) -> bool: ...
     def set_flag(self, key: str, value: str) -> None: ...
@@ -59,6 +60,9 @@ class NullLive:
 
     def publish(self, run_id: str, seq: int) -> None:
         return None
+
+    def latest(self, run_id: str) -> int:
+        return 0
 
     def wait(self, run_id: str, after_seq: int, timeout_s: float) -> bool:
         time.sleep(max(timeout_s, 0.0))
@@ -126,6 +130,10 @@ class RedisLive:
             self._client.publish(RUN_CHANNEL + run_id, str(int(seq)))
         except Exception as exc:  # noqa: BLE001 - Redis is optional
             self._failed("publish", exc)
+
+    def latest(self, run_id: str) -> int:
+        """The newest seq published for the run that this process has heard of."""
+        return self._latest.get(run_id, 0)
 
     def _seen(self, run_id: str, seq: int) -> None:
         with self._cond:

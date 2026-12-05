@@ -39,6 +39,21 @@ TERMINAL = ("finished", "failed", "halted")
 WORKER_BEAT_S = 15.0  # how often an idle worker tells the queue it is alive (cloud health)
 
 
+def review_action(store: Any, job: Job) -> str:
+    """What a `review` job does: "answer" the owner prompt it was made for; "continue" a
+    re-claimed job whose prompt was already answered (its worker died afterwards; never
+    give the old answer to a newer prompt); "stale" for a first attempt with nothing to
+    answer."""
+    events = store.events.query(job.run_id,
+                                types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
+    waiting = (events[-1].seq if events and events[-1].type == EventType.HUMAN_INTERRUPT
+               else None)
+    want = job.args.get("interrupt_seq")
+    if waiting is not None and (want is None or int(want) == waiting):
+        return "answer"
+    return "continue" if job.attempts > 1 else "stale"
+
+
 def cloud_refusal(settings: Settings, *, fake: bool) -> str | None:
     """Cloud mode never runs a seat on the Claude plan or ChatGPT plan login (the API
     refuses such a start too; this covers a model change after the job was queued)."""
@@ -198,9 +213,22 @@ class Worker:
 
         # services_for mutates settings (fake models, demo meeting triggers): each job gets
         # its own deep copy so concurrent runs never see each other's changes.
-        settings = self.settings.model_copy(deep=True)
+        settings = self._job_settings()
         return Company(services_for(settings, fake=self.fake, skip_planning=skip_planning,
                                     demo=demo or self.demo, mode=mode, style=style))
+
+    def _job_settings(self) -> Settings:
+        """A copy of the settings with the owner's current model choices (models.json in
+        the shared home), so a change made in the UI reaches the next job, not only a
+        restarted worker."""
+        from aicorp.config import apply_model_choices, load_model_choices
+
+        settings = self.settings.model_copy(deep=True)
+        try:
+            apply_model_choices(settings, load_model_choices(settings.home))
+        except Exception:  # noqa: BLE001 - keep the startup choices
+            _log.warning("could not read the model choices; using the startup ones")
+        return settings
 
     def _work_mode(self, job: Job, run: Any) -> tuple[str, str]:
         if run is None:  # a start job carries the mode the owner picked
@@ -219,7 +247,7 @@ class Worker:
         ok, error = False, "not run"
         try:
             run = _get_run(store, job.run_id)
-            refused = cloud_refusal(self.settings, fake=self.fake)
+            refused = cloud_refusal(self._job_settings(), fake=self.fake)
             if refused is not None:
                 ok, error = False, refused
                 if run is not None:
@@ -306,7 +334,13 @@ class Worker:
             if args.get("skip_meetings"):
                 _skip_meetings(company, report)
         elif job.kind == "review":  # cloud mode: a version / tasks / merge review answer
-            report = company.respond(run_id, dict(args.get("answer") or {}))
+            action = review_action(company.services.store, job)
+            if action == "answer":
+                report = company.respond(run_id, dict(args.get("answer") or {}))
+            elif action == "continue":  # re-claimed: the answer was given, carry on
+                self._continue(company, run_id)
+            else:
+                return False, f"run {run_id} is not waiting for that review"
         elif job.kind == "resume":  # cloud mode: continue an interrupted run
             from aicorp.runtime.resume import continue_run
 
@@ -552,9 +586,9 @@ def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
              "worker with --parallel 1, or move those seats to Console / API models")
         return EXIT_USAGE
     fake = bool(args.fake) or env_fake()
-    if not fake and cloud_refusal(settings, fake=False):
-        _err(cloud_refusal(settings, fake=False) or "")
-        return EXIT_USAGE
+    if not fake and (refused := cloud_refusal(settings, fake=False)):
+        # Keep running (a restart loop would stall other runs); each job fails with this.
+        _err(f"warning: {refused}. Jobs fail until those seats use API key models.")
     ran = run_worker(settings, once=args.once, fake=fake, demo=args.demo,
                      max_parallel=args.parallel, on_lease_lost=_exit_on_lease_lost)
     _out(f"worker ran {ran} job(s)")

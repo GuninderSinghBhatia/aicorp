@@ -119,7 +119,9 @@ async def event_stream(store: Store, run_id: str, after_seq: int,
             # With Redis the wake-up does the work; the poll only covers a lost message
             # (or an event whose transaction committed after its publish).
             wait_s = max(poll_interval_s, LIVE_POLL_S) if live.active else poll_interval_s
-            await live.wait_async(run_id, last, wait_s)
+            # Wait for a publish newer than any already seen: one whose event is not (yet,
+            # or ever) in the log must not wake the stream again and again.
+            await live.wait_async(run_id, max(last, live.latest(run_id)), wait_s)
         else:
             await asyncio.sleep(poll_interval_s)
 
