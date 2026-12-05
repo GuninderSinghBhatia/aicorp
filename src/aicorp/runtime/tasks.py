@@ -207,13 +207,20 @@ def board_complete(board: list[Task]) -> bool:
     return bool(board) and all(t.status in ("passed", "failed") for t in board)
 
 
-def max_attempts(services: Services) -> int:
+def max_attempts(services: Services, run_id: str | None = None) -> int:
+    """Failed verdicts (or rejected reviews) a task may have before it fails. Factory
+    runs allow `factory_max_fixes` fixes after the first attempt."""
+    if run_id is not None:
+        from aicorp.runtime import factory
+
+        if factory.is_factory(services, run_id):
+            return 1 + int(services.settings.factory_max_fixes)
     return 1 + int(services.settings.limits.max_tester_retries)
 
 
 def board(services: Services, run_id: str) -> list[Task]:
     events = services.store.events.query(run_id, types=list(TASK_EVENTS))
-    return task_board(events, max_attempts(services))
+    return task_board(events, max_attempts(services, run_id))
 
 
 def get_task(services: Services, run_id: str, task_id: str) -> Task | None:

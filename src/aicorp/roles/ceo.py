@@ -331,6 +331,17 @@ MAX_TASK_BUILDERS = 4
 
 def mode_plan_text(mode: str, style: str) -> str:
     """Work modes (2026-12-04): what propose_org must also contain for this mode."""
+    if mode == "factory":
+        from aicorp.runtime.factory import FACTORY_PLAN_RULES
+
+        return (
+            "Work mode: software factory. Plan the project as a task graph in `tasks`; "
+            "the top-level spec says how the pieces fit together (structure, conventions) "
+            "and acceptance_criteria describe the whole project. Leave `versions` empty. "
+            "Tasks are built in parallel, each on its own branch, then tested, reviewed and "
+            f"merged: you may propose up to {MAX_TASK_BUILDERS} builder seats (unique "
+            "names, e.g. builder-1, builder-2).\n" + FACTORY_PLAN_RULES
+        )
     if mode == "tasks":
         return (
             "Work mode: complete tasks. The owner's goal is a list of separate tasks "
@@ -360,7 +371,7 @@ def mode_plan_text(mode: str, style: str) -> str:
 
 def check_mode_proposal(proposal: OrgProposal, mode: str, style: str) -> None:
     """Raise ValueError when the proposal lacks what the work mode needs."""
-    if mode == "tasks":
+    if mode in ("tasks", "factory"):
         if not proposal.tasks:
             raise ValueError("a tasks-mode proposal needs a non-empty `tasks` list")
         for task in proposal.tasks:

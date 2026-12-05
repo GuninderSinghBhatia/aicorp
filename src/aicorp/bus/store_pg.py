@@ -503,6 +503,19 @@ class PostgresStore:
                                       "reason": reason})
         return self.get_agent(agent_id)
 
+    def set_agent_tools(
+        self, agent_id: str, tools: list[str], *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        with self.db.transaction() as conn:
+            agent = self._lock_agent(conn, agent_id)
+            conn.execute("UPDATE agents SET tools_json = %s WHERE id = %s",
+                         (to_json(list(tools)), agent_id))
+            self.events.emit(agent.run_id, EventType.AGENT_TOOLS_SET, actor_id,
+                             target_id=agent_id,
+                             payload={"name": agent.name, "tools": list(tools),
+                                      "reason": reason})
+        return self.get_agent(agent_id)
+
     def set_agent_budget(
         self, agent_id: str, budget_usd: float, *, actor_id: str, reason: str
     ) -> AgentSpec:

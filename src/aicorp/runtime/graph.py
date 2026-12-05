@@ -35,7 +35,7 @@ from aicorp.roles import templates_store
 from aicorp.roles import tester as tester_role
 from aicorp.runtime import modes
 from aicorp.runtime.agent_turn import run_agent_turn
-from aicorp.runtime import llm_router
+from aicorp.runtime import factory, llm_router
 from aicorp.runtime.dispatcher import dispatch
 from aicorp.runtime.router import ladder_of
 from aicorp.runtime.llm import governed_call
@@ -100,6 +100,13 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             mode_kw = {} if wm == modes.WorkMode() else {"mode": wm.mode, "style": wm.style}
             # LLM router: size the job and write the product brief (runtime/llm_router.py).
             triaged = _triage(run_id, run.goal, ceo, template)
+            # Software factory (runtime/factory.py): medium and large code projects plan a
+            # task graph. Decided once; later steps ask factory.is_factory.
+            fac = (ceo_role.template_domain(template) == ceo_role.CODE_DOMAIN
+                   and factory.decide(services, triaged.size if triaged else None, wm))
+            if fac:
+                factory.mark(services, run_id, triaged.size if triaged else None)
+                mode_kw = {"mode": "factory", "style": "one_shot"}
             # Work modes need the CEO's roadmap or task list: no small-job shortcut for them.
             if triaged is not None and triaged.size == "small" and not mode_kw:
                 small = _small_proposal(run_id, ceo, template, triaged)
@@ -118,7 +125,8 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
                 resp = governed_call(services, ceo, messages, tools, kind="ceo_plan")
                 try:
                     proposal = ceo_role.parse_proposal(resp.message, template)
-                    ceo_role.check_mode_proposal(proposal, wm.mode, wm.style)
+                    ceo_role.check_mode_proposal(proposal, mode_kw.get("mode", wm.mode),
+                                                 wm.style)
                     break
                 except ValueError as exc:
                     messages = [
@@ -270,8 +278,14 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
         run = store.approve_org(run_id, proposal, actor_id=OWNER if asked else SYSTEM)
         rs = run_settings(settings, run)
         wm = modes.work_mode(services, run_id)
+        fac = factory.is_factory(services, run_id)
+        if fac:
+            store.set_agent_tools(ceo.id, modes.tools_for_mode("ceo", ceo.tools, wm,
+                                                               factory=True),
+                                  actor_id=SYSTEM, reason="software factory run")
         for spec in ceo_role.team_agent_specs(run_id, proposal, ceo, rs):
-            spec = spec.model_copy(update={"tools": modes.tools_for_mode(spec.role, spec.tools, wm)})
+            spec = spec.model_copy(update={"tools": modes.tools_for_mode(
+                spec.role, spec.tools, wm, factory=fac)})
             personas.hire(store, spec, actor_id=ceo.id)
         # The tester sits outside the CEO subtree whatever the factory returns.
         template = templates_store.resolve_template(services, run.template)
@@ -291,6 +305,23 @@ def build_graph(services: Services, checkpointer: Any) -> Any:
             store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
                                  subject=subject, body=f"Goal: {run.goal}\n\n{body}"))
             return Command(goto="tester_prepare", update={"phase": "building"})
+        if factory.is_factory(services, run_id):
+            from aicorp.runtime import tasks as tasks_mod
+
+            tasks_mod.add_proposal_tasks(services, run_id, proposal, actor_id=ceo.id,
+                                         factory=True)
+            lines = "\n".join(
+                f"- {t.id}: {t.title}" + (f" (after {', '.join(t.depends_on)})"
+                                          if t.depends_on else "")
+                for t in tasks_mod.board(services, run_id))
+            store.send_memo(Memo(run_id=run_id, kind="task", from_id=OWNER, to_id=ceo.id,
+                                 subject=f"Factory: {len(proposal.tasks)} tasks",
+                                 body=factory.factory_brief(run.goal, lines)))
+            # Each task gets its own acceptance tests; the final check on the merged
+            # project runs the team's test command and the review (no separate suite).
+            tester_role.record_prepare_failure(services, run_id,
+                                               "skipped: factory run (tests per task)")
+            return Command(goto="dispatcher", update={"phase": "building"})
         if wm.tasks:
             from aicorp.runtime import tasks as tasks_mod
 

@@ -120,6 +120,17 @@ class Settings(BaseModel):
     # Small runs start without waiting for the owner's approval of the org chart.
     auto_approve_small: bool = True
 
+    # ---- Software factory (runtime/factory.py, docs/software-factory.md) ----
+    # auto: medium and large one-shot code projects run as a factory (task graph, a branch
+    # per task, reviews, merges); on: every one-shot code project (also fake-model runs);
+    # off: never.
+    factory: str = "auto"
+    factory_max_parallel: int = 3  # tasks in progress at once (the worker pool)
+    factory_max_fixes: int = 2  # fixes after a task's first attempt before it fails
+    factory_max_turns_per_task: int = 6  # builder turns on one task before escalation
+    factory_merge_approval: bool = False  # the owner approves every merge
+    deps_check: bool = True  # the tester checks declared packages exist (PyPI / npm)
+
     # ---- Builders as Claude Code sessions (runtime/claude_code_builder.py) ----
     # "claude_code": a builder seat on a "claude-plan:" model works as a real Claude Code
     # session in the project folder (file tools + an allowlist of build commands), resumed
@@ -294,6 +305,12 @@ class Settings(BaseModel):
             s.routing_learned = v.strip().lower()
         if (v := os.environ.get("AICORP_TRIAGE")) is not None:
             s.triage_enabled = v.strip().lower() not in ("0", "false", "off", "no")
+        if v := os.environ.get("AICORP_FACTORY"):
+            s.factory = v.strip().lower()
+        if (v := os.environ.get("AICORP_FACTORY_MERGE_APPROVAL")) is not None:
+            s.factory_merge_approval = v.strip().lower() in ("1", "true", "on", "yes")
+        if (v := os.environ.get("AICORP_DEPS_CHECK")) is not None:
+            s.deps_check = v.strip().lower() not in ("0", "false", "off", "no")
         if v := os.environ.get("AICORP_BUILDER_ENGINE"):
             s.builder_engine = v.strip().lower()
         if v := os.environ.get("AICORP_ROUTING_LADDERS"):

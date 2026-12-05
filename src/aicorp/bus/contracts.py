@@ -169,6 +169,13 @@ class Store(Protocol):
         Emits persona.updated (target agent, payload: name, persona, reason)."""
         ...
 
+    def set_agent_tools(
+        self, agent_id: str, tools: list[str], *, actor_id: str, reason: str
+    ) -> AgentSpec:
+        """Replace an agent's tool list (the software factory adjusts the CEO's tools once
+        the run is known to be a factory run). Emits agent.tools_set."""
+        ...
+
     def set_agent_parent(
         self, agent_id: str, parent_id: str | None, *, reports_to: str, actor_id: str,
         reason: str,

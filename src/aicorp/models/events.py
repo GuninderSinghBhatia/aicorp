@@ -102,6 +102,7 @@ class EventType(StrEnum):
     TASK_CONFLICT = "task.conflict"  # task_id, files, fixer_id, fixer_name
     TASK_ESCALATED = "task.escalated"  # task_id, level (ceo|owner), reason, fingerprint
     TASK_SPEC_UPDATED = "task.spec_updated"  # task_id, text (appended to the spec)
+    AGENT_TOOLS_SET = "agent.tools_set"  # target agent; payload: name, tools, reason
     HANDOFF = "handoff"  # schema, from_id, to_id, task_id, data (a typed hand-over)
 
     # Agent voice (2026-12-04, docs/agent-voice-and-meetings.md)

@@ -123,11 +123,22 @@ MODE_DROPPED_TOOLS: dict[str, dict[str, list[str]]] = {
 }
 
 
-def tools_for_mode(role: str, tools: list[str], wm: WorkMode) -> list[str]:
+# Software factory (runtime/factory.py): code assigns tasks and the board decides done.
+FACTORY_TOOLS: dict[str, list[str]] = {
+    "ceo": ["assign_task", "add_tasks"], "builder": ["task_done"], "fixer": ["task_done"],
+}
+FACTORY_DROPPED_TOOLS: dict[str, list[str]] = {"ceo": ["declare_done"]}
+
+
+def tools_for_mode(role: str, tools: list[str], wm: WorkMode, *,
+                   factory: bool = False) -> list[str]:
     """`tools` with the mode's additions for `role` and without its dropped tools."""
-    dropped = set(MODE_DROPPED_TOOLS.get(wm.mode, {}).get(role, []))
+    key = "factory" if factory else wm.mode
+    drops = FACTORY_DROPPED_TOOLS if factory else MODE_DROPPED_TOOLS.get(wm.mode, {})
+    adds = FACTORY_TOOLS if factory else MODE_TOOLS.get(key, {})
+    dropped = set(drops.get(role, []))
     out = [t for t in tools if t not in dropped]
-    out += [t for t in MODE_TOOLS.get(wm.mode, {}).get(role, []) if t not in out]
+    out += [t for t in adds.get(role, []) if t not in out]
     return out
 
 
