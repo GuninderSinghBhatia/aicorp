@@ -31,6 +31,7 @@ class Services:
     sandboxes: SandboxManager | None = None  # V3; None -> subprocess (tests)
     repos: Any = None  # V7: aicorp.repos.manager.RepoManager (None in unit tests)
     backup: Any = None  # aicorp.repos.backup.BackupService (None in unit tests)
+    live: Any = None  # cloud stack: bus/live.py Live (NullLive without AICORP_REDIS_URL)
 
 
 def build_services(settings: Settings, llm: LLMClient | None = None) -> Services:
@@ -53,7 +54,11 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
     set_scratch_root(settings.home / "tmp")  # never an ancestor of a workspace
     tracing.setup(settings)
     store = open_store(settings)
-    killswitch = DbKillSwitch(store)
+    from aicorp.bus.live import open_live
+
+    live = open_live(settings)
+    store.events.live = live  # type: ignore[attr-defined]
+    killswitch = DbKillSwitch(store, live=live)
     ledger = BudgetLedger(store, settings)
     gate = GovernanceGate(store, ledger, killswitch)
     client = llm or make_llm(settings)
@@ -74,6 +79,7 @@ def build_services(settings: Settings, llm: LLMClient | None = None) -> Services
         sandboxes=sandboxes,
         repos=build_repo_manager(settings, store),
         backup=BackupService(settings, store),
+        live=live,
     )
     _wire_file_activity(services)
     return services

@@ -38,6 +38,10 @@ desktop = ["pytest>=9.2.0"]
 # then AICORP_ROUTING_LEARNED=bert.
 routellm = ["routellm>=0.2.0"]
 
+# Cloud stack (docs/cloud.md): Redis for live event fan-out, the kill-switch mirror and
+# worker wake-ups. `uv sync --extra cloud`; without it aicorp runs with no Redis.
+cloud = ["redis>=5"]
+
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
@@ -52,11 +56,13 @@ aicorp = "aicorp.cli:main"
 testpaths = ["tests"]
 markers = [
     "real_llm: optional smoke tests that call a real model",
+    "compose: docker compose stack tests (AICORP_COMPOSE_TESTS=1)",
 ]
 addopts = "-m 'not real_llm'"
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.26",
     "httpx>=0.28.1",
     "hypothesis>=6.170.15",
     "pip-audit>=2.10.1",

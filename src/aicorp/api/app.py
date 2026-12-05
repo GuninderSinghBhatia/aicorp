@@ -71,15 +71,21 @@ def _resume_seq(after_seq: int, last_event_id: str | None) -> int:
     return max(0, after_seq)
 
 
+LIVE_POLL_S = 2.0  # SSE fallback poll while Redis wake-ups are on
+
+
 async def event_stream(store: Store, run_id: str, after_seq: int,
                        poll_interval_s: float,
                        busy: Callable[[str], bool] | None = None,
-                       shape: Callable[[Event], Event] | None = None) -> AsyncIterator[str]:
+                       shape: Callable[[Event], Event] | None = None,
+                       live: Any = None) -> AsyncIterator[str]:
     """Yield SSE frames for the run's events after after_seq, in seq order; ping while idle;
     `end` once the run is over and its terminal event (run.finished / run.failed) has been
     sent. A few events (e.g. the final hr.report) follow the terminal event while the
     action finishes, so the stream keeps draining until busy(run_id) is False and a poll
-    comes back empty. DB reads run in a worker thread so the event loop never blocks."""
+    comes back empty. DB reads run in a worker thread so the event loop never blocks.
+    live (cloud stack, bus/live.py): between polls the stream waits on a Redis wake-up
+    instead of sleeping; it still re-reads the store by seq, so it cannot skip or repeat."""
     last = after_seq
     last_sent = time.monotonic()
     last_event_at = 0.0  # a stream opened on an already-ended run may end right away
@@ -109,7 +115,13 @@ async def event_stream(store: Store, run_id: str, after_seq: int,
         if time.monotonic() - last_sent >= SSE_PING_S:
             yield sse_frame("ping", "{}")
             last_sent = time.monotonic()
-        await asyncio.sleep(poll_interval_s)
+        if live is not None:
+            # With Redis the wake-up does the work; the poll only covers a lost message
+            # (or an event whose transaction committed after its publish).
+            wait_s = max(poll_interval_s, LIVE_POLL_S) if live.active else poll_interval_s
+            await live.wait_async(run_id, last, wait_s)
+        else:
+            await asyncio.sleep(poll_interval_s)
 
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -168,8 +180,9 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         controller = ThreadRunController(settings, fake=fake, demo=demo)
     ctl: RunController = controller
     # Reads (events, org, memos, stream) never need an LLM client.
-    store = getattr(ctl, "services", None)
-    store = store.store if store is not None else offline_services(settings).store
+    reads = getattr(ctl, "services", None) or offline_services(settings)
+    store = reads.store
+    live = getattr(reads, "live", None)  # cloud stack: Redis wake-ups for SSE streams
 
     guard = RequestGuard(settings, host=bind_host)
     allowed = frozenset(LOCAL_HOSTS | {h.strip("[]").lower() for h in (allowed_hosts or ())})
@@ -282,7 +295,8 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         start = _resume_seq(after_seq, last_event_id)
         return StreamingResponse(
             event_stream(store, run_id, start, poll_interval_s, busy=ctl.busy,
-                         shape=None if settings.meetings_listen_default else rooms.quiet),
+                         shape=None if settings.meetings_listen_default else rooms.quiet,
+                         live=live),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )

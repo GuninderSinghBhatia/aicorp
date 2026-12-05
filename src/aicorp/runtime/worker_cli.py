@@ -77,6 +77,10 @@ class Worker:
         beat = threading.Thread(target=self._heartbeat_loop, daemon=True,
                                 name=f"aicorp-heartbeat-{self.worker_id}")
         beat.start()
+        live = getattr(self.services, "live", None)
+        if live is not None and live.active:  # cloud stack: wake on a Redis job token
+            threading.Thread(target=self._wake_loop, args=(live,), daemon=True,
+                             name=f"aicorp-wake-{self.worker_id}").start()
         ran = 0
         _log.info("worker %s started (parallel %d, once=%s)", self.worker_id,
                   self.max_parallel, once)
@@ -138,6 +142,11 @@ class Worker:
         with self._lock:
             self._active[job.id] = (job, thread)
         thread.start()
+
+    def _wake_loop(self, live: Any) -> None:
+        while not self._stop.is_set():
+            if live.wait_job(1.0):
+                self._wake.set()
 
     def _heartbeat_loop(self) -> None:
         interval = max(min(self.lease_s / 3.0, 30.0), 0.05)
@@ -425,7 +434,20 @@ def submit_run(settings: Settings, goal: str, *, budget_usd: float | None = None
                                                "skip_meetings": True})))
     finally:
         queue.close()  # type: ignore[attr-defined]
+    notify_workers(settings)
     return run_id, jobs
+
+
+def notify_workers(settings: Settings) -> None:
+    """Cloud stack: wake idle workers now instead of at their next poll. No-op without
+    Redis; never raises."""
+    from aicorp.bus.live import open_live
+
+    live = open_live(settings)
+    try:
+        live.notify_job()
+    finally:
+        live.close()
 
 
 def cmd_submit(args: argparse.Namespace, settings: Settings) -> int:

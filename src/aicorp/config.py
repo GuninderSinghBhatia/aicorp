@@ -196,6 +196,10 @@ class Settings(BaseModel):
     # URL = Postgres for events, agents, memos, ledger AND the graph checkpointer.
     # Never logged (it may hold a password).
     database_url: str | None = None
+    # Cloud stack (bus/live.py): Redis for live event fan-out, the kill-switch mirror and
+    # worker wake-ups. None = no Redis (streams poll the event log). Never the source of
+    # truth; never logged.
+    redis_url: str | None = None
     # Fallback model used when the primary provider keeps failing (V5 S4; None = none).
     fallback_model: str | None = None
     # LLM response cache for tests and evals (V5 S4): a directory, or None (off). Never on
@@ -323,6 +327,8 @@ class Settings(BaseModel):
             s.meetings_voice_playback = "off"
         if url := os.environ.get("AICORP_DATABASE_URL"):
             s.database_url = url
+        if rurl := os.environ.get("AICORP_REDIS_URL"):
+            s.redis_url = rurl
         if fb := os.environ.get("AICORP_MODEL_FALLBACK"):
             s.fallback_model = fb
         if cache := os.environ.get("AICORP_LLM_CACHE"):
