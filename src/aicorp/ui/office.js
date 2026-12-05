@@ -30,6 +30,7 @@ export const EVENT_TYPES = [
 
   "workspace.changed", "workspace.handed_back",
   "workspace.delete_held", "workspace.delete_decided", "workspace.applied",
+  "run.triaged", "builder.session",
 ];
 
 export const ENDED_STATUSES = ["finished", "failed", "halted"];
