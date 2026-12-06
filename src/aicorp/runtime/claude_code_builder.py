@@ -117,10 +117,18 @@ def parse_handoff(result: str) -> dict[str, Any] | None:
     return None
 
 
+AGENTIC_ENGINES = frozenset({"claude_code", "agentic"})
+
+
+def engine_on(settings: Any) -> bool:
+    """Builders work as agentic CLI sessions (Claude Code or Codex) unless "classic"."""
+    return getattr(settings, "builder_engine", "classic") in AGENTIC_ENGINES
+
+
 def applies(services: "Services", agent: AgentSpec, model: str) -> bool:
     """Does this agent's turn run as a Claude Code session?"""
     s = services.settings
-    return (getattr(s, "builder_engine", "classic") == "claude_code"
+    return (engine_on(s)
             and claude_plan.is_plan_model(model)
             and agent.role.strip().lower() in {r.lower() for r in s.claude_code_roles})
 
