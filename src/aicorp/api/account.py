@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from aicorp import account, chatgpt, claude_plan, credentials, openai_credentials
+from aicorp import account, chatgpt, claude_plan, codex_cli, credentials, openai_credentials
 
 router = APIRouter()
 
@@ -193,6 +193,16 @@ async def claude_sign_in(request: Request) -> dict[str, Any]:
 async def claude_plan_refresh(request: Request) -> dict[str, Any]:
     """Ask `claude auth status` again now (after the owner signed in or out)."""
     await run_in_threadpool(claude_plan.forget_status)
+    return await run_in_threadpool(account.describe, _settings(request), fake=_fake(request))
+
+
+# ---- Codex (builders on the ChatGPT plan): the owner's own `codex login` on this computer.
+
+
+@router.post("/api/account/codex/refresh")
+async def codex_refresh(request: Request) -> dict[str, Any]:
+    """Ask `codex login status` again now (after the owner signed in or out)."""
+    await run_in_threadpool(codex_cli.forget_status)
     return await run_in_threadpool(account.describe, _settings(request), fake=_fake(request))
 
 

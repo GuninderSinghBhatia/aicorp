@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Codex builders and API-key builders (2026-12-06, docs/superpowers/specs/2026-12-06-codex-builders-design.md)
+- **Codex builders**: builder seats on a ChatGPT model run each turn as a real Codex session (`codex exec --json`) in the project folder, resumed next turn, with the same prompt, kill switch, budget, commit, report and tester as Claude Code builders. Sign in with your own `codex login`; the Connect panel's Codex card shows the status.
+- **Builders on API keys**: `anthropic:` builders run as Claude Code with your Console key, `openai:` builders as Codex with your OpenAI key, each key handed only to that process's environment. Without the CLI they keep the classic loop. Plan builders never inherit any API key.
+- **OpenAI API key**: saved like the Claude key (OS keyring, else an owner-only file) from the Connect panel or `aicorp account set-key --provider openai`; OpenAI models become selectable for any seat (`langchain-openai` added).
+
 ### Cloud stack (2026-12-06, docs/cloud.md)
 - **Cloud mode** (`AICORP_MODE=cloud`): the API hands start, approve, say, review and resume to the durable job queue and `aicorp worker` processes run them, so projects keep running with the browser closed. Requires Postgres (`AICORP_DATABASE_URL`) and `AICORP_API_TOKEN`; the server says which is missing. Run starts are idempotent per `request_id`.
 - **API keys only in cloud**: seats on the Claude plan or ChatGPT plan login are refused (HTTP 400, workers refuse them too); a real run needs `ANTHROPIC_API_KEY`. The fake demo (`AICORP_FAKE=1`) needs no key.

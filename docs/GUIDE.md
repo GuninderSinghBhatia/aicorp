@@ -127,6 +127,15 @@ Open **Connect** in the office's side menu. Three ways to give the company model
   Settings > Usage). Open the office as `http://127.0.0.1:8765/` for this (OpenAI only
   redirects back to 127.0.0.1). Budgets still cap ChatGPT work at a notional
   $1 / $4 per million tokens.
+- **Codex (builders on ChatGPT):** builder seats on a ChatGPT model work as Codex in the
+  project folder, the way Claude plan builders work as Claude Code. Install Codex, run
+  `codex login` in a terminal, then press **Check again** on the Codex card. Codex writes only
+  inside the project folder but, unlike Claude's builder, has no list of allowed commands.
+- **OpenAI API key:** paste it in the OpenAI card (or `aicorp account set-key --provider
+  openai`). Any seat can then use OpenAI models, billed per token to your OpenAI account;
+  builders on them run as Codex when it is installed. Builders on a Claude Console API key
+  likewise run as Claude Code when it is installed. See docs/llm-router.md, "Which agent a
+  builder gets".
 
 Pick a model and effort for the CEO, the tester and everyone else in the same panel. From the
 terminal (Claude only):

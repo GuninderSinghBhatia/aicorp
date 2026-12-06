@@ -279,6 +279,39 @@ function renderAccount(a) {
       : `Install Claude Code from <a href="${esc(p.install_url || "https://code.claude.com/docs/en/setup")}" target="_blank" rel="noopener noreferrer">its setup page</a>, run <code>${cmd}</code> in a terminal, then press Check again.`;
   $("plan-test").disabled = !p.signed_in || !!a.fake;
 
+  const c = a.codex || {};
+  const cchip = $("codex-chip");
+  if (a.fake) {
+    cchip.dataset.state = "fake";
+    cchip.textContent = "Demo mode";
+  } else if (c.signed_in) {
+    cchip.dataset.state = "connected";
+    cchip.textContent = "Signed in";
+  } else {
+    cchip.dataset.state = "missing";
+    cchip.textContent = c.installed ? "Not signed in" : "Codex not installed";
+  }
+  $("codex-detail").textContent = c.signed_in && c.mode === "chatgpt" ? "Codex · ChatGPT plan"
+    : c.signed_in && c.mode === "api_key" ? "Codex · API key" : "";
+  const ccmd = esc(c.login_command || "codex login");
+  $("codex-how").innerHTML = c.signed_in
+    ? "Builder seats on a <em>ChatGPT</em> model now work as Codex. Seats on it take turns, one at a time."
+    : c.installed
+      ? `Sign in to Codex in a terminal on this computer: <code>${ccmd}</code>, then press Check again.`
+      : `Install Codex from <a href="${esc(c.install_url || "https://developers.openai.com/codex/cli")}" target="_blank" rel="noopener noreferrer">its setup page</a>, run <code>${ccmd}</code> in a terminal, then press Check again.`;
+  const cwarn = !a.fake && c.needed && !c.signed_in;
+  $("codex-warn").hidden = !cwarn;
+  $("codex-warn").textContent = cwarn
+    ? "Your builders are on a ChatGPT model but Codex is not ready: they will stop with a sign-in message until it is." : "";
+
+  const o = a.openai || {};
+  const ochip = $("oai-chip");
+  ochip.dataset.state = o.connected ? "connected" : "missing";
+  ochip.textContent = o.connected ? "Saved" : "No key";
+  $("oai-detail").textContent = o.connected
+    ? `${o.hint || ""}${o.method === "env" ? " (OPENAI_API_KEY environment variable)" : ""}` : "";
+  $("oai-clear").hidden = !o.connected || o.method === "env";
+
   account = a;
   const missing = Array.isArray(a.missing) ? a.missing : [];
   $("connect-notice").hidden = !missing.length;
@@ -493,6 +526,35 @@ function bindAccount() {
       out.textContent = err && err.status === 409 ? err.message : errorText(err);
     } finally {
       btn.disabled = false;
+    }
+  });
+  $("codex-refresh").addEventListener("click", async () => {
+    try {
+      renderAccount(await api.codexRefresh());
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  });
+  $("oai-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("oai-key");
+    const key = input.value.trim();
+    if (!key) return;
+    try {
+      renderAccount(await api.saveOpenaiKey(key));
+      $("oai-out").textContent = "Saved. Pick an OpenAI model for a seat below to use it.";
+    } catch (err) {
+      $("oai-out").textContent = errorText(err);
+    } finally {
+      input.value = ""; // never keep the key in the page
+    }
+  });
+  $("oai-clear").addEventListener("click", async () => {
+    try {
+      renderAccount(await api.clearOpenaiKey());
+      $("oai-out").textContent = "Removed.";
+    } catch (err) {
+      toast(errorText(err), "error");
     }
   });
   $("gpt-signout").addEventListener("click", async () => {

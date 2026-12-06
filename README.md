@@ -82,7 +82,7 @@ uv run aicorp run "Build a CLI todo app in Python with add, list, done" --budget
 | `aicorp kill <run_id>` | Stop a live run, from any terminal |
 | `aicorp account [status\|set-key\|clear-key\|test]` | Connect your Claude Console account: show what is connected, save a key (OS keyring), forget it, or make one tiny test call |
 | `aicorp say <run_id> "<words>" \| --skip [--skip-meetings]` | Speak (or skip) in the meeting a run is waiting on |
-| `aicorp serve [--fake] [--demo todo\|shortener\|content] [--port 8765]` | The office UI (one page) and the API: the office floor, a prompt bar to start projects and message the CEO, Connect (Claude API key or ChatGPT sign-in), org chart, costs, metrics, approvals, meetings with push-to-talk voice, kill button, replay. Off-loopback binds need `AICORP_API_TOKEN` (open `/?token=<t>` once) |
+| `aicorp serve [--fake] [--demo todo\|shortener\|content] [--port 8765]` | The office UI (one page) and the API: the office floor, a prompt bar to start projects and message the CEO, Connect (Claude, ChatGPT sign-in, Codex for builders, OpenAI API key), org chart, costs, metrics, approvals, meetings with push-to-talk voice, kill button, replay. Off-loopback binds need `AICORP_API_TOKEN` (open `/?token=<t>` once) |
 | `aicorp replay <run_id> [--at SEQ] [--json] [--step]` | The company as it was at any event, rebuilt from the log with no LLM call |
 | `aicorp events <run_id> [--follow] [--json]` | Print the run's event log |
 | `aicorp org <run_id>` | Org tree with budgets, status and spend |

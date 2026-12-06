@@ -94,6 +94,11 @@ export const api = {
   // Claude plan (personal use): the owner's own Claude Code sign-in on this computer.
   claudePlanRefresh: () => call("POST", "/api/account/claude-plan/refresh", {}),
   claudePlanTest: () => call("POST", "/api/account/claude-plan/test", {}),
+  // Codex (builders on the ChatGPT plan): the owner's own `codex login` on this computer.
+  codexRefresh: () => call("POST", "/api/account/codex/refresh", {}),
+  // OpenAI API key (never echoed back; only its last four characters are shown).
+  saveOpenaiKey: (key) => call("POST", "/api/account/openai/key", { key }),
+  clearOpenaiKey: () => call("DELETE", "/api/account/openai/key", {}),
   // GitHub backup: every project in a private repo of the owner's (token never echoed).
   github: () => call("GET", "/api/account/github"),
   saveGithub: (fields) => call("POST", "/api/account/github", fields),

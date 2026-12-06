@@ -1,4 +1,4 @@
-# LLM router, job sizes and Claude Code builders
+# LLM router, job sizes and Claude Code / Codex builders
 
 Added 2026-12-05. Code: `src/aicorp/runtime/llm_router.py`,
 `src/aicorp/runtime/claude_code_builder.py`, `src/aicorp/runtime/graph.py`.
@@ -41,6 +41,43 @@ Fences:
 scripts. This is personal use on your own PC, like using Claude Code yourself.
 
 Switch it off: `AICORP_BUILDER_ENGINE=classic`.
+
+### Which agent a builder gets
+
+| Builder seat's model | Builder runs as | Sign-in handed to that one process |
+|---|---|---|
+| `claude-plan:*` | Claude Code | none: Claude Code's own `claude auth login` (every API key is stripped) |
+| `anthropic:*` | Claude Code | your Console key as `ANTHROPIC_API_KEY` |
+| `chatgpt:*` | Codex | none: Codex's own `codex login` (every API key is stripped) |
+| `openai:*` | Codex | your OpenAI key as `CODEX_API_KEY` |
+| anything else | AI Corp's classic tool loop | n/a |
+
+A key goes only into that process's environment for the turn: never into its command line,
+the prompt, an event, a log or the project folder. An API-key builder whose CLI is not
+installed (or whose Claude credential is an `ant` profile, not a raw key) keeps the classic
+loop; a plan builder whose CLI is missing or signed out stops with a message saying how to fix it.
+
+### Codex builders (`runtime/codex_builder.py`)
+
+Same turn shape as Claude Code: one `codex exec --json` session in the project folder, resumed
+with `codex exec resume <thread id>` next turn (a lost session starts fresh once), the same
+prompt and STATUS / HANDOFF lines, kill switch, budget reservation, commit, report and tester.
+Usage is charged with cached input at 0.1x.
+
+| Fence | How |
+|---|---|
+| Writes only in the project folder, `.git` read-only | `--sandbox workspace-write` |
+| Never asks | `-a never` |
+| Your Codex config, MCP servers and rules do not apply | `--ignore-user-config --ignore-rules` |
+| Package installs work | `-c sandbox_workspace_write.network_access=true` |
+| One at a time, time-boxed | Codex's own slot; `claude_code_turn_timeout_s` |
+
+**Looser than Claude Code's fence:** Codex has no per-command allowlist. Anything it runs is
+confined by its sandbox (writes inside the folder only), and the network is on.
+
+Set up: install Codex, run `codex login` (ChatGPT plan) in a terminal, then press *Check
+again* on the Codex card in the Connect panel. For `openai:` seats, save an OpenAI key there
+or with `aicorp account set-key --provider openai`.
 
 ## 2. Job sizes (triage)
 

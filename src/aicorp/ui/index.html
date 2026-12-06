@@ -189,6 +189,30 @@
             </div>
             <p class="hint" id="gpt-out"></p>
           </section>
+          <section class="acct-card" aria-labelledby="codex-h">
+            <h3 id="codex-h">Codex (builders on ChatGPT)</h3>
+            <div class="acct-status" aria-live="polite"><span class="chip" id="codex-chip">Checking…</span> <span id="codex-detail"></span></div>
+            <p class="hint">Builder seats on a ChatGPT model work as Codex on this computer: they write the code, run it and fix it in the project folder. You sign in to Codex yourself; AI Corp never sees a password or token. Codex can write only inside the project folder and may use the network to install packages; unlike Claude's builder it has no list of allowed commands.</p>
+            <p class="notice" id="codex-warn" hidden></p>
+            <p class="hint" id="codex-how"></p>
+            <div class="row wrap">
+              <button class="pxbtn" type="button" id="codex-refresh">Check again</button>
+            </div>
+          </section>
+          <section class="acct-card" aria-labelledby="oai-h">
+            <h3 id="oai-h">OpenAI API key</h3>
+            <div class="acct-status" aria-live="polite"><span class="chip" id="oai-chip">Checking…</span> <span id="oai-detail"></span></div>
+            <p class="hint">Billed per token to your OpenAI account. Lets any seat use OpenAI models; builders on them run as Codex (when Codex is installed). The key is kept in this computer's secure store and is never shown again.</p>
+            <form id="oai-form" autocomplete="off">
+              <label for="oai-key">API key</label>
+              <input id="oai-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…" maxlength="400">
+              <div class="row wrap">
+                <button class="pxbtn primary" type="submit" id="oai-save">Save key</button>
+                <button class="pxbtn danger" type="button" id="oai-clear" hidden>Remove key</button>
+              </div>
+            </form>
+            <p class="hint" id="oai-out"></p>
+          </section>
           <section class="acct-card" aria-labelledby="gh-h">
             <h3 id="gh-h">GitHub</h3>
             <div class="acct-status" aria-live="polite"><span class="chip" id="gh-chip">Checking…</span> <span id="gh-detail"></span></div>

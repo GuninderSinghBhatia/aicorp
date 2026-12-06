@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any
 
-from aicorp import claude_plan, credentials, openai_credentials
+from aicorp import claude_plan, codex_cli, credentials, openai_credentials
 from aicorp.config import (
     CLAUDE_MODELS,
     EFFORT_LEVELS,
@@ -145,6 +145,17 @@ def _chatgpt_models(settings: Settings) -> list[dict[str, str]]:
         return []
 
 
+def codex_status(settings: Settings) -> dict[str, Any]:
+    """Codex on this computer, and whether a builder seat would use it (the default seat
+    on a ChatGPT model). A warning in the panel, never a block: text seats on ChatGPT run
+    without Codex."""
+    from aicorp.runtime.claude_code_builder import engine_on
+
+    default = settings.role_models.get("default", "")
+    return {**codex_cli.status(),
+            "needed": engine_on(settings) and default.startswith("chatgpt:")}
+
+
 def missing_connections(settings: Settings) -> list[str]:
     """Providers the seats use that are not connected ("Claude", "ChatGPT", "Claude plan")."""
     out = []
@@ -194,6 +205,7 @@ def describe(settings: Settings, *, fake: bool = False) -> dict[str, Any]:
         **st.as_dict(),
         "chatgpt": gpt,
         "openai": oai.as_dict(),
+        "codex": codex_status(settings),
         "claude_plan": plan,
         "claude_cli": bool(ant_path()),
         "claude_signing_in": _login_proc is not None and _login_proc.poll() is None,
