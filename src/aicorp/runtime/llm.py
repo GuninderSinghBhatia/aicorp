@@ -532,6 +532,13 @@ class LangChainLLM:
                     kwargs: dict[str, Any] = {}
                     if self.max_tokens is not None:
                         kwargs["max_tokens"] = self.max_tokens
+                    if model.startswith("openai:") and self.settings is not None:
+                        # The OpenAI key saved in the Connect panel (env var first).
+                        from aicorp import openai_credentials
+
+                        api_key, _ = openai_credentials.resolve_api_key(self.settings.home)
+                        if api_key:
+                            kwargs["api_key"] = api_key
                     self._models[key] = init_chat_model(model, **kwargs)
             return self._models[key]
 

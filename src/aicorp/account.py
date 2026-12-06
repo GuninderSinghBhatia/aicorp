@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any
 
-from aicorp import claude_plan, credentials
+from aicorp import claude_plan, credentials, openai_credentials
 from aicorp.config import (
     CLAUDE_MODELS,
     EFFORT_LEVELS,
@@ -36,6 +36,11 @@ CLAUDE_LABELS = {
     "anthropic:claude-haiku-5-5": "Claude Haiku 5.5",
 }
 CHATGPT_MODEL_RE = re.compile(r"^chatgpt:[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+OPENAI_MODEL_RE = re.compile(r"^openai:[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+# OpenAI API model ids worth offering for a seat (chat and coding models).
+_OPENAI_ID_RE = re.compile(r"^(gpt-|o\d|codex)")
+OPENAI_MODELS_TTL_S = 600.0
+_openai_cache: dict[str, Any] = {"hint": None, "at": 0.0, "ids": []}
 
 
 # ---- "Sign in with Claude": Anthropic's own Console sign-in through its CLI ----------------
@@ -98,6 +103,30 @@ def uses_chatgpt(settings: Settings) -> bool:
     return any(m.startswith("chatgpt:") for m in settings.role_models.values())
 
 
+def uses_openai(settings: Settings) -> bool:
+    return any(m.startswith("openai:") for m in settings.role_models.values())
+
+
+def _openai_models(settings: Settings) -> list[str]:
+    """Model ids the saved OpenAI key can use (cached 10 minutes per key); [] on any error."""
+    key, _ = openai_credentials.resolve_api_key(settings.home)
+    if not key:
+        return []
+    hint = openai_credentials.mask(key)
+    now = time.monotonic()
+    if _openai_cache["hint"] == hint and now - _openai_cache["at"] < OPENAI_MODELS_TTL_S:
+        return list(_openai_cache["ids"])
+    try:
+        import openai
+
+        ids = sorted(m.id for m in openai.OpenAI(api_key=key, timeout=15).models.list()
+                     if _OPENAI_ID_RE.match(m.id))
+    except Exception:  # noqa: BLE001 - offline or a rejected key: offer nothing
+        return []
+    _openai_cache.update(hint=hint, at=now, ids=ids)
+    return list(ids)
+
+
 def _chatgpt_status(settings: Settings) -> dict[str, Any]:
     from aicorp import chatgpt
 
@@ -123,6 +152,8 @@ def missing_connections(settings: Settings) -> list[str]:
         out.append("Claude")
     if uses_chatgpt(settings) and not _chatgpt_status(settings).get("connected"):
         out.append("ChatGPT")
+    if uses_openai(settings) and not openai_credentials.status(settings.home).connected:
+        out.append("OpenAI")
     if claude_plan.uses_plan(settings) and not claude_plan.status().get("signed_in"):
         out.append("Claude plan")
     return out
@@ -143,6 +174,15 @@ def describe(settings: Settings, *, fake: bool = False) -> dict[str, Any]:
                                "input_per_mtok": settings.price_for(mid).input_per_mtok,
                                "output_per_mtok": settings.price_for(mid).output_per_mtok,
                                "provider": "chatgpt"})
+    oai = openai_credentials.status(settings.home)
+    if oai.connected:
+        for slug in _openai_models(settings):
+            mid = f"openai:{slug}"
+            if OPENAI_MODEL_RE.match(mid):
+                models.append({"id": mid, "label": f"OpenAI · {slug}",
+                               "input_per_mtok": settings.price_for(mid).input_per_mtok,
+                               "output_per_mtok": settings.price_for(mid).output_per_mtok,
+                               "provider": "openai"})
     plan = claude_plan.status()
     if plan.get("signed_in"):
         for mid in claude_plan.PLAN_MODELS:
@@ -153,6 +193,7 @@ def describe(settings: Settings, *, fake: bool = False) -> dict[str, Any]:
     return {
         **st.as_dict(),
         "chatgpt": gpt,
+        "openai": oai.as_dict(),
         "claude_plan": plan,
         "claude_cli": bool(ant_path()),
         "claude_signing_in": _login_proc is not None and _login_proc.poll() is None,
@@ -223,7 +264,8 @@ def set_models(settings: Settings, role_models: dict[str, str] | None,
         bad = {r: m for r, m in role_models.items()
                if r not in PANEL_ROLES or (m not in CLAUDE_MODELS
                                            and m not in claude_plan.PLAN_MODELS
-                                           and not CHATGPT_MODEL_RE.match(m))}
+                                           and not CHATGPT_MODEL_RE.match(m)
+                                           and not OPENAI_MODEL_RE.match(m))}
         if bad:
             raise ValueError(f"unknown role or model: {sorted(bad)}")
         if getattr(settings, "mode", "desktop") == "cloud" and any(

@@ -274,7 +274,7 @@ def test_set_models_persists_and_from_env_reads_it(settings: Settings, monkeypat
     assert Settings.from_env().role_models["default"] == "anthropic:claude-haiku-5-5"  # env wins
 
 
-@pytest.mark.parametrize("models,effort", [({"ceo": "openai:gpt"}, None),
+@pytest.mark.parametrize("models,effort", [({"ceo": "mystery:gpt"}, None),
                                            ({"janitor": "anthropic:claude-haiku-5-5"}, None),
                                            (None, {"ceo": "extreme"})])
 def test_set_models_rejects_unknown_values(settings: Settings, models: Any, effort: Any) -> None:

@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from aicorp import account, chatgpt, claude_plan, credentials
+from aicorp import account, chatgpt, claude_plan, credentials, openai_credentials
 
 router = APIRouter()
 
@@ -71,6 +71,25 @@ async def set_key(req: KeyRequest, request: Request) -> dict[str, Any]:
 async def clear_key(request: Request) -> dict[str, Any]:
     settings = _settings(request)
     removed = await run_in_threadpool(credentials.clear_key, settings.home)
+    out = await run_in_threadpool(account.describe, settings, fake=_fake(request))
+    return {**out, "removed": removed}
+
+
+@router.post("/api/account/openai/key")
+async def set_openai_key(req: KeyRequest, request: Request) -> dict[str, Any]:
+    settings = _settings(request)
+    try:
+        method = await run_in_threadpool(openai_credentials.save_key, settings.home, req.key)
+    except credentials.CredentialError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    out = await run_in_threadpool(account.describe, settings, fake=_fake(request))
+    return {**out, "saved_to": method}
+
+
+@router.delete("/api/account/openai/key")
+async def clear_openai_key(request: Request) -> dict[str, Any]:
+    settings = _settings(request)
+    removed = await run_in_threadpool(openai_credentials.clear_key, settings.home)
     out = await run_in_threadpool(account.describe, settings, fake=_fake(request))
     return {**out, "removed": removed}
 
