@@ -69,6 +69,36 @@ plan.
 - **Tests**: fake runner feeding recorded JSONL (new session, resume, lost session,
   not signed in, usage limit, timeout), `applies()` routing, status parsing, account API.
 
+## Addition: builders on API-key models (owner request, 2026-12-06)
+
+Today only plan seats get an agentic builder; a builder on an API-key model falls back to
+the text-only loop. Extend it:
+
+| Builder seat model | Agent | Credential handed to that one CLI process |
+|---|---|---|
+| `claude-plan:*` | Claude Code | none (Claude Code's own login; API keys stripped) |
+| `anthropic:*` | Claude Code | the owner's Console key (`credentials.py`) as `ANTHROPIC_API_KEY` |
+| `chatgpt:*` | Codex | none (Codex's own `codex login`; API keys stripped) |
+| `openai:*` | Codex | the owner's OpenAI key as `CODEX_API_KEY` |
+| anything else | classic text loop | n/a |
+
+- The key goes only into the child process's environment for that turn: never in argv,
+  the prompt, an event, a log or the project folder. `--ignore-user-config` /
+  `--setting-sources ""` stay on so a stored CLI login cannot override it.
+- API-key seats are billed per token, so the budget reservation and settlement use the real
+  model price (the ledger already prices `anthropic:` / `openai:` models).
+- If the CLI is not installed, an API-key builder falls back to the classic loop (it worked
+  before, and must keep working, e.g. in cloud workers without the CLI); a plan builder
+  still errors with the install / sign-in message.
+- Cloud mode: API-key builders are allowed (unlike plan seats) and use the CLI if the
+  worker image has it, else the classic loop. Adding the CLIs to the Docker image is out of
+  scope.
+- **OpenAI key storage**: a second credential like the Anthropic one: `OPENAI_API_KEY`
+  in the environment wins, else a key saved through the Connect panel / `aicorp account
+  set-key --provider openai` (OS keyring, else `<home>/secrets/openai.key`, owner-only;
+  only `sk-…last4` ever shown). Saving it also makes `openai:` models selectable for any
+  seat (text seats through LangChain, builders through Codex).
+
 ## Left to the builder
 
 Exact Codex error strings to match for not-signed-in / usage-limit (check against a real
