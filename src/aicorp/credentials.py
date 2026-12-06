@@ -67,8 +67,8 @@ def validate_key(key: str) -> str:
     return key
 
 
-def _secret_file(home: Path) -> Path:
-    return Path(home) / "secrets" / "anthropic.key"
+def _secret_file(home: Path, name: str = "anthropic.key") -> Path:
+    return Path(home) / "secrets" / name
 
 
 def _keyring() -> Any | None:
@@ -85,20 +85,20 @@ def _keyring() -> Any | None:
         return None
 
 
-def _read_keyring() -> str | None:
+def _read_keyring(user: str = KEYRING_USER) -> str | None:
     kr = _keyring()
     if kr is None:
         return None
     try:
-        return kr.get_password(keyring_service(), KEYRING_USER) or None
+        return kr.get_password(keyring_service(), user) or None
     except Exception:  # noqa: BLE001
         _log.warning("could not read the keyring (%s)", "error")
         return None
 
 
-def _read_file(home: Path) -> str | None:
+def _read_file(home: Path, name: str = "anthropic.key") -> str | None:
     try:
-        text = _secret_file(home).read_text(encoding="utf-8").strip()
+        text = _secret_file(home, name).read_text(encoding="utf-8").strip()
         return text or None
     except OSError:
         return None
@@ -144,16 +144,21 @@ def status(home: Path) -> CredentialStatus:
 
 def save_key(home: Path, key: str) -> str:
     """Validate and store the key (keyring, else owner-only file). Returns the method."""
-    key = validate_key(key)
+    return _store(home, validate_key(key), KEYRING_USER, "anthropic.key")
+
+
+def _store(home: Path, key: str, user: str, name: str) -> str:
+    """Store an already validated key under `user` in the keyring, else in the owner-only
+    file <home>/secrets/<name>. Returns "keyring" or "file"."""
     kr = _keyring()
     if kr is not None:
         try:
-            kr.set_password(keyring_service(), KEYRING_USER, key)
-            _remove_file(home)  # one place only
+            kr.set_password(keyring_service(), user, key)
+            _remove_file(home, name)  # one place only
             return "keyring"
         except Exception:  # noqa: BLE001 - fall through to the file
             _log.warning("keyring refused the key; using the owner-only file instead")
-    path = _secret_file(home)
+    path = _secret_file(home, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(path.parent, 0o700)
@@ -165,9 +170,9 @@ def save_key(home: Path, key: str) -> str:
     return "file"
 
 
-def _remove_file(home: Path) -> None:
+def _remove_file(home: Path, name: str = "anthropic.key") -> None:
     try:
-        _secret_file(home).unlink()
+        _secret_file(home, name).unlink()
     except OSError:
         pass
 
@@ -175,17 +180,21 @@ def _remove_file(home: Path) -> None:
 def clear_key(home: Path) -> bool:
     """Forget the saved key (keyring and file). The env var and an `ant` profile are the
     owner's own and are left alone. True when something was removed."""
+    return _forget(home, KEYRING_USER, "anthropic.key")
+
+
+def _forget(home: Path, user: str, name: str) -> bool:
     removed = False
     kr = _keyring()
     if kr is not None:
         try:
-            if kr.get_password(keyring_service(), KEYRING_USER):
-                kr.delete_password(keyring_service(), KEYRING_USER)
+            if kr.get_password(keyring_service(), user):
+                kr.delete_password(keyring_service(), user)
                 removed = True
         except Exception:  # noqa: BLE001
             pass
-    if _secret_file(home).exists():
-        _remove_file(home)
+    if _secret_file(home, name).exists():
+        _remove_file(home, name)
         removed = True
     return removed
 

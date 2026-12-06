@@ -50,6 +50,9 @@ def _isolated_claude_credentials(monkeypatch: pytest.MonkeyPatch) -> _MemoryKeyr
 
     ring = _MemoryKeyring()
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    # OpenAI keys too (aicorp/openai_credentials.py shares this keyring).
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("CODEX_API_KEY", raising=False)
     monkeypatch.setattr(credentials, "_keyring", lambda: ring)
     monkeypatch.setattr(credentials, "has_cli_profile", lambda: False)
     return ring

@@ -214,9 +214,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="delete these waiting files (none given: all of them)")
     fo.add_argument("--keep-deletes", nargs="*", default=None, metavar="PATH",
                     help="keep these waiting files (none given: all of them)")
-    ac = sub.add_parser("account", help="connect your Claude Console account (API key)")
+    ac = sub.add_parser("account", help="connect your Claude Console or OpenAI API key")
     ac.add_argument("action", nargs="?", default="status",
                     choices=["status", "set-key", "clear-key", "test"])
+    ac.add_argument("--provider", choices=["anthropic", "openai"], default="anthropic",
+                    help="which API key set-key / clear-key handles (default anthropic)")
     return p
 
 
@@ -243,19 +245,21 @@ def _cmd_account(args: argparse.Namespace, settings: Settings) -> int:
     shell history) | clear-key | test (one tiny Claude Haiku 5.5 call)."""
     import getpass
 
-    from aicorp import account, credentials
+    from aicorp import account, credentials, openai_credentials
 
+    store = openai_credentials if args.provider == "openai" else credentials
     if args.action == "set-key":
-        key = (getpass.getpass("Claude Console API key (hidden): ") if sys.stdin.isatty()
+        label = "OpenAI API key" if args.provider == "openai" else "Claude Console API key"
+        key = (getpass.getpass(f"{label} (hidden): ") if sys.stdin.isatty()
                else sys.stdin.readline())
         try:
-            where = credentials.save_key(settings.home, key)
+            where = store.save_key(settings.home, key)
         except credentials.CredentialError as exc:
             print(f"Not saved: {exc}", file=sys.stderr)
             return EXIT_USAGE
         print(f"Saved ({'OS keyring' if where == 'keyring' else 'owner-only file'}).")
     elif args.action == "clear-key":
-        print("Removed the saved key." if credentials.clear_key(settings.home)
+        print("Removed the saved key." if store.clear_key(settings.home)
               else "No saved key to remove.")
     elif args.action == "test":
         res = account.test_connection(settings)
