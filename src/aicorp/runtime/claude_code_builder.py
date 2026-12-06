@@ -128,9 +128,39 @@ def engine_on(settings: Any) -> bool:
 def applies(services: "Services", agent: AgentSpec, model: str) -> bool:
     """Does this agent's turn run as a Claude Code session?"""
     s = services.settings
-    return (engine_on(s)
-            and claude_plan.is_plan_model(model)
-            and agent.role.strip().lower() in {r.lower() for r in s.claude_code_roles})
+    if not engine_on(s) or agent.role.strip().lower() not in {
+            r.lower() for r in s.claude_code_roles}:
+        return False
+    if claude_plan.is_plan_model(model):
+        return True
+    # An API-key seat uses Claude Code only when it is installed and a raw Console key is
+    # at hand; otherwise it keeps AI Corp's classic tool loop.
+    return (model.startswith(API_PREFIX) and bool(claude_plan.cli_path())
+            and api_key_for(services, model) is not None)
+
+
+API_PREFIX = "anthropic:"
+# Never inherited by `claude` for any seat (a plan seat gets no key at all).
+_OTHER_KEYS = ("OPENAI_API_KEY", "CODEX_API_KEY")
+
+
+def api_key_for(services: "Services", model: str) -> str | None:
+    """The owner's raw Console key for an "anthropic:" seat (None for a plan seat, or when
+    the credential is an `ant` profile the CLI cannot be handed)."""
+    if not model.startswith(API_PREFIX):
+        return None
+    from aicorp import credentials
+
+    key, _ = credentials.resolve_api_key(services.settings.home)
+    return key or None
+
+
+def env_for(services: "Services", model: str) -> dict[str, str]:
+    """The child environment: no API keys, plus the Console key for an API-key seat."""
+    env = {k: v for k, v in claude_plan.cli_env().items() if k not in _OTHER_KEYS}
+    if key := api_key_for(services, model):
+        env["ANTHROPIC_API_KEY"] = key
+    return env
 
 
 def builder_model(services: "Services", model: str) -> str:
@@ -285,7 +315,7 @@ def command(services: "Services", agent: AgentSpec, model: str, session_id: str 
             "Claude Code (`claude`) is not installed on this computer: install it from "
             f"{claude_plan.INSTALL_URL}, run `claude auth login`, then try again")
     cmd = [cli, "-p", "--output-format", "json",
-           "--model", claude_plan.anthropic_model(model),
+           "--model", model.split(":", 1)[1] if ":" in model else model,
            "--restricted", "--tools", TOOLS,
            "--permission-mode", "acceptEdits", "--permission-prompts", "none",
            "--allowedTools", *CLAUDE_CODE_BASH_ALLOW,
@@ -307,27 +337,28 @@ def _run(services: "Services", agent: AgentSpec, model: str, root: Path, prompt:
          session_id: str | None, *, runner: Runner | None) -> tuple[dict[str, Any], str]:
     """Run the session; a resume of a lost session starts a fresh one once."""
     new_id = None if session_id else str(uuid.uuid4())
+    env = env_for(services, model)
     data = _once(services, command(services, agent, model, session_id, new_id), prompt, root,
-                 runner)
+                 runner, env)
     if session_id and data.get("is_error") and _NO_SESSION_RE.search(
             f"{data.get('result', '')}\n{data.get('_stderr', '')}"):
         new_id = str(uuid.uuid4())
         data = _once(services, command(services, agent, model, None, new_id), prompt, root,
-                     runner)
+                     runner, env)
         session_id = None
     sid = str(data.get("session_id") or session_id or new_id or "")
     return data, sid
 
 
 def _once(services: "Services", cmd: list[str], prompt: str, root: Path,
-          runner: Runner | None) -> dict[str, Any]:
+          runner: Runner | None, env: dict[str, str]) -> dict[str, Any]:
     from aicorp.runtime.llm import LLMTimeoutError
 
     run = runner or subprocess.run
     timeout = float(services.settings.claude_code_turn_timeout_s)
     try:
         proc = run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=timeout, cwd=str(root), env=claude_plan.cli_env(),
+                   errors="replace", timeout=timeout, cwd=str(root), env=env,
                    check=False, creationflags=claude_plan._no_window())
     except subprocess.TimeoutExpired:
         raise LLMTimeoutError(f"Claude Code builder turn exceeded {timeout:g}s") from None

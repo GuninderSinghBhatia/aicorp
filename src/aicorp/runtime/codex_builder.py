@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from aicorp.services import Services
 
 PLAN_PREFIX = "chatgpt:"
+API_PREFIX = "openai:"
 FENCE: tuple[str, ...] = (
     "--sandbox", "workspace-write", "-a", "never", "--skip-git-repo-check",
     "--ignore-user-config", "--ignore-rules",
@@ -82,8 +83,25 @@ def openai_model(model: str) -> str:
 def applies(services: "Services", agent: AgentSpec, model: str) -> bool:
     """Does this agent's turn run as a Codex session?"""
     s = services.settings
-    return (ccb.engine_on(s) and model.startswith(PLAN_PREFIX)
-            and agent.role.strip().lower() in {r.lower() for r in s.claude_code_roles})
+    if not ccb.engine_on(s) or agent.role.strip().lower() not in {
+            r.lower() for r in s.claude_code_roles}:
+        return False
+    if model.startswith(PLAN_PREFIX):
+        return True
+    # An OpenAI API-key seat uses Codex only when it is installed and a key is saved;
+    # otherwise it keeps AI Corp's classic tool loop.
+    return (model.startswith(API_PREFIX) and bool(codex_cli.cli_path())
+            and api_key_for(services, model) is not None)
+
+
+def api_key_for(services: "Services", model: str) -> str | None:
+    """The owner's OpenAI key for an "openai:" seat (None for a ChatGPT plan seat)."""
+    if not model.startswith(API_PREFIX):
+        return None
+    from aicorp import openai_credentials
+
+    key, _ = openai_credentials.resolve_api_key(services.settings.home)
+    return key or None
 
 
 def run_builder_turn(services: "Services", run_id: str, agent: AgentSpec, inbox: Sequence[Memo],
@@ -162,8 +180,8 @@ def command(services: "Services", model: str, root: Path, session_id: str | None
 
 
 def env_for(services: "Services", model: str) -> dict[str, str]:
-    """The child environment: no API keys for a plan seat."""
-    return codex_cli.cli_env()
+    """The child environment: no API keys for a plan seat; CODEX_API_KEY for an API seat."""
+    return codex_cli.cli_env(api_key_for(services, model))
 
 
 def _run(services: "Services", model: str, root: Path, prompt: str, session_id: str | None,
