@@ -23,13 +23,13 @@ class StartRunRequest(BaseModel):
     # Where the run works on the owner's PC (docs/local-workspace.md); None = the default
     # folder under <home>/workspaces.
     folder: FolderChoice | None = None
+    # Files the owner attached (ids from POST /api/attachments); they go into the project
+    # as attachments/<name> (aicorp/attachments.py).
+    attachments: list[str] = Field(default_factory=list, max_length=20)
 
     # Work modes (2026-12-04): build a project (one shot or in versions) or complete tasks.
     mode: Literal["project", "tasks"] = "project"
     style: Literal["one_shot", "versions"] = "one_shot"
-    # Cloud mode: the same request_id twice (a retry, or two API replicas) starts one run.
-    request_id: str | None = Field(default=None, min_length=1, max_length=64,
-                                   pattern=r"^[A-Za-z0-9._:-]+$")
 
 
 class ReviewRequest(BaseModel):

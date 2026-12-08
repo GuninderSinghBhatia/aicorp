@@ -99,6 +99,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "`aicorp folder RUN --apply`")
     run.add_argument("--allow-deletes", action="store_true", default=None,
                      help="with --folder: agents may delete files without asking you")
+    run.add_argument("--attach", action="append", default=None, metavar="FILE",
+                     help="give the team a file (repeat for more): it goes into the project "
+                          "as attachments/<name>")
 
     ap = sub.add_parser("approve", help="approve (or reject) a proposed org chart")
     ap.add_argument("run_id")
@@ -450,6 +453,34 @@ def _remove_handlers(handlers: list[logging.Handler]) -> None:
 # ---- commands ---------------------------------------------------------------
 
 
+def _attach_files(args: argparse.Namespace, settings: Settings) -> list[str] | None:
+    """--attach FILE for `aicorp run`: the ids of the files, kept until the run takes
+    them. None (after saying why) when one cannot be used."""
+    from pathlib import Path
+
+    from aicorp import attachments as att
+
+    paths = list(getattr(args, "attach", None) or [])
+    if len(paths) > att.MAX_FILES:
+        _err(f"attach at most {att.MAX_FILES} files")
+        return None
+    ids: list[str] = []
+    for raw in paths:
+        f = Path(raw).expanduser()
+        try:
+            if not f.is_file():
+                raise att.AttachmentError(f"{raw} is not a file")
+            if f.stat().st_size > att.MAX_BYTES:
+                raise att.AttachmentError(f"{f.name} is over {att.MAX_BYTES // (1024 * 1024)} MB")
+            ids.append(str(att.save(settings.home, f.name, f.read_bytes())["id"]))
+        except (att.AttachmentError, OSError) as exc:
+            for att_id in ids:
+                att.discard(settings.home, att_id)
+            _err(str(exc))
+            return None
+    return ids
+
+
 def _folder_choice(args: argparse.Namespace, settings: Settings) -> Any:
     """--folder for `aicorp run`: None (default folder), a FolderChoice dict, or "cancel"
     (bad folder, or the owner said no). Shows the resolved folder, and for an existing one
@@ -561,12 +592,17 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     folder = _folder_choice(args, settings)
     if folder == "cancel":
         return EXIT_USAGE
+    attached = _attach_files(args, settings)
+    if attached is None:
+        return EXIT_USAGE
     company = Company(_services(settings, fake=args.fake, skip_planning=False,
                                 demo=args.demo, mode=args.mode, style=style))
     template = args.template or ("auto" if args.fake and args.demo == "content"
                                  else "code_company")
     mode_kw = ({} if (args.mode, style) == ("project", "one_shot")
                else {"mode": args.mode, "style": style})
+    if attached:
+        mode_kw["attachments"] = attached
     report = company.start(args.goal, budget_usd=args.budget, template=template,
                            folder=folder, **mode_kw)
     _out(f"run_id: {report.run_id}")

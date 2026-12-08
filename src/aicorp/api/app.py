@@ -71,21 +71,15 @@ def _resume_seq(after_seq: int, last_event_id: str | None) -> int:
     return max(0, after_seq)
 
 
-LIVE_POLL_S = 2.0  # SSE fallback poll while Redis wake-ups are on
-
-
 async def event_stream(store: Store, run_id: str, after_seq: int,
                        poll_interval_s: float,
                        busy: Callable[[str], bool] | None = None,
-                       shape: Callable[[Event], Event] | None = None,
-                       live: Any = None) -> AsyncIterator[str]:
+                       shape: Callable[[Event], Event] | None = None) -> AsyncIterator[str]:
     """Yield SSE frames for the run's events after after_seq, in seq order; ping while idle;
     `end` once the run is over and its terminal event (run.finished / run.failed) has been
     sent. A few events (e.g. the final hr.report) follow the terminal event while the
     action finishes, so the stream keeps draining until busy(run_id) is False and a poll
-    comes back empty. DB reads run in a worker thread so the event loop never blocks.
-    live (cloud stack, bus/live.py): between polls the stream waits on a Redis wake-up
-    instead of sleeping; it still re-reads the store by seq, so it cannot skip or repeat."""
+    comes back empty. DB reads run in a worker thread so the event loop never blocks."""
     last = after_seq
     last_sent = time.monotonic()
     last_event_at = 0.0  # a stream opened on an already-ended run may end right away
@@ -115,15 +109,7 @@ async def event_stream(store: Store, run_id: str, after_seq: int,
         if time.monotonic() - last_sent >= SSE_PING_S:
             yield sse_frame("ping", "{}")
             last_sent = time.monotonic()
-        if live is not None:
-            # With Redis the wake-up does the work; the poll only covers a lost message
-            # (or an event whose transaction committed after its publish).
-            wait_s = max(poll_interval_s, LIVE_POLL_S) if live.active else poll_interval_s
-            # Wait for a publish newer than any already seen: one whose event is not (yet,
-            # or ever) in the log must not wake the stream again and again.
-            await live.wait_async(run_id, max(last, live.latest(run_id)), wait_s)
-        else:
-            await asyncio.sleep(poll_interval_s)
+        await asyncio.sleep(poll_interval_s)
 
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -176,12 +162,6 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     from aicorp.observability import api as obs_api
     from aicorp.security.auth import RequestGuard
 
-    if controller is None and settings.mode == "cloud":
-        # Cloud stack: runs go to the job queue; refuse to start without Postgres + token.
-        from aicorp.api.queue_runner import QueueRunController, check_cloud_settings
-
-        check_cloud_settings(settings)
-        controller = QueueRunController(settings, fake=fake, demo=demo)
     if controller is None:
         from aicorp.api.runner import ThreadRunController
 
@@ -190,7 +170,6 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     # Reads (events, org, memos, stream) never need an LLM client.
     reads = getattr(ctl, "services", None) or offline_services(settings)
     store = reads.store
-    live = getattr(reads, "live", None)  # cloud stack: Redis wake-ups for SSE streams
 
     guard = RequestGuard(settings, host=bind_host)
     allowed = frozenset(LOCAL_HOSTS | {h.strip("[]").lower() for h in (allowed_hosts or ())})
@@ -257,17 +236,7 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
             "fake": fake,
             "demo": (demo or "todo") if fake else None,
             "desktop": is_desktop(),
-            **_cloud_health(),
         }
-
-    def _cloud_health() -> dict[str, Any]:
-        if settings.mode != "cloud":
-            return {"mode": "desktop"}
-        import os
-
-        workers = getattr(ctl, "workers", None)
-        return {"mode": "cloud", "workers": workers() if callable(workers) else 0,
-                "api_key": fake or bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())}
 
     @app.get("/api/runs", response_model=list[RunSummary])
     def list_runs() -> list[RunSummary]:
@@ -277,14 +246,6 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     def start_run(req: StartRunRequest) -> ActionAccepted:
         from aicorp import account, credentials
 
-        if settings.mode == "cloud":  # API-key models only; no folders on the owner's PC
-            from aicorp.api.queue_runner import FOLDER_MESSAGE, start_problem
-
-            problem = start_problem(settings, fake=fake)
-            if problem is None and req.folder is not None:
-                problem = FOLDER_MESSAGE
-            if problem is not None:
-                return JSONResponse({"detail": problem}, status_code=400)  # type: ignore[return-value]
         try:
             account.require_runnable(settings, fake=fake, bind_host=bind_host)
         except credentials.CredentialError as exc:
@@ -301,6 +262,13 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
                     {"detail": f"{check['source']} is not a git repo yet: confirm that AI Corp "
                                "may run `git init` there and commit a snapshot"},
                     status_code=400)
+        if req.attachments:  # a file gone or too many: refuse now, before a run exists
+            from aicorp.attachments import AttachmentError, validate
+
+            try:
+                validate(settings.home, list(req.attachments))
+            except AttachmentError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=400)  # type: ignore[return-value]
         return ActionAccepted(run_id=ctl.start(req), action="start")
 
     @app.get("/api/runs/{run_id}", response_model=RunSummary)
@@ -321,8 +289,7 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
         start = _resume_seq(after_seq, last_event_id)
         return StreamingResponse(
             event_stream(store, run_id, start, poll_interval_s, busy=ctl.busy,
-                         shape=None if settings.meetings_listen_default else rooms.quiet,
-                         live=live),
+                         shape=None if settings.meetings_listen_default else rooms.quiet),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -491,6 +458,9 @@ def create_app(settings: Settings, *, fake: bool = False, demo: str | None = Non
     from aicorp.api import account as account_api
 
     app.include_router(account_api.router)  # Claude account: connect, test, models
+    from aicorp.api import attachments as attachments_api
+
+    app.include_router(attachments_api.router)  # files attached to a new project's prompt
     from aicorp.api import folders as folders_api
 
     app.include_router(folders_api.router)  # where projects work on the owner's PC

@@ -18,9 +18,33 @@ button { font: 600 14px "Courier New", monospace; padding: 8px 14px; margin-righ
   background: var(--paper-2); color: var(--ink); border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); }
 button.primary { background: var(--owner); color: #fff; }
 button:focus-visible { outline: 3px solid var(--owner); outline-offset: 2px; }
-.dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
-@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
-@media (prefers-reduced-motion: reduce) { .dots::after { animation: none; content: "..."; } }
+.splash { text-align: center; min-width: 320px; padding: 28px 40px 26px; }
+.splash h1 { font-size: 24px; letter-spacing: .12em; margin-bottom: 4px; }
+.splash p { margin: 0; }
+.building { display: grid; grid-template-columns: repeat(4, 16px); gap: 6px; width: max-content;
+  margin: 0 auto 18px; padding: 12px 12px 0; background: var(--ground); border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink); }
+.building i { width: 16px; height: 13px; background: #3a3d5c; animation: lit 2.4s infinite;
+  animation-delay: var(--d); }
+.building b { grid-column: 2 / span 2; height: 16px; margin-top: 2px; background: var(--paper-2);
+  border: 2px solid var(--ink); border-bottom: 0; }
+@keyframes lit { 0%, 12% { background: #3a3d5c; box-shadow: none; }
+  20%, 78% { background: #f2c14e; box-shadow: 0 0 8px #f2c14e99; } 86%, 100% { background: #3a3d5c; box-shadow: none; } }
+.dots i { font-style: normal; opacity: .15; animation: dot 1.2s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .15; } 30% { opacity: 1; } }
+.bar { position: relative; height: 10px; margin-top: 18px; overflow: hidden; background: var(--paper-2);
+  border: 2px solid var(--ink); }
+.bar span { position: absolute; top: 0; bottom: 0; left: 0; width: 35%; background: var(--owner);
+  animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .dots i, .building i, .bar span { animation: none; }
+  .dots i { opacity: 1; }
+  .building i { background: #f2c14e; }
+  .bar span { width: 100%; opacity: .5; }
+}
 "#;
 
 fn page(title: &str, body: &str) -> String {
@@ -29,11 +53,19 @@ fn page(title: &str, body: &str) -> String {
     )
 }
 
+/// Windows of the little office building light up in this scattered order (seconds of delay).
+const WINDOW_DELAYS: [f32; 12] = [0.0, 0.9, 0.4, 1.5, 1.2, 0.2, 1.8, 0.6, 0.7, 1.4, 0.1, 1.1];
+
 pub fn splash_html() -> String {
-    page(
-        "AI Corp",
-        "<div class=\"card\" role=\"status\"><h1>AI Corp</h1><p class=\"dots\">Starting the office</p></div>",
-    )
+    let windows: String = WINDOW_DELAYS.iter().map(|d| format!("<i style=\"--d:{d}s\"></i>")).collect();
+    let body = format!(
+        "<div class=\"card splash\" role=\"status\">\
+<div class=\"building\" aria-hidden=\"true\">{windows}<b></b></div>\
+<h1>AI Corp</h1>\
+<p>Starting the office<span class=\"dots\" aria-hidden=\"true\"><i>.</i><i>.</i><i>.</i></span></p>\
+<div class=\"bar\" aria-hidden=\"true\"><span></span></div></div>"
+    );
+    page("AI Corp", &body)
 }
 
 /// The failure screen with the end of server.log. Buttons send "retry", "open-logs" or

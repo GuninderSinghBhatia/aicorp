@@ -88,7 +88,6 @@ def test_health(api: tuple[TestClient, ThreadRunController]) -> None:
         "fake": True,
         "demo": "todo",
         "desktop": False,
-        "mode": "desktop",
     }
 
 

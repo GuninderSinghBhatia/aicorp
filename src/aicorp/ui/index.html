@@ -97,7 +97,6 @@
   </nav>
 
     <section class="stage-wrap" id="main-area" aria-label="Office floor" tabindex="-1">
-      <p class="notice cloud-notice" id="cloud-notice" hidden></p>
       <div class="banner" id="banner" hidden></div>
       <div class="stage" id="stage">
         <canvas class="iso" id="iso" hidden role="img" aria-label="Office floor"></canvas>
@@ -113,21 +112,25 @@
         <div class="floor" id="floor"></div>
       </div>
       <form class="prompt-bar" id="prompt-bar" autocomplete="off">
-        <div class="pb-work" id="pb-work">
-          <div class="pb-seg" role="radiogroup" aria-label="What the company does">
-            <button class="pb-mode" type="button" id="pb-project" role="radio" aria-checked="true" title="The CEO builds a team and the team builds one project">Build a project</button>
-            <button class="pb-mode" type="button" id="pb-tasks" role="radio" aria-checked="false" title="Give many separate tasks at once; each is built and tested on its own">Complete tasks</button>
+        <div class="pb-top">
+          <div class="pb-work" id="pb-work">
+            <div class="pb-seg" role="radiogroup" aria-label="What the company does">
+              <button class="pb-mode" type="button" id="pb-project" role="radio" aria-checked="true" title="The CEO builds a team and the team builds one project">Build a project</button>
+              <button class="pb-mode" type="button" id="pb-tasks" role="radio" aria-checked="false" title="Give many separate tasks at once; each is built and tested on its own">Complete tasks</button>
+            </div>
+            <div class="pb-seg" id="pb-style" role="radiogroup" aria-label="How to build the project">
+              <button class="pb-mode" type="button" id="pb-oneshot" role="radio" aria-checked="true" title="Build the full, advanced project in one go">One shot</button>
+              <button class="pb-mode" type="button" id="pb-versions" role="radio" aria-checked="false" title="Basic version first; you see each version and say when to build the next">In versions</button>
+            </div>
           </div>
-          <div class="pb-seg" id="pb-style" role="radiogroup" aria-label="How to build the project">
-            <button class="pb-mode" type="button" id="pb-oneshot" role="radio" aria-checked="true" title="Build the full, advanced project in one go">One shot</button>
-            <button class="pb-mode" type="button" id="pb-versions" role="radio" aria-checked="false" title="Basic version first; you see each version and say when to build the next">In versions</button>
+          <div class="pb-modes" id="pb-modes" role="radiogroup" aria-label="What the prompt does" hidden>
+            <button class="pb-mode" type="button" id="pb-new" role="radio" aria-checked="true">New project</button>
+            <button class="pb-mode" type="button" id="pb-msg" role="radio" aria-checked="false" disabled>Message the CEO</button>
           </div>
-        </div>
-        <div class="pb-modes" role="radiogroup" aria-label="What the prompt does">
-          <button class="pb-mode" type="button" id="pb-new" role="radio" aria-checked="true">New project</button>
-          <button class="pb-mode" type="button" id="pb-msg" role="radio" aria-checked="false" disabled>Message the CEO</button>
         </div>
         <textarea id="pb-text" rows="1" maxlength="4000" aria-label="Your prompt to the CEO" placeholder="Give the CEO a goal, e.g. Build a URL shortener API with tests"></textarea>
+        <button class="pb-attach" type="button" id="pb-attach" title="Give the team files from any folder on this PC (or drop them on the bar)">Attach</button>
+        <input type="file" id="pb-files" multiple hidden aria-hidden="true" tabindex="-1">
         <details class="pb-opts" id="pb-opts">
           <summary>Options</summary>
           <div class="pb-opts-body">
@@ -154,6 +157,7 @@
         </details>
         <button class="pxbtn primary" type="submit" id="pb-send">Start</button>
         <p class="pb-note" id="pb-note" hidden></p>
+        <ul class="pb-chips" id="pb-chips" aria-label="Attached files" aria-live="polite" hidden></ul>
       </form>
     </section>
 

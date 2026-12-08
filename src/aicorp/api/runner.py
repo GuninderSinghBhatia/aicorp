@@ -72,15 +72,6 @@ def review_waiting(services: Services, run_id: str) -> str | None:
     return kind if kind in ("version_review", "tasks_review", "merge_approval") else None
 
 
-def waiting_interrupt_seq(services: Services, run_id: str) -> int | None:
-    """Seq of the run's unanswered human.interrupt (the owner prompt now waiting), or None."""
-    events = services.store.events.query(
-        run_id, types=[EventType.HUMAN_INTERRUPT, EventType.HUMAN_REPLY])
-    if not events or events[-1].type != EventType.HUMAN_INTERRUPT:
-        return None
-    return events[-1].seq
-
-
 class ThreadRunController:
     def __init__(self, settings: Settings, *, fake: bool = False,
                  demo: str | None = None) -> None:
@@ -123,11 +114,9 @@ class ThreadRunController:
 
     def _launch(self, run_id: str, action: str, body: Callable[[Company], Any], *,
                 skip_planning: bool, mode: tuple[str, str] | None = None,
-                demo: str | None = None, job: tuple[str, dict[str, Any]] | None = None
+                demo: str | None = None
                 ) -> threading.Thread:
-        """Run body(company) in a background thread; the slot is already reserved.
-        job: the same action as a queue job (kind, args); the cloud controller
-        (api/queue_runner.py) submits that instead of running body here."""
+        """Run body(company) in a background thread; the slot is already reserved."""
 
         def target() -> None:
             company: Company | None = None
@@ -197,7 +186,8 @@ class ThreadRunController:
             run_id, "start",
             lambda c: c.start(req.goal, budget_usd=req.budget_usd, template=template,
                               run_id=run_id, mode=req.mode, style=req.style,
-                              folder=req.folder.model_dump() if req.folder else None),
+                              folder=req.folder.model_dump() if req.folder else None,
+                              attachments=list(req.attachments)),
             skip_planning=False, mode=(req.mode, req.style))
         deadline = time.monotonic() + START_WAIT_S
         while time.monotonic() < deadline:
@@ -235,8 +225,7 @@ class ThreadRunController:
         # Like `aicorp approve` without a TTY: stop at the first meeting seat.
         self._launch(run_id, "approve",
                      lambda c: c.approve(run_id, approved=req.approved, note=req.note),
-                     skip_planning=True,
-                     job=("approve", {"approved": req.approved, "note": req.note}))
+                     skip_planning=True)
 
     def say(self, run_id: str, req: SayRequest) -> None:
         with self._lock:
@@ -256,8 +245,7 @@ class ThreadRunController:
                    and report.pending.get("kind") == "meeting"):
                 report = company.respond(run_id, {"skip": True})
 
-        self._launch(run_id, "say", body, skip_planning=True,
-                     job=("say", {**answer, "skip_meetings": req.skip_meetings}))
+        self._launch(run_id, "say", body, skip_planning=True)
 
     def resume(self, run_id: str) -> None:
         from aicorp.runtime import resume
@@ -274,7 +262,7 @@ class ThreadRunController:
         demo = resume.demo_for(run) if self.fake else None
         self._launch(run_id, "resume",
                      lambda c: resume.continue_run(c, run, fake=self.fake),
-                     skip_planning=False, demo=demo, job=("resume", {}))
+                     skip_planning=False, demo=demo)
 
     def message(self, run_id: str, text: str) -> None:
         from aicorp.models.memos import Memo
@@ -332,10 +320,7 @@ class ThreadRunController:
         }[req.action]
         _log.info("api review run %s: %s", run_id, req.action, extra={"run_id": run_id})
         self._launch(run_id, "review", lambda c: c.respond(run_id, answer),
-                     skip_planning=True,
-                     job=("review", {"answer": answer,
-                                     "interrupt_seq": waiting_interrupt_seq(self.services,
-                                                                            run_id)}))
+                     skip_planning=True)
 
     def add_tasks(self, run_id: str, text: str) -> None:
         """Tasks mode: new tasks while the team works (a memo the CEO turns into tasks), or

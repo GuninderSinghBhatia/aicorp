@@ -196,15 +196,6 @@ class Settings(BaseModel):
     # URL = Postgres for events, agents, memos, ledger AND the graph checkpointer.
     # Never logged (it may hold a password).
     database_url: str | None = None
-    # Cloud stack (bus/live.py): Redis for live event fan-out, the kill-switch mirror and
-    # worker wake-ups. None = no Redis (streams poll the event log). Never the source of
-    # truth; never logged.
-    redis_url: str | None = None
-    # "desktop" (default): the server runs graphs in its own threads. "cloud"
-    # (AICORP_MODE=cloud, api/queue_runner.py): the API hands every run action to the job
-    # queue and worker containers run them; needs Postgres and an API token, and refuses
-    # the Claude plan and ChatGPT plan logins.
-    mode: Literal["desktop", "cloud"] = "desktop"
     # Fallback model used when the primary provider keeps failing (V5 S4; None = none).
     fallback_model: str | None = None
     # LLM response cache for tests and evals (V5 S4): a directory, or None (off). Never on
@@ -332,10 +323,6 @@ class Settings(BaseModel):
             s.meetings_voice_playback = "off"
         if url := os.environ.get("AICORP_DATABASE_URL"):
             s.database_url = url
-        if rurl := os.environ.get("AICORP_REDIS_URL"):
-            s.redis_url = rurl
-        if (md := os.environ.get("AICORP_MODE", "").strip().lower()) in ("desktop", "cloud"):
-            s.mode = md  # type: ignore[assignment]
         if fb := os.environ.get("AICORP_MODEL_FALLBACK"):
             s.fallback_model = fb
         if cache := os.environ.get("AICORP_LLM_CACHE"):

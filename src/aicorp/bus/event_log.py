@@ -46,7 +46,6 @@ class SqliteEventLog:
 
     def __init__(self, db: SqliteDb) -> None:
         self._db = db
-        self.live: Any = None  # bus/live.py Live, set by build_services
 
     def append(self, event: Event) -> Event:
         """Persist and return the event with `seq` assigned (any seq passed in is ignored).
@@ -79,10 +78,7 @@ class SqliteEventLog:
                     digest,
                 ),
             )
-            stored = event.model_copy(update={"seq": cur.lastrowid})
-        if self.live is not None:  # cloud stack: wake streams (bus/live.py)
-            self.live.publish(stored.run_id, stored.seq or 0)
-        return stored
+            return event.model_copy(update={"seq": cur.lastrowid})
 
     def hashes(self, run_id: str) -> list[tuple[int, str | None, str | None]]:
         """[(seq, prev_hash, hash)] of the run's events in seq order (V5 audit)."""

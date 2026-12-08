@@ -2,12 +2,18 @@
 
 ## [Unreleased]
 
+### Desktop app only (2026-12-08)
+- **Removed the cloud stack** (owner's decision): AI Corp is a desktop app only. Gone: cloud mode (`AICORP_MODE`), the Redis live layer (`AICORP_REDIS_URL`, the `cloud` extra), the docker compose stack (`Dockerfile`, `docker/`), the cloud-mode notice in the page, `request_id` on run starts, and `mode` in `GET /api/health`. The local job queue, `aicorp worker` and the optional Postgres store stay.
+- **Desktop splash**: the loading card no longer jiggles; a small office building lights up while the server starts.
+- **Prompt bar**: one row of choices above the prompt; the prompt box shows no scroll arrows; "New project / Message the CEO" appears only when there is a CEO to message.
+- **Attach files to a new project**: an Attach button on the prompt bar opens the system file picker (any folder, several files at once), and files can be dropped on the bar; each shows as a chip you can remove. They go into the project as `attachments/<name>` in its first commit and the goal names them, so every agent reads them. `aicorp run --attach FILE` does the same. Up to 20 files of 20 MB; secrets files (`.env`, keys) and text holding a known key format are refused. Routes: `POST /api/attachments`, `DELETE /api/attachments/{id}`, `attachments` on `POST /api/runs`.
+
 ### Codex builders and API-key builders (2026-12-06, docs/superpowers/specs/2026-12-06-codex-builders-design.md)
 - **Codex builders**: builder seats on a ChatGPT model run each turn as a real Codex session (`codex exec --json`) in the project folder, resumed next turn, with the same prompt, kill switch, budget, commit, report and tester as Claude Code builders. Sign in with your own `codex login`; the Connect panel's Codex card shows the status.
 - **Builders on API keys**: `anthropic:` builders run as Claude Code with your Console key, `openai:` builders as Codex with your OpenAI key, each key handed only to that process's environment. Without the CLI they keep the classic loop. Plan builders never inherit any API key.
 - **OpenAI API key**: saved like the Claude key (OS keyring, else an owner-only file) from the Connect panel or `aicorp account set-key --provider openai`; OpenAI models become selectable for any seat (`langchain-openai` added).
 
-### Cloud stack (2026-12-06, docs/cloud.md)
+### Cloud stack (2026-12-06; removed 2026-12-08)
 - **Cloud mode** (`AICORP_MODE=cloud`): the API hands start, approve, say, review and resume to the durable job queue and `aicorp worker` processes run them, so projects keep running with the browser closed. Requires Postgres (`AICORP_DATABASE_URL`) and `AICORP_API_TOKEN`; the server says which is missing. Run starts are idempotent per `request_id`.
 - **API keys only in cloud**: seats on the Claude plan or ChatGPT plan login are refused (HTTP 400, workers refuse them too); a real run needs `ANTHROPIC_API_KEY`. The fake demo (`AICORP_FAKE=1`) needs no key.
 - **Redis live layer** (`AICORP_REDIS_URL`, optional extra `cloud`): event streams wake on new events instead of polling, the kill switch is mirrored for workers in other containers, idle workers wake when a job is queued. Redis is never the source of truth; when it is down everything falls back to the event log.

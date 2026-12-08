@@ -69,7 +69,7 @@ class Company:
     def start(
         self, goal: str, *, budget_usd: float | None = None, template: str = "code_company",
         run_id: str | None = None, mode: str = "project", style: str = "one_shot",
-        folder: Any = None,
+        folder: Any = None, attachments: list[str] | None = None,
     ) -> RunReport:
         """Create the run (store.create_run emits run.started), CEO agent and workspace,
         then run the graph until human_gate interrupts (awaiting_approval=True) or the run
@@ -77,8 +77,15 @@ class Company:
         before planning finishes; None = a fresh ULID. folder: where the run works on the
         owner's PC (a FolderChoice or its dict, docs/local-workspace.md); None = the
         default folder under <home>/workspaces. A folder that cannot be used raises
-        FolderError before the run exists."""
+        FolderError before the run exists. attachments: ids of files the owner attached
+        (aicorp.attachments); they go into the project as attachments/<name> in its first
+        commit and the goal names them. A missing one raises AttachmentError first."""
         s = self.services
+        attachments = list(attachments or [])
+        if attachments:
+            from aicorp import attachments as att
+
+            att.validate(s.settings.home, attachments)
         if folder is not None:
             from aicorp.models.org import new_id
             from aicorp.workspace.local import FolderChoice, setup_run
@@ -91,6 +98,15 @@ class Company:
             # A Claude Code build reads far more context than a chat turn; plan usage is
             # not billed per token, so the cap is only a runaway guard here.
             cap = max(cap, float(s.settings.claude_code_min_company_budget_usd))
+        attached: list[str] = []
+        if attachments:
+            from aicorp.models.org import new_id
+
+            run_id = run_id or new_id()
+            # The folder first (an existing folder gets its copy), then the files into it.
+            root = s.workspaces.create(run_id).root
+            attached = att.place(s.settings.home, attachments, root)
+            goal = goal + att.goal_note(attached)
         fields: dict[str, Any] = {"goal": goal, "template": template, "company_budget_usd": cap}
         if run_id is not None:
             fields["id"] = run_id
@@ -100,7 +116,9 @@ class Company:
         ceo = ceo_role.ceo_agent_spec(run.id, run_settings(s.settings, run))
         ceo = ceo.model_copy(update={"tools": modes.tools_for_mode(ceo.role, ceo.tools, wm)})
         personas.hire(s.store, ceo, actor_id=SYSTEM)
-        s.workspaces.create(run.id)
+        ws = s.workspaces.create(run.id)
+        if attached:
+            ws.commit("the owner's attached files", author=SYSTEM)
         initial: dict[str, Any] = {
             "run_id": run.id,
             "goal": goal,

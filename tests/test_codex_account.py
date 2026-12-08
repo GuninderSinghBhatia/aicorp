@@ -1,4 +1,4 @@
-"""Codex in the Connect panel, and which seats cloud mode refuses."""
+"""Codex in the Connect panel."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from aicorp import account, codex_cli
-from aicorp.api import queue_runner
 from aicorp.api.app import create_app
 from aicorp.config import Settings
 
@@ -37,16 +36,6 @@ def test_codex_refresh_route_forgets_status(settings: Settings,
         r = client.post("/api/account/codex/refresh", json={})
         assert r.status_code == 200 and r.json()["codex"]["signed_in"] is False
     assert forgot == [True]
-
-
-@pytest.mark.parametrize(("model", "refused"), [("openai:gpt-x", False),
-                                                ("anthropic:claude-sonnet-5-5", False),
-                                                ("chatgpt:gpt-x", True),
-                                                ("claude-plan:claude-sonnet-5-5", True)])
-def test_cloud_allows_api_key_builders_and_refuses_plan_ones(settings: Settings, model: str,
-                                                             refused: bool) -> None:
-    settings.role_models["default"] = model
-    assert bool(queue_runner.plan_models(settings)) is refused
 
 
 def test_cli_codex_env_has_no_keys(monkeypatch: pytest.MonkeyPatch) -> None:

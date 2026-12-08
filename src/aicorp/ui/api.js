@@ -51,6 +51,9 @@ export const api = {
   planned: (id) => call("GET", `${run(id)}/planned`),
   fileDiff: (id, path) => call("GET", `${run(id)}/files/diff?path=${encodeURIComponent(path)}`),
   applyWork: (id) => call("POST", `${run(id)}/apply`, {}),
+  // Files attached to a new project: bytes as base64 (every write is JSON).
+  uploadAttachment: (name, data_b64) => call("POST", "/api/attachments", { name, data_b64 }),
+  removeAttachment: (id) => call("DELETE", `/api/attachments/${encodeURIComponent(id)}`, {}),
 
   // Work modes: body from workmode.startBody (goal, template, mode, style).
   start: (body) => call("POST", "/api/runs", body),

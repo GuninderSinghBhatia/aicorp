@@ -23,7 +23,6 @@ import {
 } from "./workmode.js";
 import { runActions, signInOpenOrder } from "./desktop.js";
 import { renderFactory } from "./factory.js";
-import { cloudNotice, isCloud, requestId } from "./cloud.js";
 
 import { TEAM_ROOM, createRoomListener, defaultRoom, shouldSpeak, speakerLabel } from "./rooms.js";
 
@@ -94,24 +93,11 @@ const swatchOf = (a) => (a ? teamSwatch(a.team, a.protected) : OWNER);
 // desktopNow is the answer so far (false until it arrives), for code that cannot await.
 let desktopCheck = null;
 let desktopNow = false;
-let cloudNow = false; // cloud mode (docs/cloud.md): runs live on the workers
 function isDesktop() {
   if (!desktopCheck) {
-    desktopCheck = api.health().then((h) => {
-      cloudNow = isCloud(h);
-      showCloudNotice(h);
-      return (desktopNow = !!(h && h.desktop));
-    }, () => false);
+    desktopCheck = api.health().then((h) => (desktopNow = !!(h && h.desktop)), () => false);
   }
   return desktopCheck;
-}
-
-function showCloudNotice(health) {
-  const el = $("cloud-notice");
-  if (!el) return;
-  const lines = cloudNotice(health);
-  el.hidden = !lines.length;
-  el.textContent = lines.join(" ");
 }
 
 async function loadRuns() {
@@ -832,7 +818,7 @@ function placeholderText() {
   if (promptMode === "msg") {
     return tasksRun() ? "New tasks for the team, one per line" : "Tell the CEO something; it reads it on its next turn";
   }
-  if (prefs.workMode === "tasks") return "One task per line, e.g.\nAdd a slugify() helper with tests\nFix the date parsing bug in report.py";
+  if (prefs.workMode === "tasks") return "One task per line (Shift+Enter for a new line), e.g. Add a slugify() helper with tests";
   return prefs.workStyle === "versions"
     ? "Describe the full project; the team builds a basic version first, e.g. A habit tracker web app"
     : "Give the CEO a goal, e.g. Build a URL shortener API with tests";
@@ -850,6 +836,7 @@ function setPromptMode(mode) {
   $("pb-new").setAttribute("aria-checked", String(promptMode === "new"));
   $("pb-msg").setAttribute("aria-checked", String(promptMode === "msg"));
   $("pb-opts").hidden = promptMode !== "new";
+  syncAttachments();
   syncWorkChoices();
   $("pb-text").placeholder = placeholderText();
   syncPromptBar();
@@ -858,6 +845,8 @@ function setPromptMode(mode) {
 function syncPromptBar() {
   const canMsg = canMessageCeo();
   $("pb-msg").disabled = !canMsg;
+  // "New project" alone is not a choice: show the pair only when there is a CEO to message.
+  $("pb-modes").hidden = !canMsg;
   $("pb-msg").textContent = tasksRun() ? "Add tasks" : "Message the CEO";
   $("pb-msg").title = !canMsg ? "Open a project whose team is working to message its CEO"
     : tasksRun() ? "Give the team more tasks" : "Send a message to this project's CEO";
@@ -883,6 +872,8 @@ function bindPromptBar() {
   const grow = () => {
     text.style.height = "auto";
     text.style.height = `${Math.min(text.scrollHeight, 160)}px`;
+    // A scrollbar only once the text is taller than the box can grow.
+    text.style.overflowY = text.scrollHeight > 160 ? "auto" : "hidden";
   };
   text.addEventListener("input", grow);
   text.addEventListener("keydown", (e) => {
@@ -915,15 +906,21 @@ function bindPromptBar() {
         grow();
         toast("Sent to the CEO. It reads it on its next turn.");
       } else {
-        // Cloud runs work in the workers' volume, never in a folder on this computer.
-        const folder = cloudNow ? null : await folderForStart(words_);
+        const folder = await folderForStart(words_);
         if (folder === undefined) {
           btn.disabled = false;
           return; // shown in the options: a bad folder, or an existing folder to confirm
         }
-        const body = { ...startBody(words_, $("pb-template").value, prefs.workMode, prefs.workStyle),
-          request_id: requestId() };
+        if (attachUi.files.some((f) => f.state === "up")) {
+          toast("Wait until the attached files are uploaded.");
+          btn.disabled = false;
+          return;
+        }
+        const body = startBody(words_, $("pb-template").value, prefs.workMode, prefs.workStyle);
+        const ids = attachUi.files.map((f) => f.id).filter(Boolean);
+        if (ids.length) body.attachments = ids;
         const res = await api.start(folder ? { ...body, folder } : body);
+        attachUi.files = []; // the run took them
         location.href = `${location.pathname}?run=${encodeURIComponent(res.run_id)}`;
         return;
       }
@@ -935,6 +932,106 @@ function bindPromptBar() {
   });
   setPromptMode("new");
   bindFolderChoice();
+  bindAttachments();
+}
+
+// ---------------------------------------------------------------- attached files
+
+const ATTACH_MAX_FILES = 20;
+const ATTACH_MAX_BYTES = 20 * 1024 * 1024;
+/** Files the owner attached to the next new project: {key, name, size, id?, state}. */
+const attachUi = { files: [], seq: 0 };
+
+function attachSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function syncAttachments() {
+  const show = promptMode === "new";
+  $("pb-attach").hidden = !show;
+  const list = $("pb-chips");
+  list.hidden = !show || attachUi.files.length === 0;
+  list.innerHTML = attachUi.files.map((f) => `<li class="pb-chip" data-state="${esc(f.state)}" title="${esc(f.name)}">`
+    + `<span class="pb-chip-name">${esc(f.name)}</span>`
+    + `<span class="pb-chip-size">${f.state === "up" ? "uploading…" : attachSize(f.size)}</span>`
+    + `<button type="button" data-unattach="${f.key}" aria-label="Remove ${esc(f.name)}">×</button></li>`).join("");
+  $("pb-attach").textContent = attachUi.files.length ? `Attach (${attachUi.files.length})` : "Attach";
+}
+
+function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
+    reader.onerror = () => reject(reader.error || new Error("could not read the file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addAttachments(fileList) {
+  for (const file of Array.from(fileList || [])) {
+    if (attachUi.files.length >= ATTACH_MAX_FILES) {
+      toast(`Attach at most ${ATTACH_MAX_FILES} files.`, "error");
+      break;
+    }
+    if (file.size > ATTACH_MAX_BYTES) {
+      toast(`${file.name} is over 20 MB.`, "error");
+      continue;
+    }
+    const entry = { key: ++attachUi.seq, name: file.name, size: file.size, id: "", state: "up" };
+    attachUi.files.push(entry);
+    syncAttachments();
+    try {
+      const res = await api.uploadAttachment(file.name, await readBase64(file));
+      if (!attachUi.files.includes(entry)) { // removed while uploading
+        api.removeAttachment(res.id).catch(() => {});
+        continue;
+      }
+      Object.assign(entry, { id: res.id, name: res.name, size: res.size, state: "ok" });
+    } catch (err) {
+      attachUi.files = attachUi.files.filter((f) => f !== entry);
+      toast(`${file.name}: ${errorText(err)}`, "error");
+    }
+    syncAttachments();
+  }
+}
+
+function bindAttachments() {
+  const input = $("pb-files");
+  const bar = $("prompt-bar");
+  $("pb-attach").addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files || []);
+    input.value = ""; // the same file can be picked again
+    addAttachments(files);
+  });
+  $("pb-chips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-unattach]");
+    if (!btn) return;
+    const entry = attachUi.files.find((f) => String(f.key) === btn.dataset.unattach);
+    if (!entry) return;
+    attachUi.files = attachUi.files.filter((f) => f !== entry);
+    if (entry.id) api.removeAttachment(entry.id).catch(() => {});
+    syncAttachments();
+  });
+  // Drop files on the bar (only while it starts new projects).
+  const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes("Files");
+  bar.addEventListener("dragover", (e) => {
+    if (promptMode !== "new" || !hasFiles(e)) return;
+    e.preventDefault();
+    bar.dataset.drop = "on";
+  });
+  bar.addEventListener("dragleave", (e) => {
+    if (!bar.contains(e.relatedTarget)) delete bar.dataset.drop;
+  });
+  bar.addEventListener("drop", (e) => {
+    delete bar.dataset.drop;
+    if (promptMode !== "new" || !hasFiles(e)) return;
+    e.preventDefault();
+    addAttachments(e.dataTransfer.files);
+  });
+  syncAttachments();
 }
 
 // ---------------------------------------------------------------- where a project works

@@ -19,7 +19,6 @@ import json
 import logging
 import sys
 import threading
-import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -36,7 +35,6 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 TERMINAL = ("finished", "failed", "halted")
-WORKER_BEAT_S = 15.0  # how often an idle worker tells the queue it is alive (cloud health)
 
 
 def review_action(store: Any, job: Job) -> str:
@@ -54,14 +52,6 @@ def review_action(store: Any, job: Job) -> str:
     return "continue" if job.attempts > 1 else "stale"
 
 
-def cloud_refusal(settings: Settings, *, fake: bool) -> str | None:
-    """Cloud mode never runs a seat on the Claude plan or ChatGPT plan login (the API
-    refuses such a start too; this covers a model change after the job was queued)."""
-    if getattr(settings, "mode", "desktop") != "cloud" or fake:
-        return None
-    from aicorp.api.queue_runner import PLAN_MESSAGE, plan_models
-
-    return PLAN_MESSAGE if plan_models(settings) else None
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
 
@@ -104,20 +94,12 @@ class Worker:
         beat = threading.Thread(target=self._heartbeat_loop, daemon=True,
                                 name=f"aicorp-heartbeat-{self.worker_id}")
         beat.start()
-        live = getattr(self.services, "live", None)
-        if live is not None and live.active:  # cloud stack: wake on a Redis job token
-            threading.Thread(target=self._wake_loop, args=(live,), daemon=True,
-                             name=f"aicorp-wake-{self.worker_id}").start()
         ran = 0
-        last_beat = 0.0
         _log.info("worker %s started (parallel %d, once=%s)", self.worker_id,
                   self.max_parallel, once)
         try:
             while not self._stop.is_set():
                 self._wake.clear()
-                if time.monotonic() - last_beat >= WORKER_BEAT_S:
-                    last_beat = time.monotonic()
-                    self._beat()
                 self._reap()
                 claimed = 0
                 while self._slots() > 0:
@@ -173,18 +155,6 @@ class Worker:
         with self._lock:
             self._active[job.id] = (job, thread)
         thread.start()
-
-    def _beat(self) -> None:
-        try:
-            assert self.queue is not None
-            self.queue.beat_worker(self.worker_id)
-        except Exception:  # noqa: BLE001 - health only
-            _log.debug("worker beat failed", exc_info=True)
-
-    def _wake_loop(self, live: Any) -> None:
-        while not self._stop.is_set():
-            if live.wait_job(1.0):
-                self._wake.set()
 
     def _heartbeat_loop(self) -> None:
         interval = max(min(self.lease_s / 3.0, 30.0), 0.05)
@@ -247,12 +217,7 @@ class Worker:
         ok, error = False, "not run"
         try:
             run = _get_run(store, job.run_id)
-            refused = cloud_refusal(self._job_settings(), fake=self.fake)
-            if refused is not None:
-                ok, error = False, refused
-                if run is not None:
-                    self._ensure_terminal_on_crash(job.run_id, None)
-            elif run is not None and store.is_killed(job.run_id):
+            if run is not None and store.is_killed(job.run_id):
                 ok, error = False, "run killed"
             elif run is not None and run.status in TERMINAL:
                 ok, error = False, f"run already ended (status: {run.status})"
@@ -303,6 +268,7 @@ class Worker:
                               budget_usd=args.get("budget_usd"),
                               template=str(args.get("template") or "code_company"),
                               run_id=run_id, folder=args.get("folder") or None,
+                              attachments=list(args.get("attachments") or []),
                               mode=str(args.get("mode") or "project"),
                               style=str(args.get("style") or "one_shot"))
             else:  # re-claimed after a worker died: the run exists, continue it
@@ -333,7 +299,7 @@ class Worker:
                 return False, f"run {run_id} is not waiting in a meeting"
             if args.get("skip_meetings"):
                 _skip_meetings(company, report)
-        elif job.kind == "review":  # cloud mode: a version / tasks / merge review answer
+        elif job.kind == "review":  # a version / tasks / merge review answer
             action = review_action(company.services.store, job)
             if action == "answer":
                 report = company.respond(run_id, dict(args.get("answer") or {}))
@@ -341,7 +307,7 @@ class Worker:
                 self._continue(company, run_id)
             else:
                 return False, f"run {run_id} is not waiting for that review"
-        elif job.kind == "resume":  # cloud mode: continue an interrupted run
+        elif job.kind == "resume":  # continue an interrupted run
             from aicorp.runtime.resume import continue_run
 
             continue_run(company, company.services.store.get_run(run_id), fake=self.fake)
@@ -522,20 +488,7 @@ def submit_run(settings: Settings, goal: str, *, budget_usd: float | None = None
                                                "skip_meetings": True})))
     finally:
         queue.close()  # type: ignore[attr-defined]
-    notify_workers(settings)
     return run_id, jobs
-
-
-def notify_workers(settings: Settings) -> None:
-    """Cloud stack: wake idle workers now instead of at their next poll. No-op without
-    Redis; never raises."""
-    from aicorp.bus.live import open_live
-
-    live = open_live(settings)
-    try:
-        live.notify_job()
-    finally:
-        live.close()
 
 
 def cmd_submit(args: argparse.Namespace, settings: Settings) -> int:
@@ -572,8 +525,6 @@ def _exit_on_lease_lost(job: Job) -> None:
 
 
 def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
-    from aicorp.api.queue_runner import env_fake
-
     from aicorp.runtime.queue import run_worker
 
     if args.parallel < 1:
@@ -581,15 +532,11 @@ def cmd_worker(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     from aicorp import claude_plan
 
-    if args.parallel > 1 and not (args.fake or env_fake()) and claude_plan.uses_plan(settings):
+    if args.parallel > 1 and not args.fake and claude_plan.uses_plan(settings):
         _err("some seats use your Claude plan (personal use, one run at a time): start the "
              "worker with --parallel 1, or move those seats to Console / API models")
         return EXIT_USAGE
-    fake = bool(args.fake) or env_fake()
-    if not fake and (refused := cloud_refusal(settings, fake=False)):
-        # Keep running (a restart loop would stall other runs); each job fails with this.
-        _err(f"warning: {refused}. Jobs fail until those seats use API key models.")
-    ran = run_worker(settings, once=args.once, fake=fake, demo=args.demo,
+    ran = run_worker(settings, once=args.once, fake=args.fake, demo=args.demo,
                      max_parallel=args.parallel, on_lease_lost=_exit_on_lease_lost)
     _out(f"worker ran {ran} job(s)")
     return EXIT_OK

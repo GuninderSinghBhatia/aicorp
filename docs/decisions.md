@@ -268,7 +268,7 @@ V7 implements docs/sandbox-and-github.md (per-agent sandboxes and a GitHub repo 
 - builder's call: builder lessons come from the same handbook call as the CEO's (`builder_lessons` key, factory runs only), stored with `audience: builder`; CEO lesson payloads are unchanged.
 - builder's call: the Factory panel reads `GET /api/runs/{id}/factory` (debounced 1.5 s) rather than folding every factory event in the browser; the Tasks badge and mirror live in ui/workmode.js.
 
-## Cloud stack (2026-12-06, docs/cloud.md)
+## Cloud stack (2026-12-06; removed 2026-12-08, see the end of this file)
 
 - owner's decisions (2026-12-06): add Redis + Postgres; build cloud now as code run locally with docker compose (no hosting); no cloud LLM runs until the owner adds a Console API key with credit; the Claude plan login is never used in cloud mode.
 - builder's call: Postgres is the only source of truth. Redis carries "run R has events up to seq N", a kill-switch mirror and worker wake-up tokens; streams re-read the event log by seq after every wake-up, so Redis can lose, delay or repeat messages without a gap or duplicate, and everything falls back to polling when it is down.
@@ -276,3 +276,7 @@ V7 implements docs/sandbox-and-github.md (per-agent sandboxes and a GitHub repo 
 - builder's call: the API-key check applies when a seat or the fallback uses an `anthropic:` model; an all-OpenAI setup is not blocked by a missing Anthropic key.
 - builder's call: the API and the workers share one `/data` volume: a worker that re-claims a run needs the dead worker's workspace, task worktrees and git dirs.
 - builder's call: cloud runs never use a folder on the owner's computer (HTTP 400; the page hides the folder picker).
+
+## Desktop app only (2026-12-08)
+
+- owner's decision (2026-12-08): no website, only the desktop app. The cloud stack above is removed (cloud mode, Redis live layer, docker compose stack, docs/cloud.md). The office page stays: the desktop window shows it. The local job queue, `aicorp worker` and the optional Postgres store stay; they predate the cloud stack.

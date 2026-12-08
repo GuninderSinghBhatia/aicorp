@@ -181,7 +181,6 @@ class PostgresEventLog:
 
     def __init__(self, db: PgDb) -> None:
         self._db = db
-        self.live: Any = None  # bus/live.py Live, set by build_services
 
     def append(self, event: Event) -> Event:
         """Persist and return the event with `seq` assigned (any seq passed in is ignored).
@@ -206,10 +205,7 @@ class PostgresEventLog:
                 ),
             ).fetchone()
             assert inserted is not None
-            stored = event.model_copy(update={"seq": int(inserted["seq"])})
-        if self.live is not None:  # cloud stack: wake streams (bus/live.py)
-            self.live.publish(stored.run_id, stored.seq or 0)
-        return stored
+            return event.model_copy(update={"seq": int(inserted["seq"])})
 
     def hashes(self, run_id: str) -> list[tuple[int, str | None, str | None]]:
         rows = self._db.fetchall(

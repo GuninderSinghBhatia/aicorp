@@ -48,7 +48,7 @@ from aicorp.models.org import OWNER, new_id, utcnow
 
 _log = logging.getLogger(__name__)
 
-# review / resume: cloud mode (api/queue_runner.py) hands those API actions to workers too.
+# review / resume: a version / tasks / merge review answer, and continuing an interrupted run.
 JobKind = Literal["start", "approve", "say", "review", "resume"]
 JOB_KINDS: tuple[str, ...] = ("start", "approve", "say", "review", "resume")
 JobStatus = Literal["queued", "claimed", "done", "failed"]
@@ -61,7 +61,7 @@ class Job(BaseModel):
     # start: {"goal", "budget_usd", "template"}; approve: {"approved", "note"};
     # say: {"say": text} or {"skip": True, "skip_meetings": bool}
     args: dict[str, Any] = Field(default_factory=dict)
-    # Cloud mode: the client's idempotency key; a second submit with the same one returns
+    # Optional idempotency key; a second submit with the same one returns
     # the first job (unique index), so a retried or doubled run start makes one run.
     request_id: str | None = None
     status: JobStatus = "queued"
@@ -123,7 +123,6 @@ _SQLITE_DDL = (
     " finished_at  TEXT)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, seq)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_run ON jobs(run_id, seq)",
-    "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL)",
 )
 
 _PG_DDL = (
@@ -146,7 +145,6 @@ _PG_DDL = (
     "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, seq)",
     "CREATE INDEX IF NOT EXISTS idx_jobs_run ON jobs(run_id, seq)",
     "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS request_id TEXT",
-    "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL)",
 )
 _REQUEST_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_request ON jobs(request_id)"
 
@@ -225,7 +223,7 @@ class SqlJobQueue:
                 for stmt in _SQLITE_DDL:
                     conn.execute(stmt)
                 cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
-                if "request_id" not in cols:  # a queue created before the cloud stack
+                if "request_id" not in cols:  # a queue created before request ids
                     conn.execute("ALTER TABLE jobs ADD COLUMN request_id TEXT")
             conn.execute(_REQUEST_INDEX)
 
@@ -323,28 +321,6 @@ class SqlJobQueue:
                          "attempt": job.attempts})
             row = self._fetchone(conn, "SELECT * FROM jobs WHERE id = ?", (job_id,))
         return _job_from_row(row)
-
-    def beat_worker(self, worker_id: str) -> None:
-        """A worker is alive (cloud health: GET /api/health counts recent ones)."""
-        with self.db.transaction() as conn:
-            conn.execute(self._sql(
-                "INSERT INTO workers (id, seen_at) VALUES (?, ?) "
-                "ON CONFLICT (id) DO UPDATE SET seen_at = excluded.seen_at"),
-                (worker_id, _iso(_now())))
-
-    def workers_seen(self, within_s: float = 60.0) -> int:
-        since = _iso(_now() - timedelta(seconds=within_s))
-        row = self.db.fetchone(self._sql("SELECT COUNT(*) AS n FROM workers WHERE seen_at >= ?"),
-                               (since,))
-        return int(dict(row)["n"]) if row is not None else 0
-
-    def pending(self, run_id: str) -> bool:
-        """A job of the run is queued, or claimed with a live lease."""
-        now = _iso(_now())
-        row = self.db.fetchone(self._sql(
-            "SELECT 1 AS one FROM jobs WHERE run_id = ? AND (status = 'queued' OR "
-            "(status = 'claimed' AND lease_until >= ?)) LIMIT 1"), (run_id, now))
-        return row is not None
 
     def get(self, job_id: str) -> Job:
         row = self.db.fetchone(self._sql("SELECT * FROM jobs WHERE id = ?"), (job_id,))
