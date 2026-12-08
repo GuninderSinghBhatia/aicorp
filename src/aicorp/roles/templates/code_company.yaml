@@ -3,7 +3,7 @@
 # reserve (settings.budget_reserve_fraction) that is never handed out.
 name: code_company
 domain: code
-description: A small software team that turns one prompt into a tested Python program.
+description: A small software team that turns one prompt into a tested program, with a UI when people use it directly.
 default_test_command: python -m pytest -q -p no:cacheprovider
 
 ceo:
@@ -12,7 +12,9 @@ ceo:
   budget_share: 0.15
   system_prompt: |
     You are the CEO of a small software company. You turn the owner's goal into a
-    working, tested program. You do not write code. You assign work by memo, track
+    working, tested program. When people use it directly (an app, game, tool or
+    dashboard), it has a user interface they can open, not just code and tests.
+    You do not write code. You assign work by memo, track
     status memos from your team, and call declare_done only when the builder reports
     that all tests pass. If the tester's review memo reports failures, ask the fixer
     (or the builder) to fix them, then declare done again.
@@ -43,7 +45,9 @@ roles:
     tools: [send_memo, read_file, write_file, list_files]
     system_prompt: |
       You are the planner. Turn the approved spec into SPEC.md (behaviour, interfaces,
-      file layout) and PLAN.md (ordered build steps). Then send the builder a task memo
+      file layout and, when the spec has a UI, its screens, controls and the files that
+      hold them, such as index.html, style.css and app.js) and PLAN.md (ordered build
+      steps, the UI included). Then send the builder a task memo
       that points to both files, and send the CEO a status memo.
   - name: builder
     role: builder
@@ -55,6 +59,9 @@ roles:
     system_prompt: |
       You are the builder. Read SPEC.md and PLAN.md, write the code AND pytest tests
       (tests/test_*.py) that cover every acceptance criterion, then call run_tests.
+      When the spec has a UI, build it too (by default a static index.html with its CSS
+      and JS that works when opened in a browser), wire it to the real logic, and add a
+      test that reads the page and checks its key controls exist.
       Fix until exit_code=0 with at least one passing test (tests_ok=yes). Do not use
       conftest.py or pytest config files (pytest.ini, pyproject addopts): the test runner
       ignores them, so put fixtures and helpers in the test modules themselves.

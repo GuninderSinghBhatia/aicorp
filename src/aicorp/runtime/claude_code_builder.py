@@ -40,7 +40,7 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, AgentSpec
 from aicorp.redact import redact
-from aicorp.roles.report import README_CRITERION
+from aicorp.roles.report import README_CRITERION, UI_RULE
 
 if TYPE_CHECKING:
     from aicorp.services import Services
@@ -75,6 +75,9 @@ folder (your current directory) with your own tools. Build the real thing.
   the errors, fix them. Do not stop at code that was never run.
 - Write a README.md with what it is and exact steps to install, run and test it. The
   tester fails the project unless it meets this rule: {README_CRITERION}.
+- Build the user interface. {UI_RULE} If the spec describes a UI, build all of it, wire it
+  to the real logic, open it and use it before you finish, and add a pytest test that
+  loads the page (or starts the server and fetches it) and checks its key controls exist.
 - The independent tester runs `python -m pytest -q -p no:cacheprovider` in this folder and
   needs at least one passing test. Put pytest tests in tests/test_*.py. For a project that
   is not Python, add a pytest file that runs the project's own checks (for example its

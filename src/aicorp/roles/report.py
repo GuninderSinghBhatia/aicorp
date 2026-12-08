@@ -25,6 +25,19 @@ REPORT_FILE = "VERIFIED_REPORT.md"
 # it right the first time instead of losing a tester round to it.
 README_CRITERION = ("README.md explains how to run the project: install steps, the environment variables "
                     "it needs (or that it needs none), and the start command")
+# A goal that people use by hand gets a UI, not just a library with tests. The CEO plans it
+# (roles/ceo.py), builders get UI_RULE in their rules (runtime/claude_code_builder.py and
+# the code_company seats), and the tester checks UI_CRITERION at review.
+UI_RULE = ("If the owner's goal is something a person uses directly (an app, game, tool, "
+           "tracker, dashboard, editor, site or calculator), the project has a user interface "
+           "they can open: by default a static index.html at the project root (with its CSS "
+           "and JS) that works when opened in a browser with no build step, or, when it needs "
+           "a backend, a local web server whose start command README.md gives and that serves "
+           "the page. Ship a command-line-only program only when the goal asks for a CLI, "
+           "library, API, script or bot.")
+UI_CRITERION = ("If the spec describes a user interface, it is built: its page (index.html, or "
+                "the page the documented server serves) exists, is wired to the program's "
+                "logic, and has the screens and controls the spec names")
 _CHECK_LABELS = {
     "build": "Build (compile every Python file)",
     "lint": "Lint (ruff)",

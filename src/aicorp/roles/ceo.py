@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from aicorp.config import Settings
 from aicorp.models.org import AgentSpec, Limits, OrgProposal
+from aicorp.roles.report import UI_RULE
 from aicorp.tools.base import ROLE_TOOLS, allowed_tools, extra_tools_for_role
 
 # OpenAI-format schema of the planning-only tool the CEO calls in ceo_plan to return its
@@ -253,7 +254,12 @@ def build_plan_messages(goal: str, template: dict[str, Any], *, mode: str = "pro
     else:
         domain_text = (
             "Domain: code. Write a spec precise enough to test, 3-8 concrete acceptance "
-            "criteria, and a test command that exits 0 only when all tests pass."
+            "criteria, and a test command that exits 0 only when all tests pass. "
+            f"User interface: {UI_RULE} When the project has a UI, the spec describes it "
+            "(the screens, what each shows, the controls and what they do) and at least one "
+            "acceptance criterion is about it (for example: index.html shows the board and "
+            "the New Game button resets it). Keep the logic in modules the tests can import "
+            "and have the UI call it, so both are tested."
         )
     system = (
         f"{ceo_prompt}\n\n"

@@ -55,7 +55,7 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.handoffs import TestReport
 from aicorp.roles import deps_check
-from aicorp.roles.report import README_CRITERION
+from aicorp.roles.report import README_CRITERION, UI_CRITERION
 from aicorp.runtime import factory, modes
 from aicorp.models.org import SYSTEM, AgentSpec, OrgProposal
 from aicorp.models.run import Artifact, Verdict
@@ -353,7 +353,10 @@ def _prepare_messages(tester: AgentSpec, proposal: OrgProposal) -> list[Any]:
             "(flat names, no directories). Tests run with the workspace root as the "
             "current directory and on sys.path: import the program's modules exactly as "
             "the spec names them. Do not use conftest.py or fixtures from other files; "
-            "each file must be self-contained. Cover every acceptance criterion."
+            "each file must be self-contained. Cover every acceptance criterion. For a "
+            "criterion about a web page, read the HTML file (for example index.html) and "
+            "check the controls and text it names with the standard library; do not drive "
+            "a browser."
         )),
         HumanMessage(content=(
             f"Spec:\n{proposal.spec.strip()}\n\nAcceptance criteria:\n{criteria}\n\n"
@@ -669,8 +672,10 @@ def _run_code(services: Services, run_id: str, tester: AgentSpec, proposal: OrgP
     # Then one LLM review. Only the private submit_review tool is offered; any other tool
     # call is ignored, so the tester cannot write to the workspace or message the team.
     # Every code project must ship a README with run steps (docs/github-integration.md,
-    # "Required outputs"), whatever the approved criteria say.
-    criteria = "\n".join(f"- {c}" for c in [*proposal.acceptance_criteria, README_CRITERION])
+    # "Required outputs"), whatever the approved criteria say, and the UI the spec
+    # describes (roles/report.UI_CRITERION).
+    criteria = "\n".join(f"- {c}" for c in [*proposal.acceptance_criteria, README_CRITERION,
+                                            UI_CRITERION])
     check_lines = "\n".join(f"- {name}: exit code {code}" for name, code in checks.items()
                             if name != HIDDEN_CHECK)
     extra = "".join(f"\n- {n}" for n in notes)

@@ -148,3 +148,31 @@ def test_builders_are_told_the_tester_s_readme_rule_word_for_word() -> None:
     assert tester.README_CRITERION is report.README_CRITERION
     assert report.README_CRITERION in ccb.RULES
     assert "environment variables" in ccb.RULES
+
+
+def test_every_seat_is_told_to_build_a_ui_for_a_goal_people_use() -> None:
+    # A goal people use by hand (an app, game, tool) must come with a UI, not only a
+    # library with green tests: the CEO plans it, builders build it, the tester checks it.
+    from aicorp.roles import ceo, report, tester
+    from aicorp.runtime import claude_code_builder as ccb
+
+    assert report.UI_RULE in ccb.RULES
+    plan_system = ceo.build_plan_messages(
+        "Build a habit tracker app", ceo.load_template("code_company"))[0].content
+    assert report.UI_RULE in plan_system
+    assert "acceptance criterion is about it" in plan_system
+    content = ceo.build_plan_messages("Make videos", {
+        "name": "c", "domain": "content", "ceo": {"system_prompt": "CEO"},
+        "roles": [{"name": "w", "role": "script_writer", "system_prompt": "write"}]})[0].content
+    assert report.UI_RULE not in content
+
+    seats = {r["role"]: r["system_prompt"] for r in ceo.load_template("code_company")["roles"]}
+    assert "index.html" in seats["planner"] and "index.html" in seats["builder"]
+
+    from types import SimpleNamespace
+
+    prepare = tester._prepare_messages(
+        SimpleNamespace(system_prompt="T"),
+        SimpleNamespace(spec="s", acceptance_criteria=["a"], test_command="pytest"))[0].content
+    assert "index.html" in prepare and "do not drive a browser" in prepare
+    assert "UI_CRITERION" in open(tester.__file__, encoding="utf-8").read()
