@@ -20,6 +20,11 @@ from aicorp.models.events import EventType
 _log = logging.getLogger(__name__)
 
 REPORT_FILE = "VERIFIED_REPORT.md"
+# Every code project ships a README the tester checks against this rule (word for word).
+# Builders get the same text in their rules (runtime/claude_code_builder.py), so they write
+# it right the first time instead of losing a tester round to it.
+README_CRITERION = ("README.md explains how to run the project: install steps, the environment variables "
+                    "it needs (or that it needs none), and the start command")
 _CHECK_LABELS = {
     "build": "Build (compile every Python file)",
     "lint": "Lint (ruff)",

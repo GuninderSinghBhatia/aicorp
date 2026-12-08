@@ -221,7 +221,8 @@ export function feedLevel(item) {
   if (["repo.denied", "sandbox.limit_hit"].includes(t)) return "warn";
   if (t === "test.verdict") return item.p.passed ? "good" : "alert";
   if (["tool.denied", "budget.warning", "freeze.on", "alert.raised", "llm.fallback", "org.rejected", "tool.approval_requested"].includes(t)) return "warn";
-  if (["human.interrupt", "human.reply", "org.approved", "run.started"].includes(t)) return "owner";
+  if (t === "org.approved") return item.actor === "owner" ? "owner" : "info";
+  if (["human.interrupt", "human.reply", "run.started"].includes(t)) return "owner";
   if (["run.finished", "artifact.written"].includes(t)) return "good";
   return "info";
 }
@@ -235,7 +236,8 @@ export function feedText(item, name) {
     case "run.started": return "You started the run";
     case "org.template_selected": return `${a} picked the ${String(p.template || "").replace(/_/g, " ")} template`;
     case "org.proposed": return `${a} proposed an org chart`;
-    case "org.approved": return "You approved the org";
+    // Only the owner's click is "you": a small job is approved by the system (auto_approve_small).
+    case "org.approved": return item.actor === "owner" ? "You approved the org" : "Org approved automatically (small job)";
     case "org.rejected": return "You rejected the org";
     case "agent.hired": return `${a} hired ${p.name || tg}${p.role ? ` (${String(p.role).replace(/_/g, " ")})` : ""}`;
     case "agent.retired": return `${tg} retired`;

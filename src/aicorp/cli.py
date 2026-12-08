@@ -572,7 +572,13 @@ def _cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     _out(f"run_id: {report.run_id}")
     _out(f"Goal: {report.goal}")
     if not report.awaiting_approval:
-        _out("The run ended before the org chart reached the approval gate.")
+        if report.proposal is not None:
+            # A small job (settings.auto_approve_small): the system approved the org chart
+            # and the run went on inside start(). Show the team that did the work.
+            _out("Small job: the org chart was approved automatically, no approval needed.")
+            _print_proposal(report)
+        else:
+            _out("The run ended before the org chart reached the approval gate.")
         _print_final(report)
         return _exit_code(report)
 

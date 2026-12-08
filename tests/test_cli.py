@@ -219,7 +219,23 @@ def test_run_ending_before_gate(env: SimpleNamespace, capsys: pytest.CaptureFixt
     FakeCompany.start_report = _report(status="halted", awaiting_approval=False, proposal=None,
                                        failure_reason="killswitch")
     assert cli.main(["run", GOAL, "--yes"]) == 1
-    assert "Status: halted (killswitch)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Status: halted (killswitch)" in out
+    assert "ended before the org chart reached the approval gate" in out
+    assert [c[0] for c in FakeCompany.instances[0].calls] == ["start"]
+
+
+def test_run_small_job_approved_automatically(env: SimpleNamespace,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    # A small job's org chart is approved by the system (auto_approve_small) and the run
+    # finishes inside start(): say so, and show the team, not "ended before the gate".
+    FakeCompany.start_report = _finished()
+    assert cli.main(["run", GOAL, "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "approval gate" not in out
+    assert "approved automatically" in out
+    assert "planner" in out and "A todo app with add, list and done." in out
+    assert "Verdict: PASSED" in out
     assert [c[0] for c in FakeCompany.instances[0].calls] == ["start"]
 
 

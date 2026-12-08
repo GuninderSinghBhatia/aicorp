@@ -115,6 +115,31 @@ def test_commit_returns_hash_then_none_when_clean(ws: Workspace) -> None:
     assert log == "builder|first"
 
 
+def test_python_and_tool_caches_are_never_committed(ws: Workspace) -> None:
+    # A builder running pytest leaves __pycache__ and .pytest_cache in the folder: they must
+    # stay out of the project's history (and so out of the Files panel's Changes list).
+    ws.write_text("app.py", "x = 1\n")
+    for cache in ("__pycache__/app.cpython-313.pyc", "tests/__pycache__/t.cpython-313.pyc",
+                  ".pytest_cache/v/cache/nodeids", ".ruff_cache/x", ".mypy_cache/y", "stray.pyc"):
+        p = ws.root / cache
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\0cache")
+    assert ws.commit("build", author="builder")
+    assert _git_out(ws, "ls-files").splitlines() == ["app.py"]
+
+
+def test_cache_excludes_reach_a_workspace_made_before_them(settings: Settings) -> None:
+    m = WorkspaceManager(settings)
+    ws = m.create("old")
+    (ws.git_dir / "info" / "exclude").unlink(missing_ok=True)  # as an older version left it
+    ws = m.get("old")
+    (ws.root / "__pycache__").mkdir()
+    (ws.root / "__pycache__" / "m.pyc").write_bytes(b"\0")
+    ws.write_text("m.py", "y = 2\n")
+    assert ws.commit("c", author="builder")
+    assert _git_out(ws, "ls-files").splitlines() == ["m.py"]
+
+
 def test_manager_create_is_idempotent_and_get(settings: Settings) -> None:
     m = WorkspaceManager(settings)
     with pytest.raises(NotFound):

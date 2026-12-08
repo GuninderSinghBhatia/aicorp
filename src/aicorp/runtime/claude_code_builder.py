@@ -40,6 +40,7 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.org import OWNER, SYSTEM, AgentSpec
 from aicorp.redact import redact
+from aicorp.roles.report import README_CRITERION
 
 if TYPE_CHECKING:
     from aicorp.services import Services
@@ -63,7 +64,7 @@ CLAUDE_CODE_BASH_DENY: tuple[str, ...] = (
 STATUS_RE = re.compile(r"^\s*STATUS:\s*(DONE|BLOCKED)\b[:\s-]*(.*)$", re.IGNORECASE | re.MULTILINE)
 RESULT_CHARS = 3000
 
-RULES = """# Working inside AI Corp
+RULES = f"""# Working inside AI Corp
 You are a builder seat in AI Corp, a company of AI agents. You are working in the project
 folder (your current directory) with your own tools. Build the real thing.
 
@@ -72,7 +73,8 @@ folder (your current directory) with your own tools. Build the real thing.
   smallest thing that matches the words. Keep scope to the brief.
 - Run what you build. Install dependencies, run the tests and the app's own checks, read
   the errors, fix them. Do not stop at code that was never run.
-- Write a README.md with what it is and exact steps to install, run and test it.
+- Write a README.md with what it is and exact steps to install, run and test it. The
+  tester fails the project unless it meets this rule: {README_CRITERION}.
 - The independent tester runs `python -m pytest -q -p no:cacheprovider` in this folder and
   needs at least one passing test. Put pytest tests in tests/test_*.py. For a project that
   is not Python, add a pytest file that runs the project's own checks (for example its

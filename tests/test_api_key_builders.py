@@ -136,3 +136,15 @@ def test_agent_turn_picks_the_builder(tmp_path: Path, monkeypatch: pytest.Monkey
     assert agent_turn.pick_builder(svc, builder, SONNET) is ccb
     assert agent_turn.pick_builder(svc, planner, "chatgpt:gpt-x") is None
     assert agent_turn.pick_builder(svc, builder, "t:mid") is None
+
+
+def test_builders_are_told_the_tester_s_readme_rule_word_for_word() -> None:
+    # The tester fails a code project whose README misses install steps, environment
+    # variables (or "none") or the start command. Builders (Claude Code, and Codex, which
+    # reuses the same rules) must get that exact rule up front, not a looser version.
+    from aicorp.roles import report, tester
+    from aicorp.runtime import claude_code_builder as ccb
+
+    assert tester.README_CRITERION is report.README_CRITERION
+    assert report.README_CRITERION in ccb.RULES
+    assert "environment variables" in ccb.RULES

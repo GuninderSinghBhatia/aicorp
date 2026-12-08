@@ -55,6 +55,7 @@ from aicorp.models.events import EventType
 from aicorp.models.memos import Memo
 from aicorp.models.handoffs import TestReport
 from aicorp.roles import deps_check
+from aicorp.roles.report import README_CRITERION
 from aicorp.runtime import factory, modes
 from aicorp.models.org import SYSTEM, AgentSpec, OrgProposal
 from aicorp.models.run import Artifact, Verdict
@@ -77,8 +78,6 @@ WRITE_TESTS_TOOL_NAME = "write_acceptance_tests"
 SUBMIT_SCORES_TOOL_NAME = "submit_scores"
 OUTPUT_TAIL_CHARS = 4_000
 CHECK_TAIL_CHARS = 1_000
-README_CRITERION = ("README.md explains how to run the project: install steps, the environment variables "
-                    "it needs (or that it needs none), and the start command")
 FILE_CHARS = 4_000
 FILES_TOTAL_CHARS = 30_000
 

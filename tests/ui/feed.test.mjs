@@ -115,3 +115,13 @@ test("feed lines and levels for the new events", () => {
   assert.equal(feedLevel(item("repo.denied")), "warn");
   assert.equal(feedLevel(item("sandbox.limit_hit", { limit: "time" })), "warn");
 });
+
+test("an org approved by the owner reads as yours; a small job's automatic approval does not", () => {
+  const item = (actor) => ({ type: "org.approved", actor, p: {}, ts: "" });
+  assert.equal(feedText(item("owner"), (id) => id), "You approved the org");
+  const auto = feedText(item("system"), (id) => id);
+  assert.doesNotMatch(auto, /^You /);
+  assert.match(auto, /automatically/);
+  assert.equal(feedLevel(item("system")), "info");
+  assert.equal(feedLevel(item("owner")), "owner");
+});

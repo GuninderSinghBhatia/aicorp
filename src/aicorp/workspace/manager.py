@@ -21,6 +21,7 @@ repo moves to <home>/git/<run_id> and its config and hooks are rebuilt from scra
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import shutil
@@ -40,6 +41,10 @@ from aicorp.workspace.local import fill_copy, load_record
 
 # Directories never listed (git internals and tool caches).
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+# Never committed: what Python and the test/lint tools leave behind when agents run them.
+# Written to <git_dir>/info/exclude (outside the folder, so agent code cannot edit it).
+_EXCLUDE_MARKER = "# aicorp: caches are never committed"
+_EXCLUDES = ("__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # Parallel agent turns share one git repo per run: commits are serialized per workspace
@@ -580,6 +585,7 @@ class WorkspaceManager:
         return run_root(self.settings, run_id)
 
     def _ws(self, run_id: str, root: Path, git_dir: Path) -> Workspace:
+        _ensure_excludes(git_dir)
         ws = Workspace(run_id, root, git_dir)
         ws.on_commit = self.on_commit
         ws.on_delete_held = self.on_delete_held
@@ -654,6 +660,24 @@ class WorkspaceManager:
         (git_dir / "config").unlink(missing_ok=True)
         shutil.rmtree(git_dir / "hooks", ignore_errors=True)
         self._init(root, git_dir)
+
+
+def _ensure_excludes(git_dir: Path) -> None:
+    """Add the cache patterns to the repo's info/exclude once (keeps any lines already
+    there). Runs on every create/get, so workspaces made before this rule get it too."""
+    if not git_dir.is_dir():
+        return
+    path = git_dir / "info" / "exclude"
+    try:
+        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        if _EXCLUDE_MARKER in current:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sep = "" if not current or current.endswith("\n") else "\n"
+        path.write_text(current + sep + "\n".join((_EXCLUDE_MARKER, *_EXCLUDES)) + "\n",
+                        encoding="utf-8")
+    except OSError:
+        logging.getLogger(__name__).warning("could not write %s", path, exc_info=True)
 
 
 def run_root(settings: Settings, run_id: str) -> Path:
